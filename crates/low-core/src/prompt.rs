@@ -62,6 +62,10 @@ pub struct PromptEnv {
     pub date: String,
     pub git_repo: bool,
     pub shell: String,
+    /// The sentence that follows the environment line and says how the shell's commands
+    /// are written ([`crate::shell::ShellSpec::note`]): set on Windows, empty for bash and
+    /// sh.
+    pub shell_note: String,
     /// Who the model runs as, for block B ([`identity`]); empty: left out.
     pub identity: String,
 }
@@ -83,14 +87,16 @@ impl PromptEnv {
             date,
             git_repo,
             shell,
+            shell_note: String::new(),
             identity: String::new(),
         }
     }
 
     /// With the session's shell ([`crate::shell::ShellSpec`]): the name the environment
-    /// line gives, the same one `bash` runs commands in.
+    /// line gives, the same one `bash` runs commands in, and its note.
     pub fn with_shell(mut self, shell: &crate::shell::ShellSpec) -> Self {
         self.shell = shell.name().to_string();
+        self.shell_note = shell.note().to_string();
         self
     }
 
@@ -237,6 +243,10 @@ fn rest(env: &PromptEnv, memory: &str, extra: Option<&str>, skills_index: &str) 
             ""
         }
     ));
+    if !env.shell_note.is_empty() {
+        s.push(' ');
+        s.push_str(&env.shell_note);
+    }
     if !env.identity.is_empty() {
         s.push('\n');
         s.push_str(&env.identity);
@@ -268,6 +278,7 @@ mod tests {
             date: "2026-11-27".into(),
             git_repo: true,
             shell: "bash".into(),
+            shell_note: String::new(),
             identity: String::new(),
         };
         let p = build(
@@ -290,6 +301,56 @@ mod tests {
     }
 
     #[test]
+    fn the_environment_line_names_the_shell_and_its_note_on_windows() {
+        use crate::shell::ShellSpec;
+        use low_types::ShellKind;
+        let env = |kind| {
+            PromptEnv {
+                cwd: "C:\\p".into(),
+                os: "windows".into(),
+                date: "2026-12-15".into(),
+                git_repo: false,
+                shell: String::new(),
+                shell_note: String::new(),
+                identity: String::new(),
+            }
+            .with_shell(&ShellSpec::new(kind, "x"))
+        };
+        let spec = crate::profiles::ProfileSpec::default();
+        let pwsh = build(
+            Profile::Lean,
+            &spec,
+            &env(ShellKind::Powershell),
+            "",
+            None,
+            "",
+        );
+        assert!(pwsh.rest.starts_with(
+            "Environment: working directory C:\\p; OS windows; shell Windows PowerShell 5.1; date 2026-12-15. Commands run in Windows PowerShell 5.1: use PowerShell syntax;"
+        ));
+        // The longest note (about 45 tokens) is the most a shell adds to the lean prompt.
+        let toks = low_providers::tokens::estimate(&pwsh.joined(), 3.6);
+        assert!(toks < 500, "lean prompt on PowerShell 5.1 is {toks} tokens");
+        let git = build(Profile::Full, &spec, &env(ShellKind::GitBash), "", None, "");
+        assert!(
+            git.rest.contains(
+                "; shell Git Bash; date 2026-12-15. Commands run in Git Bash on Windows:"
+            )
+        );
+        // bash on macOS and Linux has no note: the line ends at its period.
+        let bash = build(Profile::Full, &spec, &env(ShellKind::Bash), "", None, "");
+        assert_eq!(
+            bash.rest.as_ref(),
+            "Environment: working directory C:\\p; OS windows; shell bash; date 2026-12-15."
+        );
+        // Block A is the same whichever shell runs.
+        assert_eq!(
+            pwsh.base,
+            build(Profile::Lean, &spec, &env(ShellKind::Bash), "", None, "").base
+        );
+    }
+
+    #[test]
     fn the_base_prompt_is_the_same_for_every_project_and_day() {
         let env = |cwd: &str, date: &str| PromptEnv {
             cwd: cwd.into(),
@@ -297,6 +358,7 @@ mod tests {
             date: date.into(),
             git_repo: true,
             shell: "bash".into(),
+            shell_note: String::new(),
             identity: String::new(),
         };
         for profile in [Profile::Lean, Profile::Full] {
@@ -352,6 +414,7 @@ mod tests {
             date: "2026-11-29".into(),
             git_repo: false,
             shell: "bash".into(),
+            shell_note: String::new(),
             identity: identity(model, provider, via),
         };
         assert_eq!(
@@ -405,6 +468,7 @@ mod tests {
             date: "2026-11-27".into(),
             git_repo: false,
             shell: "bash".into(),
+            shell_note: String::new(),
             identity: String::new(),
         };
         let lean = build_child(Profile::Lean, &env, "# Memory\nuse tabs").joined();

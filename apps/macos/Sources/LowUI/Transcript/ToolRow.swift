@@ -200,10 +200,23 @@ struct ToolCellView: View {
 }
 
 extension ToolLine {
+    /// The details of a `bash` row that started a background command: "started · b1", or
+    /// "background · b2" for a call the user moved there (plan-windows-shell 2.3); else
+    /// the row's own.
+    @MainActor static func details(_ row: ToolRowInfo, cell: CellModel, model: TranscriptModel)
+        -> String
+    {
+        guard row.verb == "bash", row.state != .running,
+            let p = model.process(atCell: cell.index)
+        else { return row.details }
+        return ProcessWords.tag(p.id, moved: ProcessWords.moved(cell.fullText ?? cell.text))
+    }
+
     /// The line of a tool cell's row.
     init(row: ToolRowInfo, cell: CellModel, model: TranscriptModel, isOpen: Bool? = nil) {
         self.init(
-            verb: row.verb, argument: row.argument, state: row.state, details: row.details,
+            verb: row.verb, argument: row.argument, state: row.state,
+            details: ToolLine.details(row, cell: cell, model: model),
             counts: row.counts, hasOutput: row.hasOutput, isOpen: isOpen ?? row.isOpen,
             startedAt: cell.startedAt, now: model.now,
             middle: ToolStep.pathVerbs.contains(row.verb),
@@ -293,7 +306,55 @@ struct ToolCard: View {
                 CardDivider()
                 footRow(foot, lines: lines.count)
             }
+            if row.verb == "bash", let process = ToolCard.process(model, cell, row) {
+                CardDivider()
+                processRow(process)
+            }
         }
+    }
+
+    /// The background part of a `bash` card (plan-windows-shell 2.3): the command it
+    /// started, or the running call that can move there.
+    enum Process: Hashable {
+        /// "Started in the background · b1", with Show output (the command's `bash` call).
+        case started(id: String, call: String)
+        /// "Keep running in the background" (`Op.backgroundCall`) on a running call.
+        case canMove(call: String)
+    }
+
+    @MainActor static func process(_ model: TranscriptModel, _ cell: CellModel, _ row: ToolRowInfo)
+        -> Process?
+    {
+        if let p = model.process(atCell: cell.index) { return .started(id: p.id, call: p.call) }
+        if row.state == .running, !model.isGuest,
+            let call = model.foregroundCall(atCell: cell.index)
+        {
+            return .canMove(call: call)
+        }
+        return nil
+    }
+
+    private func processRow(_ process: Process) -> some View {
+        HStack(spacing: Tokens.Space.sp8) {
+            switch process {
+            case .started(let id, let call):
+                Text(ProcessWords.card(id)).lineLimit(1)
+                Spacer(minLength: 0)
+                LowButton(ProcessWordsText.showOutput, variant: .ghost, size: .small) {
+                    model.showProcess(call: call)
+                }
+            case .canMove(let call):
+                Spacer(minLength: 0)
+                LowButton(ProcessWordsText.keepRunning, variant: .ghost, size: .small) {
+                    model.background(call: call)
+                }
+            }
+        }
+        .lowFont(.small)
+        .foregroundStyle(look.color(.textMuted))
+        .padding(.leading, ToolCard.bodyLeading)
+        .padding(.trailing, Tokens.Space.sp4)
+        .frame(height: look.scaled(28))
     }
 
     /// What the foot says, if the card has one.

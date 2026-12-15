@@ -61,6 +61,12 @@ pub struct ChildOf {
     /// Held by a sub-agent's command that may write, so one runs at a time among the
     /// session's sub-agents.
     pub bash_turn: Arc<tokio::sync::Mutex<()>>,
+    /// The parent's shell: the child's commands and environment note use it, so parent
+    /// and child never disagree. `None`: the child resolves its own (tests).
+    pub shell: Option<Arc<crate::shell::ShellSpec>>,
+    /// The parent's command checkpoints: what a child's command changes is rewound with
+    /// the parent's session. `None`: the child keeps its own (tests).
+    pub checkpoint: Option<Arc<crate::checkpoint::Checkpoints>>,
 }
 
 impl ChildOf {
@@ -84,6 +90,8 @@ impl ChildOf {
             stop: CancellationToken::new(),
             throttle: Arc::new(Throttle::new(1)),
             bash_turn: Arc::new(tokio::sync::Mutex::new(())),
+            shell: None,
+            checkpoint: None,
         }
     }
 }

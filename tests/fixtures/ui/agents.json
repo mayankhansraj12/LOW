@@ -1,5 +1,5 @@
 {
- "about": "The sub-agents' words and the Agents tab's tree (plan-parallel-agents 4.2 to 4.5, 4.13): what low_view::agents gives, and what the Mac's AgentWords and AgentTreeRows must give too. chip: counts and whether a turn runs, to the header's chip (null: not drawn). status: counts and the newest step of the one working, to the status line's text and what follows it, without the separator before it or the time after it (null: the status line says what it says without sub-agents). nodes: a node at now_ms, to node_words. trees: nodes, their steps by call and the rows the user opened or closed, to tree's rows at now_ms. A row's key is turn/<n>, agent/<call>, step/<call>/<step id> or earlier/<call>; rails has one entry for each level between the turn and the row (whether the line of the ancestor there goes on down). sheets: a node at now_ms, the model the sheet names (null: not known) and whether its log is gone (missing), to the sub-agent sheet's head (sheet: its glyph, title, chip and its word, the second line's facts in order, that line whole and below 640 wide, the foot's words and the spoken value), its body in place of a transcript (sheet_notice; null: the transcript) and what is said when it ends (sheet_ended; null: live) (ui-spec.md 6.18; written by hand in the seam B-S). Written by hand in the seam (PA-S); checked by low_view's agents_json test and AgentsWordsTests.swift.",
+ "about": "The sub-agents' words and the Agents tab's tree (plan-parallel-agents 4.2 to 4.5, 4.13): what low_view::agents gives, and what the Mac's AgentWords and AgentTreeRows must give too. chip: counts and whether a turn runs, to the header's chip (null: not drawn). status: counts and the newest step of the one working, to the status line's text and what follows it, without the separator before it or the time after it (null: the status line says what it says without sub-agents). nodes: a node at now_ms, to node_words. trees: nodes, their steps by call and the rows the user opened or closed, to tree's rows at now_ms. A row's key is turn/<n>, agent/<call>, step/<call>/<step id> or earlier/<call>; rails has one entry for each level between the turn and the row (whether the line of the ancestor there goes on down). sheets: a node at now_ms, the model the sheet names (null: not known) and whether its log is gone (missing), to the sub-agent sheet's head (sheet: its glyph, title, chip and its word, the second line's facts in order, that line whole and below 640 wide, the foot's words and the spoken value), its body in place of a transcript (sheet_notice; null: the transcript) and what is said when it ends (sheet_ended; null: live) (ui-spec.md 6.18; written by hand in the seam B-S). Written by hand in the seam (PA-S); checked by low_view's agents_json test and AgentsWordsTests.swift. processes (plan-windows-shell 2.3): the Agents tab's \"Background commands\" section, as low_view::procs gives it and the Mac's ProcessWords must give too. nodes: a background command at now_ms, to its row's words (glyph, title: its label or its command's first line, command: the command under a label or null, state, name, value). sections: the session's commands, what the user opened or closed and whether sub-agents' turns follow, to the section's rows (key procs, then proc/<id>, in the order they started; meta is the id) and the section's actions. counts: how many run, to the status line's words, the close dialog's sentence and the notice once stopped (null: none). tags: a bash call's command id and whether the user moved it to the background, to its row's tag and its start card's line. Its outputs are written by low_view's processes_json test (LOW_BLESS=1).",
  "now_ms": 1796217165000,
  "chip": [
   {
@@ -2144,5 +2144,495 @@
     "ended": "Sub-agent finished"
    }
   }
- ]
+ ],
+ "processes": {
+  "counts": [
+   {
+    "close": null,
+    "running": 0,
+    "status": null,
+    "stopped": null
+   },
+   {
+    "close": "This session has 1 background command running. Closing it stops it.",
+    "running": 1,
+    "status": "1 background command running",
+    "stopped": "Stopped 1 background command."
+   },
+   {
+    "close": "This session has 2 background commands running. Closing it stops them.",
+    "running": 2,
+    "status": "2 background commands running",
+    "stopped": "Stopped 2 background commands."
+   },
+   {
+    "close": "This session has 8 background commands running. Closing it stops them.",
+    "running": 8,
+    "status": "8 background commands running",
+    "stopped": "Stopped 8 background commands."
+   }
+  ],
+  "nodes": [
+   {
+    "name": "a labelled server, running",
+    "node": {
+     "bytes": 3120,
+     "call": "toolu_b1",
+     "command": "npm run dev",
+     "id": "b1",
+     "label": "Start the dev server",
+     "lines": 42,
+     "log": "/tmp/s/spill/b1.txt",
+     "pid": 48213,
+     "sandboxed": true,
+     "started_ms": 1796216973000,
+     "state": "running"
+    },
+    "words": {
+     "command": "npm run dev",
+     "glyph": "running",
+     "name": "Start the dev server",
+     "state": "running · 3:12 · 42 lines",
+     "title": "Start the dev server",
+     "value": "running, 3:12, 42 lines"
+    }
+   },
+   {
+    "name": "no label, one line so far",
+    "node": {
+     "bytes": 40,
+     "call": "toolu_b2",
+     "command": "cargo watch -x check",
+     "id": "b2",
+     "lines": 1,
+     "log": "/tmp/s/spill/b2.txt",
+     "pid": 48300,
+     "started_ms": 1796217158000,
+     "state": "running"
+    },
+    "words": {
+     "command": null,
+     "glyph": "running",
+     "name": "cargo watch -x check",
+     "state": "running · 0:07 · 1 line",
+     "title": "cargo watch -x check",
+     "value": "running, 0:07, 1 line"
+    }
+   },
+   {
+    "name": "running past an hour",
+    "node": {
+     "bytes": 81234,
+     "call": "toolu_b3",
+     "command": "tail -f build.log",
+     "id": "b3",
+     "lines": 1204,
+     "log": "/tmp/s/spill/b3.txt",
+     "started_ms": 1796213440000,
+     "state": "running"
+    },
+    "words": {
+     "command": null,
+     "glyph": "running",
+     "name": "tail -f build.log",
+     "state": "running · 1 h 2 min · 1,204 lines",
+     "title": "tail -f build.log",
+     "value": "running, 1 h 2 min, 1,204 lines"
+    }
+   },
+   {
+    "name": "exited 0",
+    "node": {
+     "bytes": 20480,
+     "call": "toolu_b4",
+     "command": "npm test",
+     "ended_ms": 1796217147000,
+     "exit": 0,
+     "id": "b4",
+     "lines": 310,
+     "log": "/tmp/s/spill/b4.txt",
+     "started_ms": 1796217075000,
+     "state": "exited"
+    },
+    "words": {
+     "command": null,
+     "glyph": "done",
+     "name": "npm test",
+     "state": "exited 0 · 1:12",
+     "title": "npm test",
+     "value": "exited 0, 1:12"
+    }
+   },
+   {
+    "name": "exit code 1",
+    "node": {
+     "bytes": 900,
+     "call": "toolu_b5",
+     "command": "cargo build",
+     "ended_ms": 1796217152400,
+     "exit": 1,
+     "id": "b5",
+     "lines": 12,
+     "log": "/tmp/s/spill/b5.txt",
+     "started_ms": 1796217145000,
+     "state": "failed"
+    },
+    "words": {
+     "command": null,
+     "glyph": "failed",
+     "name": "cargo build",
+     "state": "exit code 1 · 0:07",
+     "title": "cargo build",
+     "value": "exit code 1, 0:07"
+    }
+   },
+   {
+    "name": "failed by a signal",
+    "node": {
+     "bytes": 120,
+     "call": "toolu_b6",
+     "command": "./serve.sh",
+     "ended_ms": 1796217160000,
+     "id": "b6",
+     "lines": 3,
+     "started_ms": 1796217145000,
+     "state": "failed"
+    },
+    "words": {
+     "command": null,
+     "glyph": "failed",
+     "name": "./serve.sh",
+     "state": "failed · 0:15",
+     "title": "./serve.sh",
+     "value": "failed, 0:15"
+    }
+   },
+   {
+    "name": "stopped by the user",
+    "node": {
+     "bytes": 400,
+     "call": "toolu_b7",
+     "command": "npm run dev",
+     "ended_ms": 1796217164000,
+     "id": "b7",
+     "lines": 8,
+     "started_ms": 1796217105000,
+     "state": "stopped",
+     "why": "user"
+    },
+    "words": {
+     "command": null,
+     "glyph": "stopped",
+     "name": "npm run dev",
+     "state": "stopped",
+     "title": "npm run dev",
+     "value": "stopped"
+    }
+   },
+   {
+    "name": "stopped when the session closed",
+    "node": {
+     "bytes": 0,
+     "call": "toolu_b8",
+     "command": "npm run dev",
+     "ended_ms": 1796217135000,
+     "id": "b8",
+     "lines": 0,
+     "started_ms": 1796217105000,
+     "state": "stopped",
+     "why": "closed"
+    },
+    "words": {
+     "command": null,
+     "glyph": "stopped",
+     "name": "npm run dev",
+     "state": "stopped when the session closed",
+     "title": "npm run dev",
+     "value": "stopped when the session closed"
+    }
+   },
+   {
+    "name": "stopped by a rewind",
+    "node": {
+     "bytes": 0,
+     "call": "toolu_b9",
+     "command": "npm run dev",
+     "ended_ms": 1796217135000,
+     "id": "b9",
+     "lines": 0,
+     "started_ms": 1796217105000,
+     "state": "stopped",
+     "why": "rewind"
+    },
+    "words": {
+     "command": null,
+     "glyph": "stopped",
+     "name": "npm run dev",
+     "state": "stopped",
+     "title": "npm run dev",
+     "value": "stopped"
+    }
+   },
+   {
+    "name": "a script of many lines, a blank label",
+    "node": {
+     "bytes": 0,
+     "call": "toolu_b10",
+     "command": "cd web &&\nnpm install &&\nnpm run dev",
+     "id": "b10",
+     "label": "  ",
+     "lines": 2,
+     "started_ms": 1796217100000,
+     "state": "running"
+    },
+    "words": {
+     "command": null,
+     "glyph": "running",
+     "name": "cd web && …",
+     "state": "running · 1:05 · 2 lines",
+     "title": "cd web && …",
+     "value": "running, 1:05, 2 lines"
+    }
+   }
+  ],
+  "sections": [
+   {
+    "actions": [
+     "stop_all"
+    ],
+    "agents_below": true,
+    "name": "two running and one ended, sub-agents below",
+    "nodes": [
+     {
+      "bytes": 3120,
+      "call": "toolu_b1",
+      "command": "npm run dev",
+      "id": "b1",
+      "label": "Start the dev server",
+      "lines": 42,
+      "log": "/tmp/s/spill/b1.txt",
+      "pid": 48213,
+      "sandboxed": true,
+      "started_ms": 1796216973000,
+      "state": "running"
+     },
+     {
+      "bytes": 40,
+      "call": "toolu_b2",
+      "command": "cargo watch -x check",
+      "id": "b2",
+      "lines": 1,
+      "log": "/tmp/s/spill/b2.txt",
+      "pid": 48300,
+      "started_ms": 1796217158000,
+      "state": "running"
+     },
+     {
+      "bytes": 20480,
+      "call": "toolu_b4",
+      "command": "npm test",
+      "ended_ms": 1796217147000,
+      "exit": 0,
+      "id": "b4",
+      "lines": 310,
+      "log": "/tmp/s/spill/b4.txt",
+      "started_ms": 1796217075000,
+      "state": "exited"
+     }
+    ],
+    "open": {},
+    "rows": [
+     {
+      "depth": 0,
+      "doing": "",
+      "glyph": null,
+      "key": "procs",
+      "kind": "section",
+      "last": false,
+      "meta": "",
+      "name": "Background commands",
+      "open": true,
+      "proc": null,
+      "title": "Background commands · 2 running"
+     },
+     {
+      "depth": 1,
+      "doing": "running · 3:12 · 42 lines",
+      "glyph": "running",
+      "key": "proc/b1",
+      "kind": "process",
+      "last": false,
+      "meta": "b1",
+      "name": "Start the dev server",
+      "open": null,
+      "proc": "b1",
+      "title": "Start the dev server"
+     },
+     {
+      "depth": 1,
+      "doing": "running · 0:07 · 1 line",
+      "glyph": "running",
+      "key": "proc/b2",
+      "kind": "process",
+      "last": false,
+      "meta": "b2",
+      "name": "cargo watch -x check",
+      "open": null,
+      "proc": "b2",
+      "title": "cargo watch -x check"
+     },
+     {
+      "depth": 1,
+      "doing": "exited 0 · 1:12",
+      "glyph": "done",
+      "key": "proc/b4",
+      "kind": "process",
+      "last": true,
+      "meta": "b4",
+      "name": "npm test",
+      "open": null,
+      "proc": "b4",
+      "title": "npm test"
+     }
+    ]
+   },
+   {
+    "actions": [
+     "stop_all"
+    ],
+    "agents_below": true,
+    "name": "closed by the user",
+    "nodes": [
+     {
+      "bytes": 3120,
+      "call": "toolu_b1",
+      "command": "npm run dev",
+      "id": "b1",
+      "label": "Start the dev server",
+      "lines": 42,
+      "log": "/tmp/s/spill/b1.txt",
+      "pid": 48213,
+      "sandboxed": true,
+      "started_ms": 1796216973000,
+      "state": "running"
+     },
+     {
+      "bytes": 40,
+      "call": "toolu_b2",
+      "command": "cargo watch -x check",
+      "id": "b2",
+      "lines": 1,
+      "log": "/tmp/s/spill/b2.txt",
+      "pid": 48300,
+      "started_ms": 1796217158000,
+      "state": "running"
+     }
+    ],
+    "open": {
+     "procs": false
+    },
+    "rows": [
+     {
+      "depth": 0,
+      "doing": "",
+      "glyph": null,
+      "key": "procs",
+      "kind": "section",
+      "last": false,
+      "meta": "",
+      "name": "Background commands",
+      "open": false,
+      "proc": null,
+      "title": "Background commands · 2 running"
+     }
+    ]
+   },
+   {
+    "actions": [],
+    "agents_below": false,
+    "name": "none running, no sub-agents",
+    "nodes": [
+     {
+      "bytes": 900,
+      "call": "toolu_b5",
+      "command": "cargo build",
+      "ended_ms": 1796217152400,
+      "exit": 1,
+      "id": "b5",
+      "lines": 12,
+      "log": "/tmp/s/spill/b5.txt",
+      "started_ms": 1796217145000,
+      "state": "failed"
+     },
+     {
+      "bytes": 0,
+      "call": "toolu_b8",
+      "command": "npm run dev",
+      "ended_ms": 1796217135000,
+      "id": "b8",
+      "lines": 0,
+      "started_ms": 1796217105000,
+      "state": "stopped",
+      "why": "closed"
+     }
+    ],
+    "open": {},
+    "rows": [
+     {
+      "depth": 0,
+      "doing": "",
+      "glyph": null,
+      "key": "procs",
+      "kind": "section",
+      "last": true,
+      "meta": "",
+      "name": "Background commands",
+      "open": true,
+      "proc": null,
+      "title": "Background commands"
+     },
+     {
+      "depth": 1,
+      "doing": "exit code 1 · 0:07",
+      "glyph": "failed",
+      "key": "proc/b5",
+      "kind": "process",
+      "last": false,
+      "meta": "b5",
+      "name": "cargo build",
+      "open": null,
+      "proc": "b5",
+      "title": "cargo build"
+     },
+     {
+      "depth": 1,
+      "doing": "stopped when the session closed",
+      "glyph": "stopped",
+      "key": "proc/b8",
+      "kind": "process",
+      "last": true,
+      "meta": "b8",
+      "name": "npm run dev",
+      "open": null,
+      "proc": "b8",
+      "title": "npm run dev"
+     }
+    ]
+   }
+  ],
+  "tags": [
+   {
+    "card": "Started in the background · b1",
+    "id": "b1",
+    "moved": false,
+    "tag": "started · b1"
+   },
+   {
+    "card": "Started in the background · b12",
+    "id": "b12",
+    "moved": true,
+    "tag": "background · b12"
+   }
+  ]
+ }
 }

@@ -20,7 +20,7 @@ the [README](../README.md), then [installing](install.md) and [providers](provid
 | [The LOW app](app.md) | `low-app`, the desktop app for Windows, Linux and macOS |
 | [The Mac app](mac-app.md) | LOW.app, the native app for macOS 14 and later |
 | [Command-line reference](cli.md) | Every `low` and `low-app` command, option and environment variable |
-| [Sub-agents](agents.md) | Sub-agents, running them in parallel, and following them in the agents tree |
+| [Sub-agents](agents.md) | Sub-agents, running them in parallel, and following them in the agents tree; background commands |
 | [Attached files](attachments.md) | Images, PDFs, Office files and text: what each model can read |
 | [Web search](web-search.md) | Which providers search the web, how to turn it on, and what you see |
 | [Usage history](usage.md) | Tokens, cache health and cost of every request, kept on your computer |
@@ -44,8 +44,8 @@ the [README](../README.md), then [installing](install.md) and [providers](provid
 | Page | What it covers |
 |---|---|
 | [Privacy](privacy.md) | No telemetry; every connection LOW makes, and when |
-| [Permissions](permissions.md) | What asks first, permission rules, and approvals |
-| [The OS sandbox](sandbox.md) | Running commands in a sandbox on macOS and Linux |
+| [Permissions](permissions.md) | What asks first, permission rules, approvals, and how commands run in each shell |
+| [The OS sandbox](sandbox.md) | Running commands in a sandbox on macOS and Linux, the network allowlist, and the readers' sandbox on every OS |
 | [Project settings and workspace trust](trust.md) | Project files, when they apply, and folders as broad as your home folder |
 | [Security policy](../SECURITY.md) | How to report a vulnerability privately |
 

@@ -239,10 +239,37 @@ pub async fn report_with(
     for (id, info, _) in &accounts {
         line(o, id, format!("ChatGPT sign-in · {}", account(id, info)));
     }
+    // The shell commands run in, and how the attached-file readers are held, as `low
+    // doctor` has always said them (`shell: …`, `readers: …`).
+    o.push('\n');
+    let spec = crate::shell::ShellSpec::resolve(&cfg.shell);
+    o.push_str(&shell_line(&spec, spec.version().as_deref()));
+    let _ = writeln!(o, "readers: {}", low_attach::jail::describe());
     o.push_str(
         "\nLOW never sends telemetry. Claude works with an API key; claude.ai subscription \
          login is not offered to third-party apps.\n",
     );
+    out
+}
+
+/// `shell: Git Bash 2.47.1 · C:\Program Files\Git\bin\bash.exe`, and the shell
+/// `[shell] windows` chose when it was not found.
+pub fn shell_line(spec: &crate::shell::ShellSpec, version: Option<&str>) -> String {
+    let info = spec.info();
+    let mut out = format!("shell: {}", spec.name());
+    if let Some(v) = version {
+        out.push_str(&format!(" {v}"));
+    }
+    out.push_str(&format!(" · {}\n", info.path));
+    if let Some(m) = spec.missing {
+        let chosen = serde_json::to_value(m)
+            .ok()
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "  [shell] windows = \"{chosen}\" was not found; set [shell] path to where it is\n"
+        ));
+    }
     out
 }
 

@@ -852,7 +852,7 @@ public enum Op: Codable, Hashable, Sendable {
     case editTodos([Todo])
     /// Ask which files `rewind(to:conversation:files:)` with `files: true` would put back,
     /// without changing them. Answered once, in the next `session.update`, as
-    /// `SessionUpdate.rewindPreview`. (Proposed: protocol section 16.)
+    /// `SessionUpdate.rewindPreview`, with its `notes` (protocol section 9.7).
     case rewindPreview(to: ItemID)
     /// Take back a queued message (`QueuedMessage.id`) before the engine sends it.
     case unqueue(id: Int)
@@ -863,6 +863,13 @@ public enum Op: Codable, Hashable, Sendable {
     /// Stop one sub-agent of the running turn, by its `task` call ("Stop this sub-agent");
     /// nothing happens when it is not live.
     case stopAgent(call: String)
+    /// Stop a background command and everything it started, by its id (`b1`): its row's
+    /// Stop. Answered by its node with `stopped`; nothing happens when it does not run.
+    case stopProcess(id: String)
+    /// The running `bash` call `call` goes on in the background ("Keep running in the
+    /// background"): the call returns at once and the process joins the table. Nothing
+    /// happens when that call is not running.
+    case backgroundCall(call: String)
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: TypeData.self)
@@ -921,6 +928,10 @@ public enum Op: Codable, Hashable, Sendable {
                 queued: try d.decodeIfPresent(Int.self, forKey: AnyKey("queued")))
         case "stop_agent":
             self = .stopAgent(call: try data().decode(String.self, forKey: AnyKey("call")))
+        case "stop_process":
+            self = .stopProcess(id: try data().decode(String.self, forKey: AnyKey("id")))
+        case "background_call":
+            self = .backgroundCall(call: try data().decode(String.self, forKey: AnyKey("call")))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type, in: c, debugDescription: "unknown op `\(type)`")
@@ -1001,6 +1012,14 @@ public enum Op: Codable, Hashable, Sendable {
             try d.encodeIfPresent(queued, forKey: AnyKey("queued"))
         case .stopAgent(let call):
             try c.encode("stop_agent", forKey: .type)
+            var d = data()
+            try d.encode(call, forKey: AnyKey("call"))
+        case .stopProcess(let id):
+            try c.encode("stop_process", forKey: .type)
+            var d = data()
+            try d.encode(id, forKey: AnyKey("id"))
+        case .backgroundCall(let call):
+            try c.encode("background_call", forKey: .type)
             var d = data()
             try d.encode(call, forKey: AnyKey("call"))
         }

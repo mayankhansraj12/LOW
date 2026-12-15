@@ -67,7 +67,7 @@ struct ReviewIndexRow: View {
             FileKind.of(file), added: file.added, removed: file.removed,
             kept: model.keptCount(file.path), hunks: model.hunkCount(file),
             comments: model.commentCount(file.path))
-        return A11yDescriptor(.row, file.path, value: value)
+        return A11yDescriptor(.row, file.path, value: ReviewWords.taggedValue(value, file))
     }
 
     /// The state glyph: a ring with no hunk kept, a half ring with some, a check with all.
@@ -81,7 +81,7 @@ struct ReviewIndexRow: View {
     var body: some View {
         let cls = ReviewWidth.of(Double(width))
         let (name, folder) = ReviewWords.indexRow(file.path)
-        let kind = FileKind.of(file)
+        let words = ReviewWords.kindWords(file)
         let isCursor = model.selectedPath == file.path
         let comments = model.commentCount(file.path)
         let glyph = ReviewIndexRow.glyph(model, file)
@@ -106,8 +106,8 @@ struct ReviewIndexRow: View {
                                 .lineLimit(1)
                                 .truncationMode(.head)
                         }
-                        if cls.folders, !kind.word.isEmpty {
-                            Text(kind.word)
+                        if cls.folders, !words.isEmpty {
+                            Text(words)
                                 .lowFont(.micro)
                                 .foregroundStyle(look.color(.textMuted))
                                 .fixedSize()
@@ -242,7 +242,8 @@ struct ReviewFileMenu: View {
                     if filter != .removed { model.toggleFilter(file.path, .removed) }
                 }),
         ]
-        if !model.queuedReverts.contains(file.path) {
+        // A file too large to keep has no revert (plan-windows-shell 2.4).
+        if !model.queuedReverts.contains(file.path), ReviewWords.canRevert(file) {
             out += [
                 .separator,
                 .item(

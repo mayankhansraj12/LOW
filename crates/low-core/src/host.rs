@@ -2494,6 +2494,10 @@ impl Host {
                         host.arm_hibernation(&id);
                     }
                 }
+                // A background command's end lets an idle session hibernate again.
+                if matches!(&ev, Event::Process(p) if !p.running()) {
+                    host.arm_hibernation(&id);
+                }
                 if finished || matches!(ev, Event::ModelChanged { .. }) {
                     // Title and turn count changed on disk, or the model its row shows.
                     host.emit(AppEvent::SessionsChanged {

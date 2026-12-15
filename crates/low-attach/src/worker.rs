@@ -243,6 +243,15 @@ pub fn progress_line(p: &StageProgress) -> String {
 /// First in `main`: when this process is a reader child ([`ENV`] is set), do the one job
 /// on stdin and answer; the caller returns the code at once. `None`: not a child.
 pub fn child() -> Option<ExitCode> {
+    child_with(|job| perform(job, &|p| say(&progress_line(&p))))
+}
+
+/// [`child`], doing the job with `work` once the child has read it and put the sandbox's
+/// own lock on itself ([`crate::jail`]). Tests' children use it to try to get out first.
+/// A child that cannot lock itself exits at once, without doing the job: the parent runs
+/// it again without the sandbox.
+#[doc(hidden)]
+pub fn child_with(work: impl FnOnce(Job) -> Result<Done, Refused>) -> Option<ExitCode> {
     std::env::var_os(ENV)?;
     // A reader that panics is answered as damaged (or, where panics abort, the parent
     // sees the crash); its message has nowhere useful to go.
@@ -250,7 +259,13 @@ pub fn child() -> Option<ExitCode> {
     let mut line = String::new();
     let result = match std::io::stdin().read_line(&mut line) {
         Ok(_) => match serde_json::from_str::<Job>(line.trim()) {
-            Ok(job) => perform(job, &|p| say(&progress_line(&p))),
+            Ok(job) => {
+                if let Err(why) = crate::jail::enter(job_src(&job), job_folder(&job)) {
+                    eprintln!("{} {why}", crate::jail::LOCK_FAILED);
+                    std::process::exit(crate::jail::LOCK_EXIT);
+                }
+                work(job)
+            }
             Err(_) => Err(Failed::Unsupported.into()),
         },
         Err(_) => Err(Failed::Crashed.into()),
@@ -373,32 +388,53 @@ pub async fn run_with(
     let line = serde_json::to_string(&job).map_err(|_| Refused::from(Failed::Unsupported))?;
     let folder = job_folder(&job);
     let folder = folder.is_dir().then_some(folder);
+    // Windows starts its jailed child with LOW's own spawner, not as a `Command`.
+    #[cfg(windows)]
     if let Some(out) = folder
-        && let Some(cmd) = crate::jail::command(&program.exe, &program.args, job_src(&job), out)
+        && let Some(talked) = crate::jail::talk(
+            &program.exe,
+            &program.args,
+            job_src(&job),
+            out,
+            &line,
+            limit,
+            on,
+        )
+        .await
     {
-        match talk(cmd, folder, &line, limit, on).await {
-            Talked::Wrapper => crate::jail::give_up(),
+        match talked {
+            Ok(answer) => return answer,
+            Err(said) => crate::jail::give_up(&said),
+        }
+    }
+    if let Some(out) = folder
+        && let Some(jailed) = crate::jail::command(&program.exe, &program.args, job_src(&job), out)
+    {
+        match talk(jailed.cmd, &jailed.env, folder, &line, limit, on).await {
+            Talked::Wrapper(said) => crate::jail::give_up(&said),
             Talked::Answer(a) => return a,
         }
     }
     let mut cmd = tokio::process::Command::new(&program.exe);
     cmd.args(&program.args);
-    match talk(cmd, folder, &line, limit, on).await {
+    match talk(cmd, &[], folder, &line, limit, on).await {
         Talked::Answer(a) => a,
-        Talked::Wrapper => Err(Failed::Crashed.into()),
+        Talked::Wrapper(_) => Err(Failed::Crashed.into()),
     }
 }
 
 /// How a child ended.
 enum Talked {
     Answer(Result<Done, Refused>),
-    /// The sandbox's wrapper failed before the reader ran.
-    Wrapper,
+    /// The sandbox failed before the reader ran: the first line it said.
+    Wrapper(String),
 }
 
-/// Start `cmd` as a reader child in `dir`, send it `line`, hear its progress and answer.
+/// Start `cmd` as a reader child in `dir`, with only `env` beside [`ENV`] and what the OS
+/// needs; send it `line`, hear its progress and answer.
 async fn talk(
     mut cmd: tokio::process::Command,
+    env: &[(&str, String)],
     dir: Option<&Path>,
     line: &str,
     limit: Duration,
@@ -406,6 +442,7 @@ async fn talk(
 ) -> Talked {
     cmd.env_clear()
         .env(ENV, "1")
+        .envs(env.iter().map(|(k, v)| (*k, v)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -470,7 +507,7 @@ async fn talk(
             };
             match answer {
                 Some(a) => Talked::Answer(a),
-                None if crate::jail::wrapper_failed(code, &err) => Talked::Wrapper,
+                None if crate::jail::wrapper_failed(code, &err) => Talked::Wrapper(err),
                 None => Talked::Answer(Err(Failed::Crashed.into())),
             }
         }

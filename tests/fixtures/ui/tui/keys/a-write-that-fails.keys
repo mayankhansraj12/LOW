@@ -5,6 +5,7 @@ fail config.toml is read-only
 key down
 key down
 key down
+key down
 key space
 effect Set tools.web_search Bool(false)
 expect "config.toml is read-only"

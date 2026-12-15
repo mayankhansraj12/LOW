@@ -290,6 +290,8 @@ pub fn registry() -> Vec<Arc<dyn Tool>> {
     let mut v: Vec<Arc<dyn Tool>> = vec![
         Arc::new(Ask),
         Arc::new(Bash),
+        Arc::new(BashKill),
+        Arc::new(BashOutput),
         Arc::new(Edit),
         Arc::new(ExitPlan),
         Arc::new(Fetch),
@@ -305,11 +307,16 @@ pub fn registry() -> Vec<Arc<dyn Tool>> {
 }
 
 /// The built-in tools a session of `profile` offers, sorted by name: those its `tools`
-/// name (every one when it names none), and `recall`, which only reads the conversation.
+/// name (every one when it names none), `recall`, which only reads the conversation, and
+/// `bash_output` and `bash_kill` exactly where `bash` is (plan-windows-shell 2.3).
 pub fn registry_for(profile: &crate::profiles::ProfileSpec) -> Vec<Arc<dyn Tool>> {
     registry()
         .into_iter()
-        .filter(|t| t.name() == "recall" || profile.offers(t.name()))
+        .filter(|t| match t.name() {
+            "recall" => true,
+            "bash_output" | "bash_kill" => profile.offers("bash"),
+            name => profile.offers(name),
+        })
         .collect()
 }
 
@@ -572,11 +579,56 @@ mod tests {
     }
 
     #[test]
-    fn the_background_tools_are_outside_the_registry_until_the_prompt_changes() {
-        assert!(
-            registry()
+    fn the_background_tools_ride_with_bash() {
+        let names = |tools: &[&str]| {
+            let mut p = crate::profiles::ProfileSpec::default();
+            p.info.tools = tools.iter().map(|t| t.to_string()).collect();
+            registry_for(&p)
                 .iter()
-                .all(|t| !matches!(t.name(), "bash_output" | "bash_kill"))
+                .map(|t| t.name().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(&[]),
+            [
+                "ask",
+                "bash",
+                "bash_kill",
+                "bash_output",
+                "edit",
+                "exit_plan",
+                "fetch",
+                "glob",
+                "grep",
+                "read",
+                "recall",
+                "todo",
+                "write"
+            ]
+        );
+        assert_eq!(
+            names(&["read", "bash"]),
+            ["bash", "bash_kill", "bash_output", "read", "recall"]
+        );
+        // Named without `bash`, they are not offered: there is nothing to read or stop.
+        assert_eq!(
+            names(&["read", "bash_output", "bash_kill"]),
+            ["read", "recall"]
+        );
+        for (p, text) in [
+            (Profile::Lean, bash::BACKGROUND_PROPERTY_LEAN),
+            (Profile::Full, bash::BACKGROUND_PROPERTY),
+        ] {
+            let bash = Bash.spec(p);
+            assert_eq!(
+                bash.input_schema["properties"]["background"]["description"], text,
+                "{p:?}"
+            );
+        }
+        assert!(
+            Bash.spec(Profile::Full)
+                .description
+                .starts_with("Run a command in the shell the environment note names,")
         );
         let output = BashOutput.spec(Profile::Full);
         assert_eq!(output.name, "bash_output");

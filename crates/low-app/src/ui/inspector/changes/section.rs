@@ -76,7 +76,10 @@ pub(super) fn section(
     let hunks = hunks_of(st, f);
     let kept = kept_of(st, cx, f);
     let comments = cx.drafts_of(&f.path);
-    let value = review::index_value(kind, f.added, f.removed, kept, hunks, comments);
+    let value = review::tagged_value(
+        review::index_value(kind, f.added, f.removed, kept, hunks, comments),
+        f,
+    );
     let path = f.path.clone();
     let resp = ui.scope_builder(
         UiBuilder::new()
@@ -208,10 +211,12 @@ fn header(
         _ => names::REVERT_FILE,
     };
     let revert_b = Button::new(revert_word).small().ghost();
-    let revert_b = if queued {
-        revert_b.disabled(QUEUED)
-    } else {
-        revert_b
+    // A file too large to keep has no revert: the button says why (plan-windows-shell 2.4).
+    let unkept = review::unkept_line(f.unkept);
+    let revert_b = match (&unkept, queued) {
+        (Some(why), _) => revert_b.disabled(why),
+        (None, true) => revert_b.disabled(QUEUED),
+        (None, false) => revert_b,
     };
     let inline_w = if inline {
         keep_b.width(ui) + revert_b.width(ui) + 2.0 * gap
@@ -292,7 +297,8 @@ fn header(
             p.galley(pos2(x, y - g.size().y / 2.0), g, c.text_muted);
             x += gw + t.space.sp6;
         }
-        let word = kind.word();
+        // The kind word and what commands did ("new · by a command").
+        let word = review::kind_words(kind, f);
         if !word.is_empty() {
             let g = look.layout(
                 &ctx,
@@ -508,6 +514,10 @@ fn file_menu(
         };
         push(MenuEntry::item(word), Some(FileAct::Fold));
     }
+    // A file too large to keep has no revert (plan-windows-shell 2.4).
+    if !review::can_revert(f) {
+        return (e, a);
+    }
     push(MenuEntry::Separator, None);
     let revert = MenuItem::new(review::revert_label(f)).destructive();
     let revert = if queued {
@@ -676,6 +686,24 @@ fn body(ui: &mut Ui, st: &mut ChangesUi, cx: &mut Ctx<'_>, f: &FileChangeSummary
             &[],
             CHANGED_H,
         );
+    }
+    // A command changed it while it was too large to keep: there are no lines to show,
+    // and it cannot be reverted (plan-windows-shell 2.4).
+    if let Some(line) = review::unkept_line(f.unkept).filter(|_| st.is_open(f)) {
+        let pad = t.space.sp12;
+        ui.add_space(t.space.sp6);
+        ui.horizontal(|ui| {
+            ui.add_space(pad);
+            super::super::text(
+                ui,
+                &line,
+                Type::Small,
+                c.text_muted,
+                Fit::Wrap((w - 2.0 * pad).max(0.0)),
+            );
+        });
+        ui.add_space(t.space.sp6);
+        return;
     }
     if !st.is_open(f) {
         if kind == FileKind::Deleted {

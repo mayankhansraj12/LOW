@@ -1,18 +1,26 @@
 //! `bash_output`: read what a background command printed since the last read, and whether
-//! it still runs (plan-windows-shell 2.3). Not offered yet: lane B2 fills it and lane FLIP
-//! puts it in the registry with the new `bash` text.
+//! it still runs (plan-windows-shell 2.3). Offered wherever `bash` is, never to sub-agents.
 
 use super::{Profile, Tool, ToolCx, ToolError, ToolOutput, parse_input};
+use crate::procs::ReadError;
 use async_trait::async_trait;
 use low_types::{ToolKind, ToolSpec};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::time::Duration;
+
+/// The longest a call may wait.
+const MAX_WAIT_MS: u64 = 600_000;
 
 pub struct BashOutput;
 
 #[derive(Deserialize)]
 struct BashOutputIn {
     id: String,
+    #[serde(default)]
+    wait_ms: Option<u64>,
+    #[serde(default)]
+    until: Option<String>,
 }
 
 #[async_trait]
@@ -51,13 +59,19 @@ impl Tool for BashOutput {
                 "background commands cannot be read here".into(),
             ));
         };
-        match procs.node(&a.id) {
-            Some(_) => Err(ToolError::Failed(
-                "reading background commands is not available yet".into(),
-            )),
-            None => Err(ToolError::Invalid(format!(
-                "there is no background command {}",
-                a.id
+        let until = match a.until.as_deref().filter(|u| !u.is_empty()) {
+            Some(u) => Some(regex::Regex::new(u).map_err(|e| {
+                ToolError::Invalid(format!("until is not a regular expression: {e}"))
+            })?),
+            None => None,
+        };
+        let wait = Duration::from_millis(a.wait_ms.unwrap_or(0).min(MAX_WAIT_MS));
+        let id = a.id.trim();
+        match procs.read(id, wait, until.as_ref(), &cx.cancel).await {
+            Ok(read) => Ok(ToolOutput::ok(read.render()).with_detail(read.detail())),
+            Err(ReadError::Cancelled) => Err(ToolError::Cancelled),
+            Err(ReadError::Unknown(id)) => Err(ToolError::Invalid(format!(
+                "there is no background command {id}"
             ))),
         }
     }

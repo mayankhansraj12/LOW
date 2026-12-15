@@ -51,9 +51,10 @@ use crate::stdio::{self, Events, Out};
 use crate::wire::{
     self, AgentAttach, AgentAttached, AgentDetail, AgentQuery, AttachParams, CellList, CellRef,
     CellText, CellsQuery, CommandInfo, Empty, Envelope, ErrorKind, FileItem, FileList, FilesQuery,
-    Hello, HelloParams, HostPaths, KeyBinding, Notification, OpParams, PROTOCOL, ProjectList,
-    Request, RpcError, SendAction, SendParams, SendResult, SessionList, SessionOpened, SessionRow,
-    SessionVisibleParams, SessionsQuery,
+    Hello, HelloParams, HostPaths, KeyBinding, Notification, OpParams, PROCESS_OUTPUT_MAX,
+    PROTOCOL, ProcessOutput, ProcessOutputQuery, ProjectList, Request, RpcError, SendAction,
+    SendParams, SendResult, SessionList, SessionOpened, SessionRow, SessionVisibleParams,
+    SessionsQuery,
 };
 use crate::{
     BridgeConfig, attach, changes, diagnostics, harness, jobs, local_ops, mcp, permissions,
@@ -119,6 +120,50 @@ impl From<RpcError> for Reply {
     fn from(e: RpcError) -> Self {
         Self::err(e)
     }
+}
+
+/// Bytes of a background command's log that end at `before` (its end without it), at most
+/// `limit` of them (at most [`PROCESS_OUTPUT_MAX`]): from the first line that begins in
+/// that range, unless that leaves nothing. A log not written yet reads as empty.
+pub(crate) fn read_output(
+    path: &Path,
+    before: Option<u64>,
+    limit: u32,
+) -> std::io::Result<ProcessOutput> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ProcessOutput {
+                text: String::new(),
+                start: 0,
+                end: 0,
+                total: 0,
+            });
+        }
+        Err(e) => return Err(e),
+    };
+    let total = file.metadata()?.len();
+    let end = before.map_or(total, |b| b.min(total));
+    let limit = u64::from(limit.min(PROCESS_OUTPUT_MAX));
+    let mut start = end.saturating_sub(limit);
+    let mut bytes = Vec::with_capacity((end - start) as usize);
+    file.seek(SeekFrom::Start(start))?;
+    file.take(end - start).read_to_end(&mut bytes)?;
+    // Cut inside a line: begin at the next one, when there is one.
+    if start > 0
+        && let Some(nl) = bytes.iter().position(|&b| b == b'\n')
+        && nl + 1 < bytes.len()
+    {
+        bytes.drain(..=nl);
+        start += nl as u64 + 1;
+    }
+    Ok(ProcessOutput {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        start,
+        end: start + bytes.len() as u64,
+        total,
+    })
 }
 
 pub(crate) fn unknown_session(id: &SessionId) -> Reply {
@@ -898,6 +943,46 @@ impl Ctx {
         Reply::ok(&detail)
     }
 
+    /// `session.process_output`: some of what a background command printed, read from its
+    /// log off the reactor's threads (plan-windows-shell 2.3). The app asks again only
+    /// when an update changed the command's counters.
+    async fn process_output(&self, q: &ProcessOutputQuery) -> Reply {
+        if self.host.engine(&q.id).is_none() {
+            return unknown_session(&q.id);
+        }
+        let node = match self.views.process(&q.id, &q.proc).await {
+            None => return not_attached(&q.id),
+            Some(None) => {
+                return Reply::err(RpcError::bad_params(format!(
+                    "session.process_output: {} is no background command of this session",
+                    q.proc
+                )));
+            }
+            Some(Some(node)) => node,
+        };
+        let Some(log) = node.log else {
+            return Reply::ok(&ProcessOutput {
+                text: String::new(),
+                start: 0,
+                end: 0,
+                total: 0,
+            });
+        };
+        let (before, limit) = (q.before, q.limit);
+        let read = tokio::task::spawn_blocking(move || {
+            read_output(Path::new(&log), before, limit.unwrap_or(PROCESS_OUTPUT_MAX))
+        })
+        .await;
+        match read {
+            Ok(Ok(out)) => Reply::ok(&out),
+            Ok(Err(e)) => Reply::error(
+                ErrorKind::Io,
+                format!("could not read the output of {}: {e}", q.proc),
+            ),
+            Err(e) => Reply::error(ErrorKind::Io, e.to_string()),
+        }
+    }
+
     /// `session.agent_attach`: a sub-agent's transcript, served as a view of its own by its
     /// own session id, from its engine while it runs (one more subscriber of the child, as
     /// the parent is) and from its log once it ended. It replaces the parent's earlier
@@ -1127,6 +1212,7 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         R::SessionSeen(p) => ctx.seen(&p.id),
         R::SessionAgent(q) => ctx.agent(q).await,
         R::SessionAgentAttach(p) => ctx.agent_attach(p).await,
+        R::SessionProcessOutput(q) => ctx.process_output(q).await,
         R::CompleteFiles(q) => ctx.complete(q).await,
 
         R::JobsStart(_) | R::JobsCancel(_) | R::JobsList(_) | R::JobsDiscard(_) => {
@@ -1274,6 +1360,44 @@ fn complete(files: &[(String, bool)], query: &str, limit: u32) -> Vec<FileItem> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `session.process_output` reads the end of a log, at most the limit, from a line's
+    /// beginning; earlier pages by `before`; a log not written yet is empty.
+    #[test]
+    fn process_output_reads_whole_lines_from_the_end() {
+        let dir = std::env::temp_dir().join(format!("low-proc-out-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("b1.txt");
+        let text = "one\ntwo\nthree é\nfour\n";
+        std::fs::write(&log, text).unwrap();
+        let total = text.len() as u64;
+
+        let all = read_output(&log, None, PROCESS_OUTPUT_MAX).unwrap();
+        assert_eq!((all.text.as_str(), all.start, all.end), (text, 0, total));
+        assert_eq!(all.total, total);
+
+        // 9 bytes from the end cut into "three é": the page starts at "four".
+        let tail = read_output(&log, None, 9).unwrap();
+        assert_eq!(tail.text, "four\n");
+        assert_eq!((tail.start, tail.end), (total - 5, total));
+
+        // The page before it, by `before`.
+        let page = read_output(&log, Some(tail.start), 12).unwrap();
+        assert_eq!(page.text, "three é\n");
+        assert_eq!(page.end, tail.start);
+        // A limit past the cap is the cap; `before` past the end is the end.
+        let capped = read_output(&log, Some(total + 100), u32::MAX).unwrap();
+        assert_eq!(capped.end, total);
+
+        // A cut with no line end in it keeps what it read.
+        std::fs::write(&log, "x".repeat(100)).unwrap();
+        let one = read_output(&log, None, 10).unwrap();
+        assert_eq!((one.text.len(), one.start, one.end), (10, 90, 100));
+
+        let none = read_output(&dir.join("b2.txt"), None, 10).unwrap();
+        assert_eq!((none.text.as_str(), none.total), ("", 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn completion_puts_prefix_matches_first() {

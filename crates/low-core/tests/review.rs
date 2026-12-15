@@ -3,6 +3,10 @@
 //! recorded as a change a rewind undoes; `Op::EditTodos` replaces the list, numbers new
 //! items and tells the model, at the next step boundary when a turn runs.
 //!
+//! What `bash` commands change (the command checkpoints, plan-windows-shell 2.4) is listed
+//! in Review "by a command", undone by a rewind with the preview's notes, and never blamed
+//! for the user's own edits between commands; a bound turns tracking off with its notice.
+//!
 //! Every model is the scripted mock; no network, a temporary `LOW_HOME`.
 
 mod review {
@@ -498,6 +502,302 @@ mod review {
             std::fs::read_to_string(dir.join(LEXER)).unwrap(),
             lexer_before().replace("self.next()?", "self.scan()?")
         );
+        handle.send(Op::Shutdown);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // -----------------------------------------------------------------------------------
+    // What commands change (plan-windows-shell 2.4). Unix: the commands are `sh`'s.
+
+    /// A turn, allowing every command it asks for.
+    #[cfg(unix)]
+    async fn turn_allowing(
+        handle: &EngineHandle,
+        rx: &mut mpsc::UnboundedReceiver<Event>,
+        text: &str,
+    ) -> Vec<Event> {
+        handle.send(Op::user(text));
+        let mut seen = Vec::new();
+        loop {
+            let got = collect(rx, |e| {
+                matches!(e, Event::ApprovalRequested(_) | Event::TurnFinished { .. })
+            })
+            .await;
+            let ask = match got.last() {
+                Some(Event::ApprovalRequested(req)) => Some(req.id),
+                _ => None,
+            };
+            seen.extend(got);
+            match ask {
+                Some(request) => handle.send(Op::Approval {
+                    request,
+                    decision: Decision::AllowOnce,
+                }),
+                None => return seen,
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn user_item(events: &[Event]) -> low_types::ItemId {
+        events
+            .iter()
+            .find_map(|e| match e {
+                Event::ItemCommitted(i) if i.origin == low_types::Origin::User => Some(i.id),
+                _ => None,
+            })
+            .expect("the turn committed its user message")
+    }
+
+    /// Review's rows now, by path.
+    #[cfg(unix)]
+    async fn review_rows(handle: &EngineHandle) -> Vec<FileChangeSummary> {
+        let (snap, _rx) = handle.attach().await.unwrap();
+        let mut rows = snap.changes;
+        rows.sort_by(|a, b| a.path.cmp(&b.path));
+        rows
+    }
+
+    #[cfg(unix)]
+    async fn preview(
+        handle: &EngineHandle,
+        rx: &mut mpsc::UnboundedReceiver<Event>,
+        to: low_types::ItemId,
+    ) -> (Vec<FileChangeSummary>, Vec<String>) {
+        handle.send(Op::RewindPreview { to });
+        match collect(rx, |e| matches!(e, Event::RewindPreview { .. }))
+            .await
+            .pop()
+        {
+            Some(Event::RewindPreview { files, notes, .. }) => (files, notes),
+            other => panic!("no preview: {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    async fn rewind_files(
+        handle: &EngineHandle,
+        rx: &mut mpsc::UnboundedReceiver<Event>,
+        to: low_types::ItemId,
+    ) -> Vec<Event> {
+        handle.send(Op::Rewind {
+            to,
+            conversation: false,
+            files: true,
+        });
+        collect(rx, |e| matches!(e, Event::Changes { .. })).await
+    }
+
+    #[cfg(unix)]
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    fn bash(id: &str, command: &str) -> MockReply {
+        MockReply::tool(id, "bash", json!({ "command": command }))
+    }
+
+    /// A command's create, change, delete, chmod and link: each listed in Review by one
+    /// command, named in the rewind's preview, and undone by the rewind, the folder it made
+    /// with them.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_commands_changes_are_in_review_and_a_rewind_undoes_them() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp("commands");
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        std::fs::write(dir.join("gone.txt"), "bye\n").unwrap();
+        std::fs::write(dir.join("run.sh"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(dir.join("run.sh"), std::fs::Permissions::from_mode(0o644))
+            .unwrap();
+        // git's HEAD, moved by the command below.
+        std::fs::create_dir_all(dir.join(".git/refs/heads")).unwrap();
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(dir.join(".git/refs/heads/main"), "aaaa\n").unwrap();
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("Hello."),
+            bash(
+                "b1",
+                "mkdir -p out/deep && printf 'new\\n' > out/deep/made.txt && printf 'two\\n' >> a.txt && rm gone.txt && chmod 755 run.sh && ln -s a.txt link.txt && printf 'bbbb\\n' > .git/refs/heads/main",
+            ),
+            MockReply::text("Ran."),
+        ]));
+        let handle = spawn(config(mock, &dir, PermissionMode::AcceptEdits));
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        turn(&handle, &mut rx, "hi").await;
+        let events = turn_allowing(&handle, &mut rx, "run it").await;
+        let to = user_item(&events);
+        assert!(notices(&events).is_empty(), "{:?}", notices(&events));
+        assert!(dir.join("out/deep/made.txt").exists(), "the command ran");
+
+        let rows = review_rows(&handle).await;
+        assert_eq!(
+            rows.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+            [
+                "a.txt",
+                "gone.txt",
+                "link.txt",
+                "out/deep/made.txt",
+                "run.sh"
+            ]
+        );
+        assert!(
+            rows.iter().all(|r| r.commands == 1 && r.edits == 1),
+            "{rows:?}"
+        );
+        let gone = &rows[1];
+        assert!(gone.deleted && !gone.created);
+        assert!(rows[2].created && rows[3].created);
+        assert_eq!((rows[0].added, rows[0].removed), (1, 0));
+        assert_eq!((rows[4].added, rows[4].removed), (0, 0), "its mode alone");
+
+        let (files, notes) = preview(&handle, &mut rx, to).await;
+        assert_eq!(files.len(), 5);
+        assert_eq!(
+            notes,
+            [
+                "Also undoes what 1 command changed (5 files).",
+                "Not undone: build output and other ignored files.",
+                "A command in this range made a commit or changed the branch. Rewind puts the files back but does not change git history.",
+            ]
+        );
+
+        let events = rewind_files(&handle, &mut rx, to).await;
+        assert!(
+            notices(&events).iter().any(|(l, t)| *l == Level::Info
+                && t == "restored 5 files. What they held is kept with this session."),
+            "{:?}",
+            notices(&events)
+        );
+        assert_eq!(changes(&events), Some(Vec::new()));
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("gone.txt")).unwrap(),
+            "bye\n"
+        );
+        assert_eq!(mode(&dir.join("run.sh")), 0o644);
+        assert!(std::fs::symlink_metadata(dir.join("link.txt")).is_err());
+        assert!(
+            !dir.join("out").exists(),
+            "the folders it made, emptied, go"
+        );
+        // History is not touched.
+        assert_eq!(
+            std::fs::read_to_string(dir.join(".git/refs/heads/main")).unwrap(),
+            "bbbb\n"
+        );
+        handle.send(Op::Shutdown);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the user changes by hand between two commands is theirs: not listed, and not
+    /// undone by rewinding the second command.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn your_edit_between_two_commands_is_never_blamed_on_one() {
+        let dir = tmp("yours");
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        let mock = Arc::new(MockProvider::new([
+            bash("b1", "printf 1 > one.txt"),
+            MockReply::text("Done."),
+            bash("b2", "printf 2 > two.txt"),
+            MockReply::text("Done."),
+        ]));
+        let handle = spawn(config(mock, &dir, PermissionMode::AcceptEdits));
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        turn_allowing(&handle, &mut rx, "first").await;
+        std::fs::write(dir.join("a.txt"), "mine\n").unwrap();
+        std::fs::write(dir.join("mine.txt"), "mine\n").unwrap();
+        let events = turn_allowing(&handle, &mut rx, "second").await;
+        let to = user_item(&events);
+
+        let rows = review_rows(&handle).await;
+        assert_eq!(
+            rows.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+            ["one.txt", "two.txt"]
+        );
+        let (_, notes) = preview(&handle, &mut rx, to).await;
+        assert_eq!(notes[0], "Also undoes what 1 command changed (1 file).");
+        rewind_files(&handle, &mut rx, to).await;
+        assert!(!dir.join("two.txt").exists() && dir.join("one.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "mine\n"
+        );
+        assert!(dir.join("mine.txt").exists());
+        handle.send(Op::Shutdown);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A command's file the rewind cannot remove keeps its record, and the same rewind run
+    /// again removes it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_commands_file_that_could_not_be_put_back_keeps_its_record() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp("held");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("Hello."),
+            bash("b1", "mkdir sub && printf x > sub/made.txt"),
+            MockReply::text("Ran."),
+        ]));
+        let handle = spawn(config(mock, &dir, PermissionMode::AcceptEdits));
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        turn(&handle, &mut rx, "hi").await;
+        let to = user_item(&turn_allowing(&handle, &mut rx, "run it").await);
+        // Its folder cannot be written: the file cannot be removed.
+        let sub = dir.join("sub");
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let events = rewind_files(&handle, &mut rx, to).await;
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let said = notices(&events);
+        assert!(
+            said.iter().any(|(l, t)| *l == Level::Warn
+                && t.starts_with("restored 0 of 1 file(s); could not restore sub/made.txt")),
+            "{said:?}"
+        );
+        let rows = changes(&events).unwrap();
+        assert_eq!(rows.len(), 1, "the record is kept");
+        assert_eq!(rows[0].commands, 1);
+
+        let events = rewind_files(&handle, &mut rx, to).await;
+        assert_eq!(changes(&events), Some(Vec::new()));
+        assert!(!sub.exists());
+        handle.send(Op::Shutdown);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Past `[rewind] max_files`, commands are not tracked, and the session is told once.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_bound_turns_tracking_off_with_its_notice() {
+        let dir = tmp("bound");
+        for f in ["a", "b", "c"] {
+            std::fs::write(dir.join(f), f).unwrap();
+        }
+        let mock = Arc::new(MockProvider::new([
+            bash("b1", "printf 1 > one.txt"),
+            MockReply::text("Done."),
+            bash("b2", "printf 2 > two.txt"),
+            MockReply::text("Done."),
+        ]));
+        let mut cfg = config(mock, &dir, PermissionMode::AcceptEdits);
+        cfg.config.rewind.max_files = 2;
+        let handle = spawn(cfg);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        let events = turn_allowing(&handle, &mut rx, "first").await;
+        assert_eq!(
+            notices(&events),
+            [(
+                Level::Warn,
+                "Changes made by commands are not tracked in this project: it has more than 2 files that are not ignored. Rewind and Review cover edits only.".to_string()
+            )]
+        );
+        let events = turn_allowing(&handle, &mut rx, "second").await;
+        assert!(notices(&events).is_empty(), "once a session");
+        assert!(review_rows(&handle).await.is_empty());
         handle.send(Op::Shutdown);
         let _ = std::fs::remove_dir_all(&dir);
     }

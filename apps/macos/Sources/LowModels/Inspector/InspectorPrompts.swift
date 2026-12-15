@@ -107,6 +107,9 @@ public struct RewindState: Equatable, Sendable {
     public var files: [ChangedFile]?
     /// The host could not answer the preview (an older host): the list is left out.
     public var previewFailed: Bool
+    /// The preview's notes (plan-windows-shell 2.4): what commands it also undoes, what it
+    /// stops and cannot put back. `lines` gives those of the choice made.
+    public var notes: [String] = []
 
     public init(
         to: ItemID, message: String, choice: RewindChoice = .conversationAndFiles,
@@ -147,6 +150,10 @@ public struct RewindState: Equatable, Sendable {
                 + " model's cache, so nothing is read again. This cannot be undone."
             : "This cannot be undone."
     }
+
+    /// The preview's notes the dialog shows under the files: every one with the files,
+    /// only the background commands' line with "Conversation only".
+    public var lines: [String] { ReviewWords.rewindNotes(notes, files: choice.files) }
 
     /// The counts of a file the rewind restores, as it would change it: "−18", "+4".
     public static func counts(_ file: ChangedFile) -> [String] {

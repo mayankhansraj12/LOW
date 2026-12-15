@@ -134,8 +134,24 @@ extension LowApp {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if quittingForUpdate { return .terminateNow }
-        guard let model, model.workingCount > 0 else { return .terminateNow }
-        return Self.askToQuit(model.workingCount) ? .terminateNow : .terminateCancel
+        guard let model else { return .terminateNow }
+        if model.workingCount > 0 {
+            return Self.askToQuit(model.workingCount) ? .terminateNow : .terminateCancel
+        }
+        if model.runningProcesses > 0 {
+            return Self.askToStop(model.runningProcesses) ? .terminateNow : .terminateCancel
+        }
+        return .terminateNow
+    }
+
+    /// "This session has 2 background commands running. Closing it stops them." with
+    /// Close and stop and Cancel (plan-windows-shell 2.3). True when the user goes on.
+    static func askToStop(_ running: Int) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = ProcessWordsText.close(running)
+        alert.addButton(withTitle: ProcessWordsText.closeAndStop)
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// "2 sessions are still working. They stop now and can be resumed later." True when

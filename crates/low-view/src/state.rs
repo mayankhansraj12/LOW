@@ -75,6 +75,10 @@ pub struct Cell {
     /// Assistant cells: the pages the answer cited (`Shown.sources`), the "Sources" row
     /// under it. Empty for other cells.
     pub sources: Vec<low_types::WebSource>,
+    /// Tool cells: the background command this `bash` call started (`b1`), for "Started
+    /// in the background · b1" and **Show output** (plan-windows-shell 2.3). `None` for
+    /// other cells.
+    pub process: Option<String>,
     /// The output so far ends inside a line (counted in `lines`).
     open_line: bool,
     /// Assistant cells while they stream: how far `md` is parsed for good, so a delta
@@ -214,6 +218,7 @@ impl Cell {
             steered: false,
             search: None,
             sources: Vec::new(),
+            process: None,
             open_line: false,
             md_tail: markdown::Tail::default(),
         }
@@ -286,6 +291,14 @@ pub struct AppState {
     /// The last `Event::RewindPreview`: (checkpoint, files a rewind would change). Dropped
     /// when any file changes.
     pub rewind_preview: Option<(low_types::ItemId, Vec<FileChangeSummary>)>,
+    /// What else that rewind does or cannot do, in sentences (`Event::RewindPreview`'s
+    /// `notes`: "Also undoes what 2 commands changed (5 files)."). Kept and dropped with
+    /// [`Self::rewind_preview`].
+    pub rewind_notes: Vec<String>,
+    /// The session's background commands, running or ended, in the order they started
+    /// (`Snapshot::processes`, then `Event::Process`, each put by `id`; plan-windows-shell
+    /// 2.3). A rewind keeps them: the engine says when it stopped one.
+    pub processes: Vec<low_types::ProcessNode>,
     /// The pinned notes, numbered from 1 (`Command::Unpin` takes the number).
     pub pins: Vec<Pin>,
     /// Messages sent during the turn that wait for it to end, oldest first; `Op::Unqueue`
@@ -421,6 +434,9 @@ fn user_cell(item: &low_types::TranscriptItem) -> Option<Cell> {
         return None;
     }
     let mut c = Cell::new(CellKind::User, text);
+    // Its item, to rewind to: a message replayed from the log too (`/rewind` after a
+    // resume).
+    c.item = Some(item.id);
     c.attachments = item.shown.attachments.clone();
     c.images = item.shown.images;
     c.files = files;
@@ -462,6 +478,8 @@ impl AppState {
             changes: snap.changes.clone(),
             diff: None,
             rewind_preview: None,
+            rewind_notes: Vec::new(),
+            processes: snap.processes.clone(),
             pins: snap.pins.clone(),
             queued: snap.queued.clone(),
             pending: snap.pending.iter().cloned().collect(),
@@ -532,7 +550,50 @@ impl AppState {
             s.calls_in_flight(&running);
         }
         s.place_agents();
+        let calls: Vec<(String, String)> = s
+            .processes
+            .iter()
+            .map(|p| (p.call.clone(), p.id.clone()))
+            .collect();
+        for (call, id) in calls {
+            s.place_process(&call, &id);
+        }
         s
+    }
+
+    /// Give the `bash` cell of `call` the background command `id` it started; nothing
+    /// when the cell is not there (or has it already).
+    fn place_process(&mut self, call: &str, id: &str) {
+        let Some(i) = self
+            .cells
+            .iter()
+            .rposition(|c| c.kind == CellKind::Tool && c.call.as_deref() == Some(call))
+        else {
+            return;
+        };
+        if self.cells[i].process.as_deref() != Some(id) {
+            self.cells[i].process = Some(id.to_string());
+            self.bump(i);
+        }
+    }
+
+    /// A background command started or changed: put by its `id`.
+    fn put_process(&mut self, node: &low_types::ProcessNode) {
+        match self.processes.iter_mut().find(|p| p.id == node.id) {
+            Some(p) => *p = node.clone(),
+            None => self.processes.push(node.clone()),
+        }
+        self.place_process(&node.call, &node.id);
+    }
+
+    /// The background commands that still run.
+    pub fn running_processes(&self) -> usize {
+        self.processes.iter().filter(|p| p.running()).count()
+    }
+
+    /// A background command by its id (`b1`).
+    pub fn process(&self, id: &str) -> Option<&low_types::ProcessNode> {
+        self.processes.iter().find(|p| p.id == id)
     }
 
     /// A snapshot taken while an answer's calls run: of its calls that have not finished,
@@ -1072,8 +1133,7 @@ impl AppState {
             Event::HostedTool(call) => self.hosted_tool(call),
             Event::ItemCommitted(item) => match item.origin {
                 Origin::User | Origin::Mention => {
-                    if let Some(mut c) = user_cell(item) {
-                        c.item = Some(item.id);
+                    if let Some(c) = user_cell(item) {
                         self.push(c);
                     }
                 }
@@ -1340,8 +1400,7 @@ impl AppState {
             Event::AgentStep { call, step } => self.agents.step(call, step.clone()),
             // The engine's own wait, read by a parent from its sub-agents: their nodes say it.
             Event::Held(_) => {}
-            // Background commands: lane 0b keeps them in the state.
-            Event::Process(_) => {}
+            Event::Process(node) => self.put_process(node),
             Event::ReasoningChanged { level } => self.reasoning = *level,
             Event::CompactionStarted(c) => {
                 self.compaction = Some(*c);
@@ -1394,17 +1453,25 @@ impl AppState {
                 }
                 self.push(Cell::new(CellKind::Divider, "rewound"));
                 self.rewind_preview = None;
+                self.rewind_notes.clear();
             }
             Event::FileChanged {
                 path,
+                call,
                 created,
                 added,
                 removed,
                 hunks,
                 deleted,
                 binary,
-                ..
             } => {
+                // A `bash` call's change, as the command checkpoints find it (plan-windows-
+                // shell 2.4): counted among the edits and as a command's.
+                let command = u32::from(self.cells.iter().any(|c| {
+                    c.kind == CellKind::Tool
+                        && c.call.as_deref() == Some(call.as_str())
+                        && (c.title == "bash" || c.title.starts_with("bash "))
+                }));
                 match self.changes.iter_mut().find(|c| c.path == *path) {
                     Some(c) => {
                         c.created = *created;
@@ -1414,9 +1481,10 @@ impl AppState {
                         c.deleted = *deleted;
                         c.binary = *binary;
                         c.edits += 1;
+                        c.commands += command;
                     }
                     None => self.changes.push(FileChangeSummary {
-                        commands: 0,
+                        commands: command,
                         unkept: None,
                         path: path.clone(),
                         created: *created,
@@ -1438,6 +1506,7 @@ impl AppState {
                 self.changes = files.clone();
                 self.diff = None;
                 self.rewind_preview = None;
+                self.rewind_notes.clear();
             }
             Event::Diff { path, unified, rev } => {
                 self.diff = Some(ShownDiff {
@@ -1446,8 +1515,9 @@ impl AppState {
                     rev: rev.clone(),
                 })
             }
-            Event::RewindPreview { to, files, .. } => {
+            Event::RewindPreview { to, files, notes } => {
                 self.rewind_preview = Some((*to, files.clone()));
+                self.rewind_notes = notes.clone();
             }
             Event::TurnFinished { stats, .. } => {
                 // Web calls no answer kept: the turn ended before its answer.
@@ -1596,6 +1666,7 @@ impl AppState {
             self.diff = None;
         }
         self.rewind_preview = None;
+        self.rewind_notes.clear();
     }
 
     /// Toggle the expanded view of the most recent tool cell.
@@ -1680,6 +1751,21 @@ mod tests {
             billing: None,
             price: None,
         }
+    }
+
+    /// A resumed session's messages can be rewound to: their cells carry their items
+    /// (`/rewind` in the terminal after a resume).
+    #[test]
+    fn replayed_messages_keep_their_items() {
+        let mut first = item(Origin::User, Message::user_text("Fix the lexer"));
+        first.id = ItemId(4);
+        let mut snapshot = snap();
+        snapshot.items = vec![first];
+        let s = AppState::new(&snapshot, false);
+        assert_eq!(
+            s.user_turn_back(1),
+            Some((ItemId(4), "Fix the lexer".to_string()))
+        );
     }
 
     fn item(origin: Origin, m: Message) -> TranscriptItem {
@@ -2197,6 +2283,117 @@ mod tests {
         let long = "x\n".repeat(MAX_TOOL_OUTPUT);
         s.apply(&out(&long));
         assert_eq!(lines(&s) as usize, 2 + MAX_TOOL_OUTPUT);
+    }
+
+    /// Background commands (plan-windows-shell 2.3): the snapshot's, then each
+    /// `Event::Process` put by `id`; the `bash` cell that started one names it.
+    #[test]
+    fn background_commands_are_kept_by_id_and_name_their_cell() {
+        use low_types::{ProcessNode, ProcessState, ProcessStop};
+        let node = |id: &str, call: &str, state| ProcessNode {
+            id: id.into(),
+            call: call.into(),
+            command: "npm run dev".into(),
+            state,
+            started_ms: 1,
+            ..Default::default()
+        };
+        let mut sn = snap();
+        sn.processes = vec![node("b1", "old", ProcessState::Exited)];
+        let mut s = AppState::new(&sn, false);
+        assert_eq!(s.processes.len(), 1);
+        assert_eq!(s.running_processes(), 0);
+
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&Event::ToolStarted {
+            call: "c7".into(),
+            name: "bash".into(),
+            title: "bash npm run dev".into(),
+            label: None,
+        });
+        let i = s
+            .cells
+            .iter()
+            .position(|c| c.call.as_deref() == Some("c7"))
+            .unwrap();
+        let before = s.cells[i].version;
+        s.apply(&Event::Process(node("b2", "c7", ProcessState::Running)));
+        assert_eq!(s.cells[i].process.as_deref(), Some("b2"));
+        assert!(s.cells[i].version > before, "the cell is drawn again");
+        assert_eq!(s.running_processes(), 1);
+        assert_eq!(
+            s.processes
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            ["b1", "b2"]
+        );
+
+        // Its counters, then its end: the same node, put again; the cell is not touched.
+        let v = s.cells[i].version;
+        let mut busy = node("b2", "c7", ProcessState::Running);
+        busy.lines = 42;
+        s.apply(&Event::Process(busy));
+        assert_eq!(s.process("b2").unwrap().lines, 42);
+        assert_eq!(s.cells[i].version, v);
+        let mut stopped = node("b2", "c7", ProcessState::Stopped);
+        stopped.why = Some(ProcessStop::User);
+        s.apply(&Event::Process(stopped));
+        assert_eq!(s.processes.len(), 2);
+        assert_eq!(s.running_processes(), 0);
+        assert_eq!(s.process("b2").unwrap().why, Some(ProcessStop::User));
+
+        // A state built from a snapshot names the cell too.
+        let mut sn = snap();
+        sn.processes = s.processes.clone();
+        let mut t = AppState::new(&sn, false);
+        t.apply(&Event::ToolStarted {
+            call: "c9".into(),
+            name: "bash".into(),
+            title: "bash cargo watch".into(),
+            label: None,
+        });
+        t.apply(&Event::Process(node("b3", "c9", ProcessState::Running)));
+        assert_eq!(t.cells.last().unwrap().process.as_deref(), Some("b3"));
+    }
+
+    /// A command's change counts among the edits and as a command's (plan-windows-shell
+    /// 2.4); a rewind preview's notes come and go with it.
+    #[test]
+    fn a_commands_change_is_counted_and_the_preview_keeps_its_notes() {
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::TurnStarted { turn: 1 });
+        for (call, name, title) in [("e1", "edit", "edit a.rs"), ("x1", "bash", "bash make")] {
+            s.apply(&Event::ToolStarted {
+                call: call.into(),
+                name: name.into(),
+                title: title.into(),
+                label: None,
+            });
+        }
+        let changed = |call: &str| Event::FileChanged {
+            path: "a.rs".into(),
+            call: call.into(),
+            created: false,
+            added: 1,
+            removed: 0,
+            hunks: None,
+            deleted: false,
+            binary: false,
+        };
+        s.apply(&changed("e1"));
+        assert_eq!((s.changes[0].edits, s.changes[0].commands), (1, 0));
+        s.apply(&changed("x1"));
+        assert_eq!((s.changes[0].edits, s.changes[0].commands), (2, 1));
+
+        s.apply(&Event::RewindPreview {
+            to: ItemId(1),
+            files: s.changes.clone(),
+            notes: vec!["Also undoes what 1 command changed (1 file).".into()],
+        });
+        assert_eq!(s.rewind_notes.len(), 1);
+        s.apply(&changed("e1"));
+        assert!(s.rewind_preview.is_none() && s.rewind_notes.is_empty());
     }
 
     #[test]

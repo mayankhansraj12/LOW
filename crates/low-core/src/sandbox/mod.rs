@@ -16,10 +16,12 @@
 //! objects) is in `low-jail`, which the readers' jail shares.
 
 mod cache;
+mod netshim;
 mod probe;
 mod seatbelt;
 
 use crate::config::{Config, Paths};
+use crate::netproxy::{self, Endpoint, Proxy};
 use crate::permissions::AutoBasis;
 use low_jail::{bwrap, landlock, seccomp};
 use low_types::{NetMode, ProbeResult, SandboxKind, SandboxState, SandboxStatus};
@@ -105,8 +107,10 @@ pub(crate) enum Mech {
         abi: u32,
     },
     /// Windows: a write-restricted token, per-folder SIDs and a Job object. Never a
-    /// candidate yet: lane A3 verifies it.
-    #[allow(dead_code)] // Lane A3 makes it a candidate on Windows.
+    /// candidate: the Windows spike found commands escape it (Explorer's COM objects), so
+    /// Windows commands run unsandboxed in a Job object and LOW points to WSL 2. Kept for
+    /// the cache's and the protocol's `restricted`.
+    #[allow(dead_code)]
     Restricted,
 }
 
@@ -174,8 +178,8 @@ struct Candidates {
     none: String,
 }
 
-/// `LOW_SANDBOX_MECHANISM` (`seatbelt`, `bwrap`, `landlock`, `restricted` or `none`) picks
-/// one, for the tests and CI; otherwise every mechanism found is a candidate.
+/// `LOW_SANDBOX_MECHANISM` (`seatbelt`, `bwrap`, `landlock` or `none`) picks one, for the
+/// tests and CI; otherwise every mechanism found is a candidate. Windows has none.
 fn candidates() -> Candidates {
     let only = std::env::var("LOW_SANDBOX_MECHANISM").ok();
     let wants = |k: &str| only.as_deref().is_none_or(|o| o == k);
@@ -204,7 +208,9 @@ fn candidates() -> Candidates {
             none.push(format!("Landlock ABI {abi}"));
         }
     } else {
-        none.push("LOW has no OS sandbox on Windows yet".into());
+        // The restricted-token sandbox did not hold (plan-windows-shell, the spike's
+        // no-go): Windows commands run in a Job object only, and nothing is probed.
+        none.push(low_view::words::SANDBOX_NONE_WINDOWS.into());
     }
     if only.as_deref() == Some("none") {
         mechs.clear();
@@ -224,17 +230,68 @@ enum Prepared {
     Bwrap {
         path: PathBuf,
         args: Vec<OsString>,
+        /// In allowlist mode: LOW itself, started first in the namespace as the relay to
+        /// the proxy ([`netshim`]).
+        shim: Option<Shim>,
     },
     #[cfg(target_os = "linux")]
     Landlock(Arc<landlock::Restriction>),
 }
 
+/// bubblewrap's relay: the program that runs it, the port it listens on in the
+/// namespace, and the proxy's socket it forwards to.
+struct Shim {
+    helper: Helper,
+    port: u16,
+    socket: PathBuf,
+}
+
+/// Why `mech` cannot hold commands to the proxy, in the words the user reads; `Ok` when
+/// it can, or the policy is not in allowlist mode.
+fn holds_allowlist(mech: &Mech, net: NetMode) -> Result<(), &'static str> {
+    if net != NetMode::Allowlist {
+        return Ok(());
+    }
+    match mech {
+        Mech::Seatbelt | Mech::Bwrap { .. } => Ok(()),
+        // Its network rules allow a port on any address.
+        Mech::Landlock { .. } => Err(ALLOWLIST_LANDLOCK),
+        Mech::Restricted => Err(ALLOWLIST_WINDOWS),
+    }
+}
+
+/// Landlock's refusal of `network = "allowlist"`.
+pub const ALLOWLIST_LANDLOCK: &str = "The allowlist needs bubblewrap.";
+
+/// Windows' refusal of `network = "allowlist"`.
+pub const ALLOWLIST_WINDOWS: &str = "The allowlist is not available on Windows yet: this \
+     sandbox cannot hold commands to the proxy.";
+
 impl Prepared {
-    fn new(mech: &Mech, policy: &Policy) -> std::io::Result<Prepared> {
+    /// The wrapper for `mech` and `policy`; in allowlist mode `proxy` is the started
+    /// proxy the commands are held to.
+    fn with_proxy(
+        mech: &Mech,
+        policy: &Policy,
+        proxy: Option<&Endpoint>,
+    ) -> std::io::Result<Prepared> {
         let policy = &with_hole(policy, loosened());
+        holds_allowlist(mech, policy.net).map_err(std::io::Error::other)?;
+        let proxy = match (policy.net, proxy) {
+            (NetMode::Allowlist, Some(p)) => Some(p),
+            (NetMode::Allowlist, None) => {
+                return Err(std::io::Error::other(
+                    "the allowlist's proxy has not started",
+                ));
+            }
+            _ => None,
+        };
         match mech {
             Mech::Seatbelt => {
-                let (profile, params) = seatbelt::profile(policy);
+                let (profile, mut params) = seatbelt::profile(policy);
+                if let Some(p) = proxy {
+                    params.push((seatbelt::PROXY_PORT.into(), p.port.to_string().into()));
+                }
                 Ok(Prepared::Seatbelt { profile, params })
             }
             Mech::Bwrap {
@@ -252,9 +309,26 @@ impl Prepared {
                 let args = bwrap::args(policy, *disable_userns, &|p| {
                     std::fs::symlink_metadata(p).ok().map(|m| m.is_dir())
                 });
+                let shim = match proxy {
+                    Some(p) => {
+                        let socket = p.socket.clone().ok_or_else(|| {
+                            std::io::Error::other("the allowlist's proxy has no socket")
+                        })?;
+                        let helper = helper().ok_or_else(|| {
+                            std::io::Error::other("LOW cannot find its own program")
+                        })?;
+                        Some(Shim {
+                            helper,
+                            port: p.port,
+                            socket,
+                        })
+                    }
+                    None => None,
+                };
                 Ok(Prepared::Bwrap {
                     path: path.clone(),
                     args,
+                    shim,
                 })
             }
             #[cfg(target_os = "linux")]
@@ -278,15 +352,34 @@ impl Prepared {
                 c.current_dir(dir);
                 c
             }
-            Prepared::Bwrap { path, args: pre } => {
+            Prepared::Bwrap {
+                path,
+                args: pre,
+                shim,
+            } => {
                 let mut c = std::process::Command::new(path);
-                c.args(pre)
-                    .arg("--chdir")
-                    .arg(dir)
-                    .arg("--")
-                    .arg(program)
-                    .args(args)
-                    .current_dir(dir);
+                c.args(pre).arg("--chdir").arg(dir).arg("--");
+                match shim {
+                    // LOW first, as the relay; it runs the command.
+                    Some(s) => {
+                        let spec = netshim::Spec {
+                            port: s.port,
+                            socket: s.socket.clone(),
+                            argv: std::iter::once(program)
+                                .chain(args.iter().copied())
+                                .map(|a| a.to_string_lossy().into_owned())
+                                .collect(),
+                        };
+                        c.arg(&s.helper.program).args(&s.helper.args).env(
+                            netshim::ENV,
+                            serde_json::to_string(&spec).unwrap_or_default(),
+                        );
+                    }
+                    None => {
+                        c.arg(program).args(args);
+                    }
+                }
+                c.current_dir(dir);
                 c
             }
             #[cfg(target_os = "linux")]
@@ -382,7 +475,7 @@ fn gate(paths: &Paths, key: &str) -> Arc<Gate> {
 #[derive(Clone, Debug)]
 struct CheckInput {
     paths: Paths,
-    network: bool,
+    net: NetMode,
     key: String,
 }
 
@@ -461,6 +554,11 @@ fn with_hole(policy: &Policy, hole: Option<&str>) -> Policy {
 pub const HINT: &str =
     "[sandbox] This command was kept from writing outside the project or from using the network.";
 
+/// The line added in allowlist mode when a command seems to have tried the network
+/// without the proxy (a tool that ignores `HTTPS_PROXY`, git over SSH).
+pub const ALLOWLIST_HINT: &str = "[sandbox] This command tried to reach the network directly. \
+     In allowlist mode only programs that use the proxy get through.";
+
 /// The line added when a tool tried to start its own sandbox inside LOW's.
 pub const NESTED_HINT: &str = "[sandbox] This tool tried to start its own sandbox, which cannot \
      run inside LOW's; look for a flag that turns it off (swift build --disable-sandbox).";
@@ -480,6 +578,9 @@ pub struct Sandbox {
     gate: Arc<Gate>,
     input: CheckInput,
     prepared: Mutex<Option<(Mech, Arc<Prepared>)>>,
+    /// The allowlist's proxy (inert unless `network = "allowlist"`), started at the first
+    /// command.
+    proxy: Arc<Proxy>,
 }
 
 impl std::fmt::Debug for Sandbox {
@@ -514,12 +615,19 @@ impl Sandbox {
                 return Err(std::io::Error::other("no sandbox on this computer"));
             }
         };
+        // In allowlist mode the proxy starts with the first command; nothing listens before.
+        let proxy = match self.policy.net {
+            NetMode::Allowlist => Some(self.proxy.start().map_err(|e| {
+                std::io::Error::other(format!("the allowlist's proxy did not start: {e}"))
+            })?),
+            _ => None,
+        };
         let prepared = {
             let mut slot = self.prepared.lock().unwrap();
             match slot.as_ref() {
                 Some((m, p)) if *m == mech => p.clone(),
                 _ => {
-                    let p = Arc::new(Prepared::new(&mech, &self.policy)?);
+                    let p = Arc::new(Prepared::with_proxy(&mech, &self.policy, proxy.as_ref())?);
                     *slot = Some((mech, p.clone()));
                     p
                 }
@@ -529,23 +637,37 @@ impl Sandbox {
         if let Some(t) = self.policy.temp_dir() {
             c.env("TMPDIR", t);
         }
+        if let Some(p) = &proxy {
+            for (k, v) in netproxy::env(p.port) {
+                c.env(k, v);
+            }
+        }
         Ok(c.into())
     }
 
     /// Start `line` in `dir` inside the sandbox, as a process tree ([`crate::proc`]): the
-    /// wrapped command with the sandbox's own environment ([`env`]), then `setup` (the
-    /// caller's environment and pipes). Call [`Sandbox::ready`] and [`Sandbox::prepare`]
-    /// first. The `restricted` mechanism (lane A3) starts commands with its own spawner
-    /// here.
+    /// wrapped command with the shell's variables and the sandbox's own environment
+    /// ([`env`]), then `setup` (the caller's environment and pipes). Call
+    /// [`Sandbox::ready`] and [`Sandbox::prepare`] first. On Windows the shell's arguments
+    /// go as one command line, quoted the way that shell reads them back.
     pub fn spawn(
         &self,
         line: &crate::shell::CommandLine,
         dir: &Path,
         setup: impl FnOnce(&mut tokio::process::Command),
     ) -> Result<(tokio::process::Child, crate::proc::Tree), SpawnError> {
+        #[cfg(windows)]
+        let args: Vec<&OsStr> = Vec::new();
+        #[cfg(not(windows))]
+        let args = line.args();
         let mut cmd = self
-            .command(line.program(), &line.args(), dir)
+            .command(line.program(), &args, dir)
             .map_err(|e| SpawnError::Refused(e.to_string()))?;
+        #[cfg(windows)]
+        cmd.raw_arg(line.windows_args());
+        for (k, v) in line.env() {
+            cmd.env(k, v);
+        }
         for (k, v) in env(&self.policy) {
             cmd.env(k, v);
         }
@@ -553,10 +675,9 @@ impl Sandbox {
         crate::proc::spawn(&mut cmd).map_err(SpawnError::Start)
     }
 
-    /// Make this session's folders ready for the sandbox, once per session: on Windows
-    /// the `restricted` mechanism's ACL grants (lane A3). Nothing to do on macOS and
-    /// Linux. `Err` is the refusal the session's commands get ("This folder's disk does
-    /// not keep permissions (exFAT), so the sandbox cannot be used here.").
+    /// Make this session's folders ready for the sandbox, once per session. Nothing to do
+    /// for the mechanisms LOW has (Windows' restricted token, which needed ACL grants
+    /// here, did not hold). `Err` is the refusal the session's commands get.
     pub async fn prepare(&self) -> Result<(), String> {
         Ok(())
     }
@@ -618,6 +739,9 @@ impl Sandbox {
         if output.contains("sandbox_apply: Operation not permitted") {
             return Some(NESTED_HINT);
         }
+        if self.policy.net == NetMode::Allowlist && NET_SIGNS.iter().any(|s| output.contains(s)) {
+            return Some(ALLOWLIST_HINT);
+        }
         const SIGNS: &[&str] = &[
             "Operation not permitted",
             "Read-only file system",
@@ -646,7 +770,34 @@ impl Sandbox {
     pub fn policy(&self) -> &Policy {
         &self.policy
     }
+
+    /// The allowlist's proxy (inert unless `network = "allowlist"`).
+    pub fn proxy(&self) -> &Arc<Proxy> {
+        &self.proxy
+    }
+
+    /// In allowlist mode, mark the foreground command `call` (shown as `title`, `bash npm
+    /// install`) as running: while the guard lives a new domain is asked about on its
+    /// behalf, and its [`netproxy::Foreground::note`] ends the result. `None` otherwise.
+    pub fn foreground(&self, call: &str, title: &str) -> Option<netproxy::Foreground> {
+        (self.policy.net == NetMode::Allowlist).then(|| self.proxy.foreground(call, title))
+    }
 }
+
+/// What a command prints when it reached for the network without the proxy, or found no
+/// name service.
+const NET_SIGNS: &[&str] = &[
+    "Could not resolve host",
+    "Couldn't resolve host",
+    "Temporary failure in name resolution",
+    "nodename nor servname provided",
+    "Name or service not known",
+    "Network is unreachable",
+    "getaddrinfo",
+    "Failed to connect to",
+    "Couldn't connect to server",
+    "ssh: connect to host",
+];
 
 /// Why [`Sandbox::spawn`] did not start a command.
 #[derive(Debug)]
@@ -660,8 +811,10 @@ pub enum SpawnError {
 
 /// The environment sandboxed commands get besides the caller's, under `policy`: on every
 /// OS, caches that tools write in the profile redirected under LOW's cache folder when
-/// the user has not set them (`GOCACHE`, `npm_config_cache`, …), git that never prompts,
-/// and the proxy's variables in allowlist mode. None yet: lanes A3 and K2 fill it.
+/// the user has not set them (`GOCACHE`, `npm_config_cache`, …) and git that never
+/// prompts. None yet: lane A3 fills it. In allowlist mode the proxy's variables
+/// ([`netproxy::env`]) are added by [`Sandbox::command`], which knows the started
+/// proxy's port.
 pub fn env(_policy: &Policy) -> Vec<(OsString, OsString)> {
     Vec::new()
 }
@@ -675,6 +828,16 @@ pub enum Session {
     Wrapped(Arc<Sandbox>),
     /// Commands are refused, with this message (the check failed, or is still running).
     Refuse(String),
+}
+
+impl Session {
+    /// The session's allowlist proxy: the sandbox's, or an inert one that never asks.
+    pub fn proxy(&self) -> Arc<Proxy> {
+        match self {
+            Session::Wrapped(s) => s.proxy.clone(),
+            _ => Arc::new(Proxy::new()),
+        }
+    }
 }
 
 /// The check key and the gate, when the sandbox is on and a mechanism may exist.
@@ -709,7 +872,7 @@ pub fn for_session(
     let _ = std::fs::create_dir_all(session_dir);
     let input = CheckInput {
         paths: paths.clone(),
-        network: cfg.sandbox.network,
+        net: cfg.sandbox.net(),
         key,
     };
     match gate.get() {
@@ -734,7 +897,23 @@ pub fn for_session(
         gate,
         input,
         prepared: Mutex::new(None),
+        proxy: Arc::new(session_proxy(cfg, paths)),
     }))
+}
+
+/// The proxy of a session: the allowlist of `[sandbox]` in allowlist mode (with a Unix
+/// socket for bubblewrap's relay on Linux, in LOW's cache folder, which commands cannot
+/// write), else an inert one. It listens only from the first command.
+fn session_proxy(cfg: &Config, paths: &Paths) -> Proxy {
+    if cfg.sandbox.net() != NetMode::Allowlist {
+        return Proxy::new();
+    }
+    let p = Proxy::for_config(&cfg.sandbox);
+    if cfg!(target_os = "linux") {
+        p.with_socket_dir(paths.cache.join("netproxy"))
+    } else {
+        p
+    }
 }
 
 /// Start the check in the background, when there is a runtime and no one runs it.
@@ -779,7 +958,14 @@ fn run_check(input: &CheckInput, gate: &Gate) -> cache::Entry {
             Mech::Bwrap { path, .. } => describe_bwrap(path),
             m => m.clone(),
         };
-        let probes = probe::battery(&mech, input.network, &input.paths.cache, &helper);
+        let probes = match holds_allowlist(&mech, input.net) {
+            Ok(()) => probe::battery(&mech, input.net, &input.paths.cache, &helper),
+            Err(words) => vec![ProbeResult {
+                name: "allowlist".into(),
+                ok: false,
+                detail: Some(words.into()),
+            }],
+        };
         if probes.iter().all(|p| p.ok) {
             entry.verify(mech, probes);
             cache::save(&input.paths, &entry);
@@ -830,16 +1016,23 @@ fn status_of(cfg: &Config, entry: Option<&cache::Entry>, checking: bool) -> Sand
     }
     status.enabled = s.enabled;
     status.network = s.network;
+    status.net = Some(s.net());
     if !s.enabled {
         status.state = SandboxState::Off;
         status.reason = None;
         status.remedy = None;
     }
     if status.state == SandboxState::Unavailable {
-        status.remedy =
-            Some("Commands run unsandboxed; auto mode needs --dangerously-auto.".into());
+        use low_view::words::{SANDBOX_UNSANDBOXED, SANDBOX_WSL};
+        status.remedy = Some(if cfg!(windows) {
+            format!("{SANDBOX_UNSANDBOXED} {SANDBOX_WSL}")
+        } else {
+            SANDBOX_UNSANDBOXED.into()
+        });
     }
     status.auto = s.enabled && status.state == SandboxState::Verified;
+    // How the attached-file readers are held, when this process has checked (runs nothing).
+    status.readers = low_attach::jail::checked();
     status
 }
 
@@ -849,6 +1042,7 @@ pub fn status(cfg: &Config, paths: &Paths) -> SandboxStatus {
     if !cfg.sandbox.enabled {
         return SandboxStatus {
             network: cfg.sandbox.network,
+            net: Some(cfg.sandbox.net()),
             ..Default::default()
         };
     }
@@ -899,7 +1093,7 @@ pub async fn check(cfg: &Config, paths: &Paths) -> SandboxStatus {
     };
     let input = CheckInput {
         paths: paths.clone(),
-        network: cfg.sandbox.network,
+        net: cfg.sandbox.net(),
         key,
     };
     let _running = gate.run.lock().await;
@@ -934,15 +1128,19 @@ pub fn auto_basis(cfg: &Config, paths: &Paths, flag: bool) -> AutoBasis {
 /// When this process was started as a sandbox probe (`LOW_SANDBOX_PROBE`), run the probe
 /// and give its exit code; `None` otherwise. Called first in `main`.
 pub fn probe_child() -> Option<std::process::ExitCode> {
+    // The relay runs first and starts the probe without its variable.
+    if std::env::var_os(netshim::ENV).is_some() {
+        return None;
+    }
     probe::child().map(|code| std::process::ExitCode::from(code as u8))
 }
 
-/// When this process was started as the allowlist's relay inside bubblewrap (lane K2: it
-/// listens on 127.0.0.1 in the sandbox's network namespace, forwards to the proxy's socket,
-/// then runs the shell), run it and give its exit code; `None` otherwise. Called first in
-/// `main`, beside [`probe_child`]. Never yet.
+/// When this process was started as the allowlist's relay inside bubblewrap
+/// (`LOW_NETSHIM`: it listens on 127.0.0.1 in the sandbox's network namespace, forwards to
+/// the proxy's socket, then runs the command), run it and give the command's exit code;
+/// `None` otherwise. Called first in `main`, beside [`probe_child`].
 pub fn shim_child() -> Option<std::process::ExitCode> {
-    None
+    netshim::child().map(|code| std::process::ExitCode::from(code.clamp(0, 255) as u8))
 }
 
 /// Tests only: how many processes the battery has started in this process.
@@ -960,10 +1158,10 @@ pub fn summary(s: &SandboxStatus) -> String {
         SandboxKind::Restricted => "restricted",
         SandboxKind::None => "none",
     };
-    let net = if s.network {
-        "network on"
-    } else {
-        "network off"
+    let net = match s.net {
+        Some(NetMode::Allowlist) => "network allowlist",
+        _ if s.network => "network on",
+        _ => "network off",
     };
     let failing = || {
         s.probes
@@ -1013,7 +1211,7 @@ mod tests {
     /// The probe's side when this test binary is the helper.
     #[test]
     fn probe_entry() {
-        if let Some(code) = probe_child() {
+        if let Some(code) = shim_child().or_else(probe_child) {
             std::process::exit(if code == std::process::ExitCode::SUCCESS {
                 0
             } else {
@@ -1164,10 +1362,11 @@ mod tests {
             }),
             input: CheckInput {
                 paths,
-                network: false,
+                net: NetMode::Off,
                 key: String::new(),
             },
             prepared: Mutex::new(None),
+            proxy: Arc::new(Proxy::new()),
         };
         assert_eq!(
             sb.hint("touch: /x: Operation not permitted", Some(1)),
@@ -1191,6 +1390,114 @@ mod tests {
             Some(71)
         ));
         assert!(!sb.wrapper_failed("sandbox-exec: x", Some(1)));
+    }
+
+    #[test]
+    fn the_allowlist_is_held_by_seatbelt_and_bubblewrap_and_refused_elsewhere() {
+        let landlock = Mech::Landlock { abi: 4 };
+        assert_eq!(
+            holds_allowlist(&landlock, NetMode::Allowlist),
+            Err(ALLOWLIST_LANDLOCK)
+        );
+        assert_eq!(
+            holds_allowlist(&Mech::Restricted, NetMode::Allowlist),
+            Err(ALLOWLIST_WINDOWS)
+        );
+        assert!(holds_allowlist(&landlock, NetMode::Off).is_ok());
+        assert!(holds_allowlist(&Mech::Seatbelt, NetMode::Allowlist).is_ok());
+        let p = Policy {
+            net: NetMode::Allowlist,
+            ..Default::default()
+        };
+        assert!(
+            Prepared::with_proxy(&Mech::Seatbelt, &p, None).is_err(),
+            "not before the proxy started"
+        );
+        let ep = Endpoint {
+            port: 4100,
+            socket: None,
+        };
+        let Ok(Prepared::Seatbelt { params, .. }) =
+            Prepared::with_proxy(&Mech::Seatbelt, &p, Some(&ep))
+        else {
+            panic!("seatbelt");
+        };
+        assert!(params.contains(&("PROXY_PORT".into(), "4100".into())));
+        let bw = Mech::Bwrap {
+            path: "/usr/bin/bwrap".into(),
+            version: None,
+            disable_userns: false,
+        };
+        assert!(
+            Prepared::with_proxy(&bw, &p, Some(&ep)).is_err(),
+            "bubblewrap needs the socket"
+        );
+        let ep = Endpoint {
+            port: 4100,
+            socket: Some("/c/proxy.sock".into()),
+        };
+        let prepared = Prepared::with_proxy(&bw, &p, Some(&ep)).unwrap();
+        let c = prepared.command(
+            OsStr::new("/bin/sh"),
+            &[OsStr::new("-c"), OsStr::new("curl x")],
+            Path::new("/p"),
+        );
+        let args: Vec<String> = c
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let after = args.iter().position(|a| a == "--").unwrap() + 1;
+        assert_eq!(
+            Path::new(&args[after]),
+            helper().unwrap().program,
+            "LOW first, as the relay"
+        );
+        assert!(!args.iter().any(|a| a == "--share-net"));
+        let spec = c
+            .get_envs()
+            .find(|(k, _)| *k == netshim::ENV)
+            .and_then(|(_, v)| v)
+            .map(|v| v.to_string_lossy().into_owned())
+            .unwrap();
+        let spec: netshim::Spec = serde_json::from_str(&spec).unwrap();
+        assert_eq!(
+            (spec.port, spec.socket.to_str()),
+            (4100, Some("/c/proxy.sock"))
+        );
+        assert_eq!(spec.argv, ["/bin/sh", "-c", "curl x"]);
+    }
+
+    #[test]
+    fn in_allowlist_mode_a_direct_attempt_is_named() {
+        let sb = Sandbox {
+            kind: SandboxKind::Seatbelt,
+            policy: Policy {
+                net: NetMode::Allowlist,
+                ..Default::default()
+            },
+            gate: Arc::new(Gate {
+                state: Mutex::new(GateState::Unknown),
+                run: tokio::sync::Mutex::new(()),
+                checking: AtomicBool::new(false),
+            }),
+            input: CheckInput {
+                paths: home("hint-allow"),
+                net: NetMode::Allowlist,
+                key: String::new(),
+            },
+            prepared: Mutex::new(None),
+            proxy: Arc::new(Proxy::allowlist(Default::default())),
+        };
+        assert_eq!(
+            sb.hint("curl: (6) Could not resolve host: example.com", Some(6)),
+            Some(ALLOWLIST_HINT)
+        );
+        assert_eq!(
+            sb.hint("touch: /x: Read-only file system", Some(1)),
+            Some(HINT)
+        );
+        assert!(sb.foreground("c1", "bash curl").is_some());
+        assert!(sb.proxy().endpoint().is_none(), "nothing listens yet");
     }
 
     #[test]
@@ -1224,6 +1531,14 @@ mod tests {
         s.state = SandboxState::Unavailable;
         s.reason = Some("bubblewrap not found; Landlock ABI 0".into());
         assert_eq!(summary(&s), "none (bubblewrap not found; Landlock ABI 0)");
+        s.kind = SandboxKind::Seatbelt;
+        s.state = SandboxState::Verified;
+        s.detail = None;
+        s.net = Some(NetMode::Allowlist);
+        assert_eq!(
+            summary(&s),
+            "seatbelt · verified (13 probes) · network allowlist"
+        );
     }
 
     /// A test's hole reaches every mechanism through the policy it is built from: bwrap's

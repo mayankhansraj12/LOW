@@ -8,8 +8,9 @@ show the same problems as banners and cards.
 
 1. **Run `low doctor`.** It prints what LOW can see: your system, LOW's folders,
    `llama-server` and its build, your local models, each provider and whether its key is
-   set, your ChatGPT sign-ins, the OS sandbox (checked again on every run), the usage
-   history and your MCP servers. In the apps, Settings › Advanced › Copy diagnostics
+   set, your ChatGPT sign-ins, the shell commands run in, the OS sandbox (checked again on
+   every run) and the attached-file readers' sandbox, the usage history and your MCP
+   servers. In the apps, Settings › Advanced › Copy diagnostics
    copies the same report. See [cli.md](cli.md#low-doctor).
 2. **Check the version** with `low --version` (in the apps, Settings › About), and update
    if a newer release exists: **Update** in Settings › About, or `low update`
@@ -454,11 +455,44 @@ what to do.
 | "[sandbox] This tool tried to start its own sandbox, which cannot run inside LOW's; look for a flag that turns it off (swift build --disable-sandbox)." | Use the tool's flag that turns its own sandbox off |
 | "Install bubblewrap (apt install bubblewrap). Until then commands run unsandboxed; auto mode needs --dangerously-auto." | Linux without bubblewrap: install it |
 | "Ubuntu limits user namespaces: sudo apt install apparmor-profiles, then …" | Ubuntu 24.04 and later: load bubblewrap's AppArmor profile as the message says ([sandbox.md](sandbox.md#linux-bubblewrap-then-landlock)) |
+| "[sandbox] The allowlist blocked: registry.npmjs.org." | In allowlist mode the command reached for a domain that is not allowed, and nobody could be asked (a background command, a sub-agent, `low -p`) or the question went unanswered for 30 s. Turn on the set that holds it, or add it to Other domains, in Settings › Permissions › Sandbox ([sandbox.md](sandbox.md#the-network-allowlist)). |
+| "[sandbox] The allowlist blocked: example.internal resolves to 10.0.0.5, an address on this computer or its network. To allow it, add the address itself." | A domain cannot lead to your own computer or network. Add the address (`10.0.0.5`, or with its port) to Other domains. |
+| "[sandbox] This command tried to reach the network directly. In allowlist mode only programs that use the proxy get through." | The program ignores `HTTPS_PROXY` and `ALL_PROXY`, or uses SSH (git over SSH). Use its HTTPS form, give it the proxy, or set the network to On for this work. |
+| "The allowlist needs bubblewrap." | Linux on Landlock cannot hold commands to the proxy. Install bubblewrap (and on Ubuntu its AppArmor profile, above), or choose On or Off. |
 
-On Windows, LOW has no OS sandbox yet: the status says it is not available, commands run
-unsandboxed, and `auto` needs `--dangerously-auto`. Tools that keep caches in your home
-folder (`swift build`, cargo updating `~/.cargo`) cannot write them from inside the
-sandbox on macOS; [sandbox.md](sandbox.md#macos-seatbelt) has workarounds.
+LOW's proxy connects to an allowed domain directly, not through a proxy of your own
+(`HTTPS_PROXY`), so where the network needs that proxy, the allowlist cannot reach out.
+
+Tools that keep caches in your home folder (`swift build`, cargo updating `~/.cargo`)
+cannot write them from inside the sandbox on macOS; [sandbox.md](sandbox.md#macos-seatbelt)
+has workarounds.
+
+**On Windows** LOW has no OS sandbox for commands yet: the status says it is not
+available ("LOW has no OS sandbox on Windows yet"), commands run with your own rights in a
+Job object, `auto` needs `--dangerously-auto`, and the allowlist is not offered. For full
+isolation, run LOW inside WSL 2 ([sandbox.md](sandbox.md#windows)).
+
+**Attached-file readers.** `low doctor` prints how they are held (`readers: seatbelt`,
+`readers: bubblewrap + landlock ABI 5 + seccomp`, `readers: appcontainer + job`). `readers:
+no sandbox (the process boundary only): <why>` means the sandbox could not start here (no
+`sandbox-exec`, user namespaces refused, a kernel without Landlock, an AppContainer
+Windows refused); the readers then run in their own short-lived process only, and work as
+before ([sandbox.md](sandbox.md#the-reader-child)).
+
+## Commands and shells
+
+`low doctor` names the shell commands run in: `shell: bash 5.2.37 · /bin/bash`, or on
+Windows `shell: Git Bash 2.47.1 · C:\Program Files\Git\bin\bash.exe`.
+[permissions.md](permissions.md#how-a-command-runs) says how LOW chooses it and starts it.
+
+| Problem | What to do |
+|---|---|
+| On Windows, commands run in PowerShell, and you want Git Bash | LOW did not find Git for Windows. Install it ([install.md](install.md#windows)), or set `[shell] path` to its `bin\bash.exe`. |
+| `[shell] windows = "git-bash" was not found; set [shell] path to where it is` (in `low doctor`) | The shell you chose is not where LOW looks, so another runs. Set `[shell] path` (Settings › Advanced › Commands › Where the shell is). |
+| "[shell] PowerShell's execution policy stopped a script. "npm.cmd test" runs the same thing." | Your execution policy does not let PowerShell run `npm.ps1` and the like. Use the `.cmd` the line names; the model reads the line too. LOW leaves the policy alone: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` changes it, if you want that. |
+| On Windows, a command written for bash fails in PowerShell or cmd | The model is told which shell it writes for. Git Bash runs POSIX commands; choose it with `[shell] windows = "git-bash"`. A change applies from a session's next context (`/clear`, a compaction or a change of model). |
+| "[timed out after 600s; process killed] The longest a command may run here is 600 s; …" | Raise The longest a command may ask for (`[shell] max_timeout_secs`, up to 3600) in Settings › Advanced › Commands, or let the model run it in the background ([agents.md](agents.md#background-commands)). |
+| "8 background commands already run in this session; stop one with bash_kill first." | Stop one in the Agents tab (or `s` on the terminal's Agents screen), or raise Background commands at once (`[shell] background_max`). |
 
 ## MCP servers
 

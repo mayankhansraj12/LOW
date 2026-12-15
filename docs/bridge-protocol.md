@@ -196,6 +196,7 @@ Timeouts are 10 s unless noted. A host that does not implement a method answers
 | `session.diff` | `{id, path}` | `{path, lines}` |
 | `session.agent` | `{id, call}` | `{call, prompt?, steps, earlier, missing}` |
 | `session.agent_attach` | `{id, call, window}` | `{call, session?, live, missing?, state?}` |
+| `session.process_output` | `{id, proc, before?, limit?}` | `{text, start, end, total}` |
 | `complete.files` | `{id, query, limit}` | `{items}` |
 | `complete.refs` | `{id, query, limit}` | `{refs}` |
 | `profiles.list` | `{}` | `{profiles, default}` |
@@ -475,7 +476,8 @@ the app to carry out:
 | `agents` | | Shows the session's sub-agents: the inspector's Agents tab (`/agents`). |
 
 **`session.op`** `{"id":…, "op":Op}` → `{}`. The engine's `Op` (section 13) passed through:
-approvals, answers, interrupt, mode, model, reasoning, commands, rewind. `suspend` and
+approvals, answers, interrupt, mode, model, reasoning, commands, rewind, and a background
+command's Stop (`stop_process`) and Keep running in the background (`background_call`). `suspend` and
 `shutdown` are refused with `bad_params` (use `session.close`), and so are `prewarm` (the
 host pre-warms by itself) and an op this engine does not know. `set_model` switches the session's model in place: the next request goes to the new
 model, an info notice says what it costs (a local model loads on the next message and
@@ -577,6 +579,19 @@ time) keeps arriving on the parent's updates (section 9.10). Errors: `unknown_se
 
 **`/agents`.** `session.send` with `/agents` answers `{"action":"agents"}`: the app shows
 its Agents tab.
+
+**`session.process_output`** `{"id":…, "proc":"b1", "before":5120, "limit":4096}` →
+`{"text":"…","start":1024,"end":5120,"total":5120}`: some of what a background command
+printed (section 9.11), read by the host from its log (`log`, `<session>/spill/b1.txt`).
+The bytes `start..end` of the log's `total`: at most `limit` of them (64 KB, also the most
+and the default), ending at `before` (the end of the log when left out, or when past it).
+A page that begins inside a line begins at the next line instead, unless that leaves
+nothing; `text` is the bytes as UTF-8, a broken sequence as U+FFFD. A log not written yet
+is `{"text":"","start":0,"end":0,"total":0}`. The app's Show output asks for the end, and
+asks again only when an update changed the command's counters (`lines`, `bytes`); earlier
+pages go by `before` = the `start` it has. Errors: `unknown_session`, `not_attached`,
+`bad_params` for an id that is no background command of the session, `io` when the log
+cannot be read (`processes.jsonl`).
 
 ### 7.4 Terminal view
 
@@ -1158,6 +1173,7 @@ markdown, and sends what changed. The client keeps a window of cells and applies
 | `queued` | `[QueuedMessage]` | Messages sent while a turn runs, oldest first: `{id, text}`. `id` stays the same while the message waits; `session.op` `unqueue` takes it back. Left out when there are none. |
 | `commands` | `[{name, args, about}]` | The user's own commands this session can run (`<config>/commands/*.md`, and the folder's `.low/commands/*.md` when it is trusted), shaped as `Hello.commands`, for help and `/` completion beside those. `session.send` runs them. Left out when there are none. |
 | `agents` | `[AgentView]` | Every sub-agent of the session, in order (section 9.10). Left out when there are none. |
+| `processes` | `[ProcessView]` | The session's background commands, running or ended, in the order they started (section 9.11). Left out when there are none. |
 
 Then `session.update` notifications, each a `SessionUpdate`:
 
@@ -1179,6 +1195,8 @@ Then `session.update` notifications, each a `SessionUpdate`:
 | `queued` | `[QueuedMessage]`? | The whole list, when it changed; `[]` when the last one was taken. |
 | `agents` | `[AgentView]`? | The sub-agents' nodes that changed, not the whole list: each replaces the node with the same `call`, or is added at the end (section 9.10). |
 | `agent_steps` | `[{call, steps: [AgentStep]}]`? | Steps of the running turn's sub-agents that started or changed; each is put by its `id`. |
+| `rewind_preview` | `RewindPreview`? | The answer to `Op` `rewind_preview`, once per answer (section 9.7). |
+| `processes` | `[ProcessView]`? | The background commands that started or changed, not the whole list: each replaces the one with the same `id`, or is added at the end (section 9.11). |
 
 Rules:
 
@@ -1187,7 +1205,9 @@ Rules:
   is applied after it, if its `seq` is newer.
 - Apply `truncate` first (it also drops the sub-agents whose `cell` is at or past it),
   then `cells` in order, then replace whichever of `status`, `pending`, `todos`, `changes`,
-  `pins` and `queued` are present, then put `agents` and `agent_steps`.
+  `pins` and `queued` are present, then put `agents`, `agent_steps` and `processes`. A
+  `truncate` never drops a background command: its node keeps coming (the engine stops
+  those a rewind went past, `why` `rewind`), with `cell` left out once the cell is gone.
 - An update with `seq` at or below the current one is stale: drop it. One that skips a
   number, or carries a patch the client does not know, means the client missed something:
   it attaches again.
@@ -1219,6 +1239,8 @@ Rules:
 | `search` | `WebSearch`? | Tool cells: a web search the provider ran itself (Anthropic's `web_search` server tool, the ChatGPT plan's built-in `web_search`): `{"id":"srvtoolu_01","query":"rust 2027 edition","results":[{"url":"https://blog.rust-lang.org/…","title":"Announcing Rust 2027"}],"error":"search limit reached"}`. `results` is left out when the provider did not list them (the plan route lists none), `title` when a result has none, and `error` when the search worked (it may be `""`: it failed with no reason given). Additive: `action` (`"open_page"` or `"find_in_page"`, the plan's other web calls; left out for a search), `url` (the page opened or looked in) and `pattern` (the text looked for); `query` stays the page or the pattern for a client that reads only it. While the provider runs it the cell has `streaming: true` and no `summary` (see Web searches below). The cell's `title` is `web_search <query>` and its `text` one line per result (`<title> — <url>`), so a client that does not read `search` still shows a row. For display only: the answer's own blocks go back to the provider unchanged. Left out for other cells. |
 | `files` | `[FileCard]`? | User cells: the files attached to the message, in order: the group above its bubble (`images` counts only old inline images). Each `{n, handle, blob, name, kind, facts, thumb?, width?, height?, state?}`: `handle` is `#6.f1`, `facts` the words with the form it was sent in ("PDF · 120 pages · as text"; the form of the request that sent it, which a later model change does not rewrite), `thumb` a 512 px JPEG for an image (and a PDF's first page with the renderer), `width` and `height` the stored picture's, `state` `missing` or `removed` once the store no longer has it; the cell is sent again when that changes. A message of files alone has a cell with `text` `""`. Left out when there are none. |
 | `sources` | `[WebSource]`? | Assistant cells: the pages the answer cited (Anthropic's `citations`, OpenAI's `url_citation` annotations), once per URL in the order first cited, each `{"url", "title"?}`: the "Sources" row under the answer. Left out when there are none. |
+| `process` | string? | Tool cells: the background command this `bash` call started (`b1`, section 9.11): its row says "Started in the background · b1" with Show output. Left out for other cells; a `put` brings it when the call moves to the background. |
+| `call` | string? | Tool cells: the tool call's id (`toolu_07`): what `session.op`'s `background_call` names, so a running `bash` cell can offer Keep running in the background. Left out for other cells. |
 
 What `text` holds:
 
@@ -1365,6 +1387,7 @@ Sent whole whenever any part changes.
 | `pdf` | bool? | The model reads a PDF itself; left out when not known. |
 | `inputs` | `InputLimits`? | What the model takes of attached files (section 13), so the app can say what a file will cost before it asks `attach.plan`; left out by a host that does not say. |
 | `agents_off` | string? | Why the session's model is not offered sub-agents, for the Agents tab's empty state: `model` (a model on this computer, with `[agents] local` off) or `off` (`[agents] enabled` is off). Left out when it is offered, or not known. |
+| `processes` | int, left out when 0 | The session's background commands that run now, for the status line ("1 background command running") (section 9.11). |
 
 The leaf types are the engine's (section 13).
 
@@ -1438,13 +1461,15 @@ changed them, measured from each file's content before the session first changed
 ```
 
 `created`: the file did not exist before, so reverting it deletes it. `edits`: tool calls
-that changed it. Three fields are left out at their defaults, and by older hosts:
+that changed it. These fields are left out at their defaults, and by older hosts:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `hunks` | int? | The `@@` hunks of the file's diff (`session.op` `file_diff`) from before its first change to now; 0 for a binary file. The Review tab's totals ("2 of 6 kept") come from it, not from the diffs it has loaded. Absent: the app counts the hunks of the diffs it has. |
 | `deleted` | bool | The file existed before and is gone now, so reverting it restores it ("Restore this file…"). |
 | `binary` | bool | The file is binary before or now (a NUL byte in its first 8000): its diff is one "Binary files … differ" line. |
+| `commands` | int | How many `bash` commands changed it, of `edits`, as the command checkpoints found (plan-windows-shell 2.4): Review's "by a command", "2 edits · 1 command". A command's change is a row like an edit's: diff, keep and revert work on it. |
+| `unkept` | int? | A command changed it and its content then was too large to keep: its size in bytes. It cannot be reverted ("Changed by a command; too large to keep (14 MB), so it cannot be reverted."). |
 
 The engine's `FileChanged` event carries the same three, so a tool's change keeps them current. Renames are not detected yet; a renamed file is a deleted one and a created one. The attach reply has the list as the engine counts it then; after that the
 whole list comes again whenever it changes. A tool's change replaces the file's row (or adds
@@ -1497,8 +1522,18 @@ hunks. A binary file (a NUL byte in its first 8000 bytes) is one `meta` line, `B
 a/img.png and b/img.png differ`. A file whose content is back to what it was has no lines.
 
 The rewind dialog asks which files a rewind would put back with `session.op`
-`{"type":"rewind_preview","data":{"to":3}}`; the answer comes in a `session.update` as
-`rewind_preview` (section 16; served by the host).
+`{"type":"rewind_preview","data":{"to":3}}` → `{}`; the answer comes in the next
+`session.update` as `"rewind_preview":{"to":3,"files":[ChangedFile],"notes":["…"]}`. `to`
+is a user cell's `item`. `files` are what a rewind with `files: true` would put back,
+counted from each file's content at that message to now; `created: true`: the rewind
+deletes the file. `files` is `[]` when nothing would change, also when `to` is not a
+message to rewind to. `notes` (left out when there are none) are the dialog's sentences on
+what else the rewind does or cannot do: "Also undoes what 2 commands changed (5 files).",
+"Stops 1 background command started after this message.", "Cannot be put back: data.bin
+(too large to keep, 14 MB).", "A command in this range made a commit or changed the
+branch. Rewind puts the files back but does not change git history." Each answer is sent
+once, even when it equals the last; it is not part of `SessionState`. Works during a turn
+(`review.jsonl`).
 
 **Syntax classes on diff lines.** A `ctx`, `add` or `del` line may carry `c`, a
 run list over the UTF-8 bytes of `t`: `[[4,null],[3,"keyword"],[1,null],[2,"keyword"],…]`,
@@ -1586,6 +1621,47 @@ for the session also answers the other sub-agents' matching requests, which leav
 `pending` in the same update. `session.op` `stop_agent` `{call}` stops one sub-agent; the
 others and the turn go on. The engine's `held` event is not sent to clients: a node's
 `phase` says it (`agents.jsonl`).
+
+### 9.11 Background commands
+
+`bash` with `background` starts a command that goes on after the call returns, until it
+ends, the user or the model stops it, or the session closes (plan-windows-shell 2.3). Each
+is a node keyed by its id, `b1`, `b2`, …, never reused in the session.
+
+`ProcessView` is the engine's `ProcessNode`, flat, plus `cell`:
+
+```json
+{"id":"b1","call":"toolu_07","command":"npm run dev","label":"Start the dev server","state":"running","started_ms":1797250000000,"lines":42,"bytes":3120,"log":"/Users/demo/.local/state/low/sessions/…/spill/b1.txt","pid":48213,"sandboxed":true,"cell":1}
+```
+
+| Field | Type | |
+|---|---|---|
+| `id` | string | `b1`: what `bash_output`, `bash_kill`, `stop_process` and `session.process_output` take. |
+| `call` | string | The `bash` call that started it. |
+| `cell` | int? | That call's cell: "Show in chat" goes there. Left out when the host has no cell for it. |
+| `command` | string | |
+| `label` | string? | The call's label ("Start the dev server"); left out when it had none. |
+| `state` | `running`, `exited`, `failed`, `stopped` | `exited`: exit code 0; `failed`: another code, or a signal; `stopped`: LOW stopped it. |
+| `why` | `user`, `model`, `closed`, `rewind`, `crashed`? | Stopped: by the user's Stop, the model's `bash_kill`, the session closing (or LOW quitting or handing over), a rewind to before it started, or when the session opened after a crash of LOW. |
+| `exit` | int? | Its exit code, once it ended with one. |
+| `started_ms`, `ended_ms` | int, int? | Unix ms. Clients count a running one's time from `started_ms` themselves, once a second, only while it is on screen. |
+| `lines`, `bytes` | int | What it printed so far. |
+| `log` | string? | The file that holds all it printed (up to 32 MB): Open log. |
+| `pid` | int? | The shell's process id, while it runs. |
+| `sandboxed` | bool, left out when false | It runs in the OS sandbox. |
+
+How a client keeps them: `SessionState.processes` is the whole list; each update's
+`processes` puts the ones that changed; `status.processes` counts those that run; the
+`bash` cell that started one names it (`Cell.process`). A quiet command sends nothing; a
+busy one its counters at most once a second, and never its output: Show output asks
+`session.process_output`. `session.op` `{"type":"stop_process","data":{"id":"b1"}}` stops
+one and everything it started (answered at once, also while a turn runs; its node comes
+back `stopped` with `why` `user`), and `{"type":"background_call","data":{"call":"toolu_09"}}`
+moves a running foreground `bash` call to the background ("Keep running in the
+background"): the call returns with `[moved to the background as b2 by the user]` and the
+process joins the list. Nothing happens for a command that does not run or a call that is
+not running. A rewind stops the commands started after its message before it puts files
+back; closing the session stops them all (`processes.jsonl`).
 
 ## 10. The terminal view
 
@@ -1816,12 +1892,20 @@ theme): use the system's own text and background colours. The fields are those o
 {"kind":"seatbelt","state":"verified","enabled":true,"network":false,"auto":true,"detail":"macOS 26.1 · /usr/bin/sandbox-exec","checked":"2026-11-28 22:10","probes":[{"name":"write_outside_refused","ok":true},{"name":"network_refused","ok":true}]}
 ```
 
-`kind`: `seatbelt`, `bwrap`, `landlock` or `none`. `state`: `off` (`[sandbox] enabled =
+`kind`: `seatbelt`, `bwrap`, `landlock` or `none` (Windows: LOW has no OS sandbox for
+commands there, which run in a Job object only). `restricted` is reserved: it named a
+write-restricted-token sandbox for Windows that was dropped after the check on real
+Windows, and no host reports it; a client reads it as `none`. `state`: `off` (`[sandbox] enabled =
 false`: commands run as before), `checking`, `verified` (commands run wrapped), `failed`
 (commands are refused; `reason` names the probe) or `unavailable` (no mechanism here:
 commands run unsandboxed and the status says so). `auto`: auto mode is offered on the
-sandbox's strength. Optional: `reason`, `remedy`, `detail`, `checked`, and a probe's
-`detail`.
+sandbox's strength. `network` is true only when sandboxed commands reach the network
+directly, for older clients; `net` says which of `[sandbox] network`'s modes is in force:
+`off`, `on` or `allowlist` (through LOW's proxy, to the domains allowed; plan-windows-shell
+2.5), left out by an older host (read `network`). Optional: `reason`, `remedy`, `detail`,
+`checked`, a probe's `detail`, and `readers`: how the attached-file readers are held, as
+`low doctor` prints it (`appcontainer + job`, `landlock ABI 5 + seccomp`, `no sandbox (the
+process boundary only): <why>`), for Settings' "Attached-file readers" (`sandbox.jsonl`).
 
 **`KeyStatus`**: `{provider, source, env?, account?, checked?}`; `source` is `env` (`env` names the
 variable), `keychain`, `file` (`credentials.toml`) or `missing`. `account` is there for a
@@ -1852,6 +1936,9 @@ Passed through from the engine (`low-types`) with their serde shapes: enums are
 | `command` | `{command}`: `{"type":"compact"}`, `clear`, `{"type":"pin","data":{"text"}}`, `{"type":"unpin","data":{"id"}}`, `memory_reload`, `{"type":"remember","data":{"text"}}`, `context_report`, `stats`, `{"type":"usage","data":{"range"}}` (`/usage` as a text report: `day`, `week`, `month`, `all`, `session`), `{"type":"run_shell","data":{"command","add_to_context"}}` |
 | `rewind` | `{to, conversation, files}`: `to` is a user cell's `item`; rewind the conversation, the files, or both |
 | `stop_agent` | `{call}`: stop one sub-agent of the running turn, by its `task` call (section 9.10); nothing happens when it is not live |
+| `revert_file`, `revert_hunks`, `edit_todos`, `rewind_preview` | The Review and Plan tabs and the rewind dialog (section 9.7) |
+| `stop_process` | `{id}`: stop a background command and everything it started (section 9.11); nothing happens when it does not run |
+| `background_call` | `{call}`: the running `bash` call goes on in the background (section 9.11); nothing happens when that call is not running |
 
 **`AppEvent`** (for `app.event`):
 
@@ -1954,6 +2041,11 @@ Later additions (all optional, so older peers read them unchanged):
 | `CatalogEntry` | `tags` (left out when empty), `ctx?` |
 | `Usage` | `cache_write_reported?`: `false` when the route does not report cache writes, so a `cache_write` of 0 is unknown ("—") |
 | `UsageTotals` | `turns?`, `cache_write_unreported?` |
+| `Op` | `stop_process {id}`, `background_call {call}` (section 9.11) |
+| `SandboxStatus` | `kind` reserves `restricted` (never reported); `net?` (`off`, `on`, `allowlist`), `readers?` (section 12) |
+| `ChangedFile` | `commands?` (left out when 0), `unkept?` (section 9.7) |
+| `RewindPreview` | `notes?` (section 9.7) |
+| `Cell`, `Status`, `SessionState`, `SessionUpdate` | `process?`, `processes?` (section 9.11) |
 
 Attachment additions (all optional):
 
@@ -2024,8 +2116,9 @@ may come out of order (`errors.jsonl` shows it).
 | `agents.jsonl` | Sub-agents (section 9.10), written by hand: an attach reply during a batch of four, node puts through every status, `agent_steps`, approvals from two sub-agents with `agent` and `call` and the queue emptied by one "for this session", `session.op` `stop_agent` on a queued one, `session.agent` for a live, a finished and a missing log and a call that is none, `/agents` answering `agents`, `status` events with `agents`; `session.agent_attach` for a running sub-agent (`live`), a finished one from its log with `session.cells` and `session.detach` by its id, a missing log, one never started and a call that is none. Not replayed through the host: two sub-agents' events interleave by the clock (`crates/low-bridge/tests/agents.rs` checks what must hold) |
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
-| `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
-| `review.jsonl` | The Review and Plan tabs: a diff with its `rev` and two hunks, `revert_hunks` of one and the `changes` and new `rev` after it, a revert against a stale `rev` refused with a notice, the `todos` with their `id`s, and `edit_todos` adding and moving a step; a diff with syntax classes (`c`). Written by hand; not replayed by the golden test until the engine reverts hunks |
+| `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event (replayed against the host by the golden test); then, written by hand, `net` and `readers`: macOS with the allowlist, Windows with no command sandbox yet (`none`, unavailable) and its readers in an AppContainer, and Linux's bubblewrap with the network off |
+| `review.jsonl` | The Review and Plan tabs: a diff with its `rev` and two hunks, `revert_hunks` of one and the `changes` and new `rev` after it, a revert against a stale `rev` refused with a notice, the `todos` with their `id`s, and `edit_todos` adding and moving a step; a diff with syntax classes (`c`); then, written by hand and not replayed, files a command changed (`commands`, and `unkept` for one too large to keep), and a `rewind_preview` with its `notes`. Written by hand; not replayed by the golden test until the engine reverts hunks |
+| `processes.jsonl` | Background commands (section 9.11), written by hand: an attach reply with a running one (`processes`, the `bash` cell's `process`, `status.processes`), its counters in an update, `session.process_output` for the end, for an earlier page with `before` and `limit`, and for an id that is none; a running call moved to the background by `background_call`, `stop_process` with the node `stopped` by the user, and one that ended with exit code 1 |
 | `harness.jsonl` | The general harness: `profiles.list`, `skills.list`, `projects.scratch`, a `session.open` with a profile, a `session.send` with images, `steer` with text and with a queued message, an update with handles, an image count, a steered user cell and a reference span, `complete.refs`, `sessions.fork`, and a `host.external` with `at`. Written by hand; `crates/low-bridge/tests/harness.rs` replays it |
 | `load_progress.jsonl` | `models.list` with `hint`, `models.plan`, `models.run` with `server` events through the five stages (`progress`, `eta_ms`, `parts`), a status whose `loading` has a stage, and a download's `job.event` with `rate`. Written by hand |
 | `usage_cache.jsonl` | The Usage page's stacked chart, cache and speed figures: a week stacked by model (`series_by`, `series_groups`, each point's `groups`), the cache and speed totals and `cache_misses`; today by hour (`unit`); an `hour` unit over a week refused. Written by hand, from `tests/fixtures/ui/usage-summary.json`'s `by_model_stacked`; replayed by `crates/low-bridge/tests/usage.rs` once the host computes them |
@@ -2078,9 +2171,6 @@ Not part of version 1. Listed so the shapes can be agreed before anyone builds o
 
 | Proposal | Shape | Why, and status |
 |---|---|---|
-| Revert a changed file | `Op` `{"type":"revert_file","data":{"path":"src/a.rs"}}` | The Review tab's Revert. The engine has it and the host passes it through `session.op` (section 9.7 says what follows). The Swift `Op` already has `revertFile(path:)`. |
-| Rewind preview | `Op` `{"type":"rewind_preview","data":{"to":3}}` through `session.op` → `{}`; the answer comes in the next `session.update` as `"rewind_preview":{"to":3,"files":[ChangedFile]}` | The rewind dialog's "Files that will change". Served by the host. `to` is a user cell's `item`. `files` are what a rewind with `files: true` would put back, counted from each file's content at that message to now; `created: true`: the rewind deletes the file. `files` is `[]` when nothing would change, also when `to` is not a message to rewind to. Each answer is sent once, even when it equals the last; it is not part of `SessionState`. Works during a turn. Swift needs `Op.rewindPreview(to:)` and the field. |
-| `!command` | `Op` `command` `{"type":"command","data":{"command":{"type":"run_shell","data":{"command":"ls","add_to_context":true}}}}` | The composer's `!`. The engine has `Command::RunShell` and the host passes it through `session.op` like any `Op`; the Swift `Command` has it as `runShell`. |
 | Large diffs | `Diff.truncated`? (bool) | Cap `session.diff` for huge files. |
 | Resolved palette | `Theme.palette`?: every colour of the theme as `low_view::Palette` serialises it: `base` (the 20 roles of `colors`), the 22 derived roles (`sidebar`, `overlay`, `user_bubble`, `border_subtle`, `border_strong`, `text_strong`, `text_disabled`, `accent_hover`, `accent_pressed`, `on_accent`, `on_error`, `quiet`, `error_quiet`, `warning_quiet`, `success_quiet`, `diff_add_quiet`, `diff_del_quiet`, `primary`, `on_primary`, `raised`, `control` and `ink`), the 16 layers as `{color, alpha}` (`hover`, `pressed`, `selected`, `accent_soft`, `success_soft`, `warning_soft`, `error_soft`, `diff_add_bg`, `diff_del_bg`, `diff_add_word`, `diff_del_word`, `note_bg`, `scrim`, `shadow`, `highlight`, `glow`), `high_contrast` and `dark` | So the Mac app draws a custom theme exactly as the other apps derive it; the generated Swift `Palette` decodes this shape. Sent with `hello` and `themes.get`. The Swift `Theme` decodes it as `ThemePalette` and falls back to a built-in palette without it; a palette without `control`, `ink`, `diff_add_word`, `diff_del_word` and `note_bg` gets them from the built-in profile's rules. Not in the fixtures yet; the golden test leaves it out. A notification when the theme changes is not built. |
 | A sandboxed Mac app | `attach.stage` with the file's bytes, or a security-scoped bookmark, in place of `path` | Files cross the pipe as paths because the app and the host share one computer and one user (section 7.8). Should the Mac app ever be sandboxed, `attach.stage` is the one method that changes. |

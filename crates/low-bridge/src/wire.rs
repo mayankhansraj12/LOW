@@ -15,8 +15,8 @@
 //!   few places (`OpenSession::New::model`, `Op::SetReasoning::level`).
 
 use low_types::{
-    AgentNode, AgentStep, BlobId, FileCard, FilePlan, FileSend, FileTotal, InputLimits, StagePhase,
-    StagedFile,
+    AgentNode, AgentStep, BlobId, FileCard, FilePlan, FileSend, FileTotal, InputLimits,
+    ProcessNode, StagePhase, StagedFile,
 };
 use low_types::{
     AllowAllInfo, AppEvent, ApprovalScope, Attachment, Billing, ConfigProblem, ContextMeter,
@@ -349,6 +349,10 @@ methods! {
     /// read-only. Attaching again replaces the view. `bad_params` for a call that is no
     /// sub-agent of the session.
     "session.agent_attach" => SessionAgentAttach(AgentAttach) -> AgentAttached;
+    /// Some of what a background command printed, read from its log: at most 64 KB that
+    /// end at `before` (the end of the log without it). `bad_params` for an id that is no
+    /// background command of the session.
+    "session.process_output" => SessionProcessOutput(ProcessOutputQuery) -> ProcessOutput;
 
     /// Files and folders of the session's project for `@` completion.
     "complete.files" => CompleteFiles(FilesQuery) -> FileList;
@@ -1004,6 +1008,46 @@ pub struct AgentAttached {
     pub state: Option<SessionState>,
 }
 
+/// `session.process_output`: some of a background command's output.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProcessOutputQuery {
+    pub id: SessionId,
+    /// The command's id (`b1`).
+    pub proc: String,
+    /// Read the bytes before this offset of its log; left out: up to the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<u64>,
+    /// At most this many bytes, up to [`PROCESS_OUTPUT_MAX`] (also when left out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// The most `session.process_output` answers at once.
+pub const PROCESS_OUTPUT_MAX: u32 = 64 * 1024;
+
+/// Bytes `start..end` of a background command's log, of `total`. `start` is at a line's
+/// beginning unless that would leave nothing; `text` is those bytes as UTF-8 (a broken
+/// sequence becomes U+FFFD).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProcessOutput {
+    pub text: String,
+    pub start: u64,
+    pub end: u64,
+    pub total: u64,
+}
+
+/// A background command of the session (plan-windows-shell 2.3): the engine's
+/// `ProcessNode`, flat, and the index of the `bash` cell that started it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProcessView {
+    #[serde(flatten)]
+    pub node: ProcessNode,
+    /// The `bash` cell that started it: "Show in chat" goes there. Left out when the host
+    /// has no cell for it (a `truncate` past it, or an older session).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<u32>,
+}
+
 /// One sub-agent in full (`session.agent`). The client applies `agent_steps` on top.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentDetail {
@@ -1113,11 +1157,15 @@ pub struct SessionState {
     /// Every sub-agent of the session, in order. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<AgentView>,
+    /// The session's background commands, running or ended, in the order they started.
+    /// Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub processes: Vec<ProcessView>,
 }
 
 /// What changed in an attached session. Apply `truncate`, then `cells` in order, then
 /// replace whichever of `status`, `pending`, `todos`, `changes`, `pins` and `queued` are
-/// present.
+/// present, then put `agents`, `agent_steps` and `processes`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionUpdate {
     pub id: SessionId,
@@ -1139,7 +1187,7 @@ pub struct SessionUpdate {
     pub pins: Option<Vec<Pin>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<Vec<QueuedMessage>>,
-    /// Proposed (section 16): the answer to `Op` `rewind_preview`, once per answer.
+    /// The answer to `Op` `rewind_preview`, once per answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rewind_preview: Option<RewindPreview>,
     /// The sub-agents' nodes that changed (not the whole list): each replaces the node with
@@ -1149,6 +1197,10 @@ pub struct SessionUpdate {
     /// Steps of the running turn's sub-agents that started or changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_steps: Option<Vec<AgentSteps>>,
+    /// The background commands that started or changed (not the whole list): each
+    /// replaces the one with the same `id`, or is added at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub processes: Option<Vec<ProcessView>>,
 }
 
 /// One entry of the transcript.
@@ -1225,6 +1277,14 @@ pub struct Cell {
     /// bubble (`images` counts only old inline images). Left out when there are none.
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     pub files: Box<[FileCard]>,
+    /// Tool cells: the background command this `bash` call started (`b1`), for "Started in
+    /// the background · b1" and Show output. Left out for other cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<String>,
+    /// Tool cells: the tool call's id (`toolu_07`), for the ops that name a call (Keep
+    /// running in the background's `background_call`). Left out for other cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
 }
 
 fn is_zero_u32(n: &u32) -> bool {
@@ -1445,6 +1505,10 @@ pub struct Status {
     /// (`[agents] enabled` is off). Left out when it is offered, or not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents_off: Option<low_types::AgentsOff>,
+    /// The session's background commands that run now, for the status line ("1
+    /// background command running"). Left out when 0.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub processes: u32,
 }
 
 /// A local model loading for a session ("Loading granite-4.2-3b · needs 2.9 of 4.4 GB").
@@ -1587,16 +1651,29 @@ pub struct ChangedFile {
     /// It is binary before or now: its diff has no lines.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub binary: bool,
+    /// How many `bash` commands changed it (of `edits`), as the command checkpoints found.
+    /// Left out when none.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub commands: u32,
+    /// A command changed it and its content then was too large to keep: its size in
+    /// bytes. It cannot be reverted. Left out when everything was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unkept: Option<u64>,
 }
 
-/// Proposed (`docs/bridge-protocol.md` section 16): the engine's answer to `Op`
-/// `rewind_preview`, the files a rewind to `to` with `files: true` would put back.
+/// The engine's answer to `Op` `rewind_preview`: the files a rewind to `to` with
+/// `files: true` would put back (`docs/bridge-protocol.md` section 9.7).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RewindPreview {
     pub to: ItemId,
     /// Measured from each file's content at that message to now; `created`: the rewind
     /// deletes the file. Empty when nothing would change.
     pub files: Vec<ChangedFile>,
+    /// What else the rewind does or cannot do, in sentences ("Also undoes what 2 commands
+    /// changed (5 files).", "Stops 1 background command started after this message.").
+    /// Left out when there is nothing to say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------------------

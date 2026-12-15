@@ -4,20 +4,21 @@
 ▌ General               │   Plain low opens              The terminal interface ▾  │
   Appearance            │   The wheel scrolls the chat                     [x] on  │
   Providers             │   Launch animation                               Once ▾  │
-  Local models          │                                                          │
-  Permissions           │ Tools                                                    │
-  MCP servers           │   Let cloud models search the web                [x] on  │
-  Hooks                 │                                                          │
-  Skills                │ Attached files                                           │
-  Keybindings           │   Image detail                               Standard ▾ ●│
-  Context               │   PDFs                                      Automatic ▾  │
-  Projects              │   Remove location and camera details from images [x] on  │
-  Desktop app           │   Largest file                                    30 MB  │
-  Advanced              │   Remove unused files after                      7 days  │
-  About                 │   Storage        214 MB in 37 files · 12 are in no chat  │
- ────────────────────── │▌    Clean up…                                            │
-  Model manager         │                                                          │
-  Usage                 │ Usage history                                            │
+  Local models          │   Ring when a turn ends or waits    When not in front ▾  │
+  Permissions           │                                                          │
+  MCP servers           │ Tools                                                    │
+  Hooks                 │   Let cloud models search the web                [x] on  │
+  Skills                │                                                          │
+  Keybindings           │ Attached files                                           │
+  Context               │   Image detail                               Standard ▾ ●│
+  Projects              │   PDFs                                      Automatic ▾  │
+  Desktop app           │   Remove location and camera details from images [x] on  │
+  Advanced              │   Largest file                                    30 MB  │
+  About                 │   Remove unused files after                      7 days  │
+ ────────────────────── │   Storage        214 MB in 37 files · 12 are in no chat  │
+  Model manager         │▌    Clean up…                                            │
+  Usage                 │                                                          │
+                        │ Usage history                                            │
                         │   Keep┌─ Remove 12 files that no chat uses (38 MB)? ─┐n  │
                         │   Open│                                              │›  │
                         │       │ y Remove      any other key cancels          │   │
@@ -26,7 +27,6 @@
                         │                                                          │
                         │ Updates                                                  │
                         │ · Check for updates                       ( Check now )  │
-                        │                                                          │
                         │                                                          │
                         │                                                          │
                         │                                                          │

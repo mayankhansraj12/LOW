@@ -430,7 +430,18 @@ public enum SandboxKind: String, WireEnum {
     case seatbelt
     case bwrap
     case landlock
+    /// Windows: a write-restricted token, per-folder SIDs and a Job object.
+    case restricted
     case none
+    case unknown
+}
+
+/// What sandboxed commands may do on the network (`[sandbox] network`): `off`, `on`, or
+/// `allowlist` (through LOW's proxy, to the domains allowed).
+public enum NetMode: String, WireEnum {
+    case off
+    case on
+    case allowlist
     case unknown
 }
 
@@ -510,7 +521,11 @@ public struct SandboxStatus: Codable, Hashable, Sendable {
     public var kind: SandboxKind
     public var state: SandboxState
     public var enabled: Bool
+    /// True only when sandboxed commands reach the network directly (`net` `on`), for
+    /// older clients.
     public var network: Bool
+    /// `[sandbox] network` as a mode; `nil` from a host that does not say (read `network`).
+    public var net: NetMode?
     /// Auto mode is offered on the sandbox's strength.
     public var auto: Bool
     public var reason: String?
@@ -519,23 +534,33 @@ public struct SandboxStatus: Codable, Hashable, Sendable {
     /// When it was last checked, local time.
     public var checked: String?
     public var probes: [SandboxProbe]
+    /// How the attached-file readers are held (`appcontainer + job`, `landlock ABI 5 +
+    /// seccomp`), for "Attached-file readers"; `nil` when not known.
+    public var readers: String?
 
     public init(
         kind: SandboxKind = .none, state: SandboxState = .off, enabled: Bool = false,
-        network: Bool = false, auto: Bool = false, reason: String? = nil,
-        remedy: String? = nil, detail: String? = nil, checked: String? = nil,
-        probes: [SandboxProbe] = []
+        network: Bool = false, net: NetMode? = nil, auto: Bool = false,
+        reason: String? = nil, remedy: String? = nil, detail: String? = nil,
+        checked: String? = nil, probes: [SandboxProbe] = [], readers: String? = nil
     ) {
         self.kind = kind
         self.state = state
         self.enabled = enabled
         self.network = network
+        self.net = net
         self.auto = auto
         self.reason = reason
         self.remedy = remedy
         self.detail = detail
         self.checked = checked
         self.probes = probes
+        self.readers = readers
+    }
+
+    /// The network mode, from `net`, else from `network` (an older host).
+    public var netMode: NetMode {
+        net ?? (network ? .on : .off)
     }
 }
 

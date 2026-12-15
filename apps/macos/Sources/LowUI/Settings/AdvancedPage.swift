@@ -3,8 +3,9 @@ import LowProtocol
 import SwiftUI
 
 /// Settings › Advanced (6.4): LOW's files, the engine, falling back after a refusal,
-/// diagnostics and setup; then sub-agents and their limits, and the command the Review tab
-/// opens files with. The renderer is the egui app's.
+/// diagnostics and setup; then a command's limits (`[shell]`; the shell itself is Windows'
+/// alone), whether rewind covers commands with its bounds, sub-agents and their limits,
+/// and the command the Review tab opens files with. The renderer is the egui app's.
 struct AdvancedPage: View {
     let model: SettingsModel
 
@@ -20,6 +21,8 @@ struct AdvancedPage: View {
     }
     /// Why "Run setup again" cannot run: the app gave Settings no way to reach onboarding.
     static let setupReason = "Setup runs in the main window."
+    /// Under a command's limits: they reach an open session at once.
+    static let limitsNote = "A change applies at once, also in an open session."
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
@@ -55,6 +58,27 @@ struct AdvancedPage: View {
                 let setup = model.hooks.runSetup
                 LowButton("Run setup again") { setup?() }
                     .disabled(setup == nil, reason: AdvancedPage.setupReason)
+            }
+        }
+        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+            SettingsGroupTitle(SettingsCatalog.commands)
+            Card {
+                CatalogRow(model, "shell.timeout_secs")
+                CardDivider()
+                CatalogRow(model, "shell.max_timeout_secs")
+                CardDivider()
+                CatalogRow(model, "shell.background_max")
+            }
+            SettingsNote(AdvancedPage.limitsNote)
+        }
+        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+            SettingsGroupTitle(SettingsCatalog.rewind)
+            Card {
+                CatalogRow(model, "rewind.commands")
+            }
+            SettingsNote(model.rewindBounds)
+            if let note = SettingsCatalog.row("rewind.commands")?.applies.note {
+                SettingsNote(note)
             }
         }
         SettingsGroupTitle(SettingsCatalog.subAgents)
@@ -119,9 +143,9 @@ private struct SettingsFileRow: View {
     }
 }
 
-/// A list of names typed into a field (`agents.tools`): a row per name with a remove
-/// button, then the field and "Add".
-private struct NamesRow: View {
+/// A list of names typed into a field (`agents.tools`, `sandbox.allow_domains`): a row per
+/// name with a remove button, then the field and "Add".
+struct NamesRow: View {
     let model: SettingsModel
     let id: String
     @State private var draft = ""

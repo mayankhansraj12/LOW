@@ -52,6 +52,11 @@ impl Job {
         Ok(())
     }
 
+    /// The job's handle, for limits this type does not set itself (the readers' jail).
+    pub(crate) fn raw(&self) -> HANDLE {
+        self.0
+    }
+
     /// Put a process in the job.
     ///
     /// # Safety

@@ -166,10 +166,12 @@ The limits are 10 s for a picture, 60 s for a PDF's text, 5 s plus 2 s a page fo
 pages as pictures, and 30 s for an Office file; at most two readers run at once. An Office
 file is a ZIP archive, and one that would unpack to too much is refused as damaged.
 
-On macOS the reader also runs in the OS sandbox: no network, no other programs, writing
-only in its own folder, and reading only the one file and the system's libraries
-([sandbox.md](sandbox.md#the-reader-child)). On Linux and Windows the process boundary
-stands alone for now. LOW never opens or runs a file by itself.
+The reader also runs in the OS sandbox: no network, no other programs, writing only in its
+own folder, and reading only the one file and the system's libraries (Seatbelt on macOS;
+bubblewrap and Landlock with seccomp on Linux; an AppContainer with no capabilities, in a
+Job object, on Windows; [sandbox.md](sandbox.md#the-reader-child)). Where that sandbox
+cannot start, the process boundary stands alone, and `low doctor` says why. LOW never opens
+or runs a file by itself.
 
 ## Settings
 

@@ -28,6 +28,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # shell_windows.rs (Windows only) fails when one of these shells is missing.
+      LOW_SHELL_REQUIRE: git-bash,pwsh,powershell,cmd
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
@@ -166,6 +169,7 @@ jobs:
       - run: cargo test -p low-core --test 'sandbox*' -- --nocapture
       - run: cargo test -p low --test sandbox -- --nocapture
       - run: cargo test -p low-core --lib sandbox
+      - run: cargo test -p low-attach --test jail --test hostile -- --nocapture
 
   sandbox-landlock:
     name: sandbox (Linux, Landlock)
@@ -181,15 +185,15 @@ jobs:
       - run: cargo test -p low-core --test 'sandbox*' -- --nocapture
       - run: cargo test -p low --test sandbox -- --nocapture
       - run: cargo test -p low-core --lib sandbox
+      - run: cargo test -p low-attach --test jail --test hostile -- --nocapture
 
-  # Windows' command sandbox (plan-windows-shell 2.2, lane A3). Until the `restricted`
-  # mechanism lands there is none, so LOW_SANDBOX_REQUIRE stays unset: the tests run and
-  # report that no sandbox is available. Lane A3 sets it to "1".
+  # Windows has no command sandbox: the restricted-token one did not hold (the Windows
+  # spike), so commands run in a Job object only and LOW points to WSL 2 for full
+  # isolation. LOW_SANDBOX_REQUIRE stays unset: the tests run and report that no sandbox
+  # is available; nothing probes a mechanism.
   sandbox-windows:
-    name: sandbox (Windows, restricted token)
+    name: sandbox (Windows, none)
     runs-on: windows-latest
-    env:
-      LOW_SANDBOX_MECHANISM: restricted
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2

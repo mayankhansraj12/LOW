@@ -309,16 +309,24 @@ fn normalise(v: &mut Value) {
             // Proposed, not in the fixtures yet.
             o.remove("palette");
             // `app.diagnostics`: the report describes the machine the tests run on; its
-            // section headings are what is compared.
+            // section headings are what is compared (not the shell's and the readers' lines).
             if let Some(Value::String(text)) = o.get_mut("text")
                 && text.starts_with("low ")
                 && text.contains("\nSystem\n")
             {
-                *text = text
-                    .lines()
-                    .filter(|l| !l.starts_with("  "))
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let machine = |l: &str| l.starts_with("shell: ") || l.starts_with("readers: ");
+                let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with("  ")).collect();
+                // The shell's and the readers' lines, with the blank line before them.
+                let kept: Vec<&str> = lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, l)| {
+                        !machine(l)
+                            && !(l.is_empty() && lines.get(i + 1).is_some_and(|n| machine(n)))
+                    })
+                    .map(|(_, l)| *l)
+                    .collect();
+                *text = kept.join("\n");
             }
             let job = ["id", "spec", "title", "state"]
                 .iter()
@@ -1182,7 +1190,12 @@ async fn hello() {
 async fn sandbox() {
     let (home, mut map) = world("golden-sandbox").await;
     let mut c = Client::start(&home, MockScript::default());
-    check("sandbox", &mut c, &mut map, Scope::all()).await;
+    // Requests 3 on (`net`, `readers`, other systems) are written by hand.
+    let scope = Scope {
+        upto: Some(2),
+        ..Scope::all()
+    };
+    check("sandbox", &mut c, &mut map, scope).await;
 }
 
 #[tokio::test]

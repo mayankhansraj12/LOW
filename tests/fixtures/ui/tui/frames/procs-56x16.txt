@@ -1,0 +1,16 @@
+ Agents                    2 background commands running
+────────────────────────────────────────────────────────
+ ▾ Background commands · 2 running
+▌├─● Start the dev server · npm run dev          running
+ ├─● cargo watch -x check                        running
+ └─✓ npm test                                   exited 0
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────
+ ↑↓ move  Enter details  s stop  o output  c chat  y co…

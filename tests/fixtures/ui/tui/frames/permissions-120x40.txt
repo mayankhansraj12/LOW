@@ -13,28 +13,28 @@
   Context               │                                                          │ Stored in  config.toml
   Projects              │ Sandbox                                                  │            [permissions] default_m…
   Desktop app           │   Run commands in the OS sandbox                [ ] off  │ Applies    to sessions opened
-  Advanced              │   Let sandboxed commands use the network        [ ] off  │            afterwards
-  About                 │   Sandbox status                        Not checked yet  │
- ────────────────────── │     Sandbox status                      ( Check again )  │
-  Model manager         │                                                          │
-  Usage                 │ Rules                                                    │
-                        │   A rule is tool(pattern). * matches anything. Deny      │
-                        │   wins over ask, and ask wins over allow.                │
-                        │   Allow                                               0  │
-                        │     + Add a rule…                                        │
-                        │   Ask first                                           0  │
-                        │     + Add a rule…                                        │
-                        │   Deny                                                0  │
-                        │     + Add a rule…                                        │
-                        │                                                          │
-                        │ Folders LOW may also write to                            │
-                        │   + Add a folder…                                        │
-                        │                                                          │
-                        │ Allow everything                                         │
-                        │ · Not confirmed in any project ( Forget confirmations )  │
-                        │                                                          │
-                        │ Always protected                                         │
-                        │   ↓ 3 more                                               │
+  Advanced              │   Network for sandboxed commands                  Off ▾  │            afterwards
+  About                 │   Sites commands may reach                            0  │
+ ────────────────────── │     Rust                                        [ ] off  │
+  Model manager         │       crates.io, static.crates.io, index.crates.io, sta… │
+  Usage                 │     npm                                         [ ] off  │
+                        │       registry.npmjs.org                                 │
+                        │     Python                                      [ ] off  │
+                        │       pypi.org, files.pythonhosted.org                   │
+                        │     Go                                          [ ] off  │
+                        │       proxy.golang.org, sum.golang.org                   │
+                        │     Maven                                       [ ] off  │
+                        │       repo.maven.apache.org, repo1.maven.org             │
+                        │     RubyGems                                    [ ] off  │
+                        │       rubygems.org                                       │
+                        │     NuGet                                       [ ] off  │
+                        │       api.nuget.org, globalcdn.nuget.org                 │
+                        │     GitHub                                      [ ] off  │
+                        │       github.com, githubusercontent.com. GitHub can als… │
+                        │   Other domains                                          │
+                        │     + Add a domain…                                      │
+                        │   Sandbox status                        Not checked yet  │
+                        │   ↓ 22 more                                              │
 ────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
 
  ↑↓ move  Enter choose  r reset  s scope  e open config.toml  / search  ? keys  Esc back

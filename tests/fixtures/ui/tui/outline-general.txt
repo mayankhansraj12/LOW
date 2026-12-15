@@ -5,6 +5,7 @@ heading This terminal
 menu-button Plain low opens
 toggle The wheel scrolls the chat
 menu-button Launch animation
+menu-button Ring when a turn ends or waits
 heading Tools
 toggle Let cloud models search the web
 heading Attached files

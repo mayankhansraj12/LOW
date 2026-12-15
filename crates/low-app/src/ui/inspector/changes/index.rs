@@ -277,7 +277,8 @@ fn row(
             p.galley(pos2(mx + 14.0, y - g.size().y / 2.0), g, c.accent);
             end = mx - t.space.sp8;
         }
-        let word = kind.word();
+        // The kind word and what commands did ("new · by a command").
+        let word = review::kind_words(kind, f);
         let word_g = (class.folders() && !word.is_empty())
             .then(|| look.layout(&ctx, word, Type::Micro, c.text_muted, Fit::Extend));
         let word_w = word_g.as_ref().map_or(0.0, |g| g.size().x + t.space.sp8);
@@ -309,7 +310,10 @@ fn row(
             focus_ring(&p, layer, t.radius.sm, &look);
         }
     }
-    let value = review::index_value(kind, f.added, f.removed, kept, hunks, comments);
+    let value = review::tagged_value(
+        review::index_value(kind, f.added, f.removed, kept, hunks, comments),
+        f,
+    );
     let path = f.path.clone();
     resp.widget_info(|| WidgetInfo {
         label: Some(path.clone()),

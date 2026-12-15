@@ -110,7 +110,12 @@ impl Entry {
                     .probes
                     .iter()
                     .find(|p| !p.ok)
-                    .map(|p| p.name.clone())
+                    .map(|p| match p.detail.as_deref().filter(|d| !d.is_empty()) {
+                        // What it saw, as the summary says it: "allowlist (The allowlist
+                        // needs bubblewrap.)".
+                        Some(d) => format!("{} ({d})", p.name),
+                        None => p.name.clone(),
+                    })
                     .or_else(|| {
                         self.status.reason.as_ref().map(|r| {
                             r.trim_start_matches("The check failed: ")
@@ -338,7 +343,10 @@ mod tests {
             ],
             "read_denied: read it",
         );
-        assert_eq!(e.gate_state(), GateState::Failed("read_denied".into()));
+        assert_eq!(
+            e.gate_state(),
+            GateState::Failed("read_denied (read it)".into())
+        );
         assert_eq!(
             e.status.reason.as_deref(),
             Some("The check failed: read_denied: read it.")

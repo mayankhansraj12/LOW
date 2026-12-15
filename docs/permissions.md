@@ -14,11 +14,10 @@ sessions start in (`ask` unless you change it).
 ## The order
 
 1. **Credential stores** are never read or written by LOW's own tools (`read`, `write`,
-   `edit`, `glob`, `grep`, and a command's `cwd`), in any mode: `~/.ssh`, `~/.aws`,
-   `~/.gnupg`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/Library/Keychains`,
-   `~/.netrc`. A shell command that names one of them is a command that points outside
-   the project, which is flagged (below); the OS sandbox, when it is on, also keeps
-   commands from reading them, except under Landlock ([sandbox.md](sandbox.md)).
+   `edit`, `glob`, `grep`, and a command's `cwd`), in any mode (the list is
+   [below](#credential-stores)). A shell command that names one is flagged "reads a
+   credential store (SSH keys)"; the OS sandbox, when it is on, also keeps commands from
+   reading them, except under Landlock ([sandbox.md](sandbox.md)).
 2. **Your `deny` rules** refuse the call.
 3. **Leaving the sandbox** (`bash` with `outside_sandbox`, when the OS sandbox is on) asks,
    every time.
@@ -43,8 +42,8 @@ Plan.
 
 Every session follows the same table, whatever it works on: there is no folder of its
 own that a session writes in without asking. `read`, `glob`, `grep`, `recall` and `skill`
-only read. `ask`, `exit_plan`, `todo` and `task` never ask; a sub-agent's own calls are
-checked like any other. The provider's web search, which LOW does not run itself, is
+only read. `ask`, `exit_plan`, `todo`, `task`, `bash_output` and `bash_kill` never ask; a
+sub-agent's own calls are checked like any other. The provider's web search, which LOW does not run itself, is
 offered or not for the whole conversation ([web-search.md](web-search.md)): a
 `deny = ["web_search"]` rule turns it off.
 
@@ -82,6 +81,52 @@ changes: `git PUSH` is not `git push`. A part whose program is itself computed
 and shell functions or aliases are not seen through; a deny list is a tripwire, and the OS
 sandbox is what contains a command. `allow` rules match only the command as written, so
 `bash(cargo build*)` does not allow `nice cargo build`.
+
+### Credential stores
+
+Under the home folder, on every OS: `.ssh`, `.aws`, `.azure`, `.gnupg`, `.config/gcloud`,
+`.config/gh` (GitHub CLI's token), `.kube`, `.docker`, `Library/Keychains`, `.netrc`,
+`_netrc`, `.git-credentials`, and the browsers' profiles, which hold saved passwords and
+cookies: Chrome, Edge, Brave, Vivaldi, Chromium and Firefox, under `Library/Application
+Support/` on macOS and `.config/` (Firefox: `.mozilla/firefox`) on Linux. `.npmrc` is not
+on the list: npm reads its settings there.
+
+On Windows, also:
+
+- under `%APPDATA%`: `gcloud`, `gnupg`, `Microsoft\Credentials`, `Microsoft\Protect`
+  (DPAPI's master keys), `Microsoft\Vault`, `Microsoft\Crypto`, `GitHub CLI` and
+  `Mozilla\Firefox\Profiles`;
+- under `%LOCALAPPDATA%`: `Microsoft\Credentials`, `Microsoft\Vault`, and the `User Data`
+  folders of Chrome, Edge, Brave, Vivaldi and Chromium;
+- `%SystemRoot%\System32\config` (the registry's files).
+
+On Windows the comparison ignores case. Programs that read saved passwords are flagged
+"reads saved passwords" wherever they are named: `cmdkey`, `vaultcmd`,
+`rundll32 keymgr.dll`, `netsh wlan show profile … key=clear`,
+`reg save HKLM\SAM|SECURITY|SYSTEM`, `certutil -exportPFX`, `Export-PfxCertificate`,
+`ConvertFrom-SecureString`, macOS's `security` (all but `list-keychains`,
+`find-certificate` and its other harmless commands) and Linux's `secret-tool`.
+
+### Rules on Windows shells
+
+A session's shell decides how a command is read ([below](#how-a-command-is-read)). The
+tool is `bash` in rules whatever the shell. In a cmd or PowerShell session:
+
+- **Matching ignores case**, as Windows does: `bash(git push*)` matches `GIT PUSH`.
+- **Each part is also read as the shell reads it**: quotes, `^` escapes, the program's
+  folder and its `.exe`, `.cmd`, `.bat` or `.com` are taken off, PowerShell's aliases
+  become the cmdlets they name (`rm`, `del`, `ri` are `Remove-Item`; `iex` is
+  `Invoke-Expression`; `iwr`, `curl`, `wget` are `Invoke-WebRequest`), and `call`, `start`,
+  `sudo`, `gsudo`, `&` and `.` are looked through. `deny` and `ask` rules meet that reading,
+  so `bash(git push*)` catches `C:\Git\bin\git.EXE push`, `g^it push`,
+  `& 'git' push` and `cmd /c "git push"`, and `bash(Remove-Item*)` catches `rm -r x`.
+- **`allow` rules meet that reading too** (in POSIX they meet only the text as written):
+  `bash(npm test*)` allows `npm.cmd test` and `& "C:\Program Files\nodejs\npm.cmd" test`.
+- A program with a `\` in its path offers a rule: `.\gradlew.bat build` offers
+  `bash(.\gradlew.bat build*)`. A `/x` after the program is a switch, so `rd /s /q build`
+  offers `bash(rd*)`.
+
+In a bash session (Git Bash included) rules match as above, with case kept.
 
 ## What an approval grants
 
@@ -134,8 +179,10 @@ rule, or `read(**)`, is not enough. Allow everything reads it without asking.
 
 ## How a command is read
 
-LOW splits a command on `&&`, `||`, `;`, `|`, `&`, parentheses and new lines, and reads
-each part on its own.
+LOW reads a command as the session's shell does: bash and sh (Git Bash too), cmd, or
+PowerShell (7 and Windows PowerShell 5.1 alike). In bash, it splits a command on `&&`,
+`||`, `;`, `|`, `&`, parentheses and new lines, and reads each part on its own. cmd and
+PowerShell are [below](#cmd-and-powershell).
 
 - **Heredocs.** The body of `<<EOF` (also `<<-EOF`, `<<'EOF'`, `<<"EOF"`) is skipped to its
   terminator and kept with its command: it is data, not commands. A body fed to a shell
@@ -148,7 +195,7 @@ each part on its own.
   `cat`. Only a substitution LOW cannot read, nested deeper, or one that names the program
   to run, is flagged.
 - **A shell's `-c`.** The script of `bash -c '…'`, and what `eval` runs, are read as
-  commands.
+  commands; so are `cmd //c '…'` and `pwsh -c '…'`, in their own dialects.
 - **Neutral parts** need no rule: `cd`, `pushd` and `popd` inside the project, `export
   NAME=…`, `set -…`, `true` and `:`. `cd sub && npm test` asks only about `npm test`, and
   `bash(npm test*)` then allows it. A `cd` out of the project is not neutral, nor is setting
@@ -162,6 +209,45 @@ each part on its own.
   `command` and `builtin` are looked through, so what they run is read too.
 - **Comments** (`# …` at the start of a word) are skipped.
 
+### cmd and PowerShell
+
+**cmd.** A line splits on `&`, `&&`, `||`, `|`, parentheses and new lines; `^` escapes
+the next character and quotes hold `&` and `|`. `if … ( … ) else ( … )` and
+`for … do` are looked through, and `for /f … in ('command')` runs its command. `@`, `call`
+and `start` are looked through; `cmd /c "…"` and `powershell -Command "…"` are read as
+scripts. A program named by a variable (`%X%`, `!X!`) is flagged "cannot tell which
+program runs". `cd`, `cd /d`, `pushd` and `popd` are followed; `set NAME=…` is neutral
+unless it sets `PATH`, `PATHEXT` or `COMSPEC`.
+
+Read-only in cmd: `dir`, `type`, `where`, `findstr`, `find`, `more`, `tree`, `fc`, `ver`,
+`whoami`, `hostname`, `echo`, a bare `set` and `cd`, and git's read-only commands.
+
+**PowerShell.** Statements split on `;`, new lines, `|`, `&&` and `||`. Both kinds of
+string, here-strings, the backtick, `#` and `<# … #>` comments are read as PowerShell
+does. The commands inside `$( )`, `@( )`, `( )`, script blocks `{ }` and an expandable
+string's `$( )` are read as parts of their own (a `$( )` up to three deep, blocks and parentheses up to 16). Aliases
+become the cmdlets they name, and parameters match by any prefix, as PowerShell matches
+them (`-Rec`, `-Fo`). `& $x` or `. $x` is "cannot tell which program runs". A script
+given to `powershell -Command`, `pwsh -c`, `cmd /c`, `Invoke-Expression 'literal'`,
+`Invoke-Command { }`, `Start-Process … -ArgumentList` or `-EncodedCommand` (decoded) is
+read as commands; an encoded script that does not decode is flagged "runs an encoded
+script". `$env:PATH = …` (and `PATHEXT`, `COMSPEC`, `PSModulePath`) needs a rule.
+
+Read-only in PowerShell: `Get-ChildItem`, `Get-Content`, `Get-Item`, `Get-ItemProperty`,
+`Get-Location`, `Select-String`, `Test-Path`, `Resolve-Path`, `Split-Path`, `Join-Path`,
+`Get-Command`, `Get-Help`, `Get-Member`, `Get-Date`, `Get-FileHash`, `Get-Process`,
+`Get-Service`, `Measure-Object`, `Select-Object`, `Sort-Object`, `Where-Object`,
+`Group-Object`, `Compare-Object`, `ForEach-Object { … }` (its block is read; `% Delete`
+calls a method and is not), `Format-Table`, `-List`, `-Wide`, `-Custom` and `-Hex`,
+`Out-String`, `Out-Null`, `Write-Output`, `Write-Host` and the other `Write-` cmdlets,
+`ConvertTo-Json` and `ConvertFrom-Json`, and git's read-only commands. Never read-only: a
+redirection that writes a file, `Out-File`, `Set-Content`, `Tee-Object`, `Add-Type`, or a
+.NET call that is more than arithmetic and string work (`[IO.File]::Delete(…)`,
+`(Get-Item x).Delete()`).
+
+The temporary folder (`%TEMP%`, `$env:TEMP`) and `NUL` (`$null`) are fine to write in. A
+path is read with `%VAR%`, `$env:VAR`, `$HOME` and `~` expanded.
+
 ### Flagged commands
 
 These are flagged: running as administrator (`sudo`, `doas`, `su`, `pkexec`); piping a
@@ -169,7 +255,39 @@ download into a shell; deleting broadly (`*`, `.`, `..`); deleting recursively o
 project; writing or pointing outside the project (`/tmp`, macOS's `/var/folders` and
 `/dev/null` are fine); searching the whole disk (`find /`, `grep -r ~`, `du /Users`, ...);
 `chmod -R`, `chown -R`; `git push --force` (or `-f`); `dd`; a command whose program is a
-substitution; and a command LOW cannot parse.
+substitution; naming a credential store, or running a program that reads saved passwords
+([above](#credential-stores)); and a command LOW cannot parse.
+
+In cmd and PowerShell, also:
+
+- running as administrator: `runas`, `sudo`, `gsudo`, `Start-Process -Verb RunAs`;
+- a download piped into a shell: `iwr … | iex`, `irm … | iex`,
+  `(New-Object Net.WebClient).DownloadString(…) | iex`; downloading with a system tool:
+  `certutil -urlcache`, `bitsadmin /transfer`; `mshta http…`;
+- deleting broadly: `del *`, `del /s`, `rd /s`, `rmdir /s` or `Remove-Item -Recurse` on
+  `*`, `.` or `..`, or recursively outside the project; `robocopy /MIR` or `/PURGE`;
+- ownership, permissions and attributes: `takeown`, `icacls` with `/grant`, `/deny`,
+  `/reset`, `/setowner` or `/T`, `attrib /s`, `Set-Acl`;
+- the registry: `reg add|delete|import|restore|load|unload|copy`, and the item cmdlets
+  (`New-Item`, `Set-ItemProperty`, `Remove-Item`, …) on `HKLM:` or `HKCU:`;
+- Windows settings: `Set-ExecutionPolicy`, `setx`,
+  `[Environment]::SetEnvironmentVariable(…, 'User'|'Machine')`, `netsh advfirewall`,
+  `net user|localgroup` changes, `Set-MpPreference`, `Add-MpPreference`, `wevtutil cl`,
+  setting the date or time, `assoc`/`ftype` changes;
+- tasks and services: `schtasks /create|/change|/delete`, `Register-ScheduledTask`,
+  `sc create|config|delete`, `New-Service`, `Set-Service`;
+- starting things out of LOW's sight: `start`, `Start-Process`, `wmic … call create`,
+  `Invoke-WmiMethod`, `Invoke-CimMethod`, `Invoke-Item`;
+- `Invoke-Expression` on anything but a literal (a literal is read as commands);
+- links that point outside: `mklink`, `New-Item -ItemType SymbolicLink|Junction`;
+- writing or pointing outside the project, and searching a whole disk
+  (`dir /s C:\`, `Get-ChildItem -Recurse C:\`, `C:\Users`).
+
+Started from Git Bash, Windows' own programs among these and below (`reg`, `takeown`,
+`icacls`, `robocopy`, `setx`, `netsh`, `schtasks`, `certutil`, `bitsadmin`, `mshta`,
+`runas`, `gsudo`, `format`, `diskpart`, `cipher`, `vssadmin`, `wmic`, `wbadmin`,
+`bcdedit`, `bootrec`, `reagentc`, `logoff`, and the password readers) are read the same
+way, `/c/Users` is `C:\Users`, and Windows' temporary folder is fine to write in.
 
 A short set **cannot be undone**. It asks in every mode, Allow everything included, and
 Plan refuses it:
@@ -181,7 +299,26 @@ Plan refuses it:
   `parted`;
 - `shutdown`, `reboot`, `halt`, `poweroff`.
 
-They are caught inside substitutions, `bash -c` scripts and behind `sudo` as well.
+On Windows:
+
+- erasing a disk's root, the home folder or a folder above it, `C:\Windows`,
+  `System32`, `C:\Program Files` or `C:\Users` with `del`, `erase`, `rd`, `rmdir` or
+  `Remove-Item` (`rd /s /q C:\`, `Remove-Item -Recurse $HOME`); `cd /d C:\ && del /s /q *`
+  is caught the way `cd / && rm -rf *` is;
+- disks: `format`, `Format-Volume`, `Clear-Disk`, `Initialize-Disk`, `Remove-Partition`,
+  `diskpart`;
+- backups and recovery: `cipher /w`, `vssadmin delete shadows`,
+  `wmic shadowcopy delete`, `wbadmin delete`;
+- how Windows starts: `bcdedit` with anything but `/enum`, `bootrec`,
+  `reagentc /disable`;
+- power: `shutdown` (not `/a`), `Stop-Computer`, `Restart-Computer`, `logoff`;
+- `reg delete` (or `Remove-Item`) of a hive's root or of `HKLM\SYSTEM`,
+  `HKLM\SOFTWARE`, `HKLM\SAM` or `HKLM\SECURITY`;
+- `takeown /r` or `icacls /T` on a disk's root, `C:\Windows`, `C:\Program Files` or
+  `C:\Users`.
+
+They are caught inside substitutions, `bash -c`, `cmd /c` and `-Command` scripts,
+`-EncodedCommand`, script blocks and behind `sudo` as well.
 
 ## Allow everything
 
@@ -222,16 +359,95 @@ its row. The turn ends with one notice: "Allow everything: 14 actions ran withou
 
 ## How a command runs
 
-Each `bash` call is a new shell: `/bin/bash -c` (`/bin/sh -c` where there is no bash,
-`cmd /C` on Windows), in the project folder or the call's `cwd`, in a process group of its
-own. It has no stdin. Its time limit is 2 minutes unless the call sets another, at most
-10 minutes; when the limit passes or you interrupt the turn, the whole process group is
-killed. Your own `!` commands get the 10 minutes.
+Each `bash` call is a new shell, in the project folder or the call's `cwd`. It has no
+stdin, and nothing carries from one call to the next: a `cd` or a variable is gone with its
+shell.
+
+| Where | Shell | Started as |
+|---|---|---|
+| macOS, Linux | `/bin/bash`, else `/bin/sh` | `bash -c <command>` |
+| Windows, Git Bash | Git for Windows' `bin\bash.exe` | `bash.exe --noprofile --norc -c <command>` |
+| Windows, PowerShell 7 | `pwsh.exe` | `pwsh -NoLogo -NoProfile -NonInteractive -OutputFormat Text -Command <script>` |
+| Windows, Windows PowerShell 5.1 | `powershell.exe` | the same, with `powershell.exe` |
+| Windows, cmd | `cmd.exe` | `cmd /D /S /C "chcp 65001 >NUL & <command>"` |
+
+**Which shell on Windows.** `[shell] windows = "auto"` (the default) takes the first it
+finds ([config.md](config.md#shell)):
+
+1. **Git Bash**: the Git for Windows that `git.exe` on `PATH` belongs to, then
+   `%ProgramFiles%\Git`, `%ProgramFiles(x86)%\Git`, `%LocalAppData%\Programs\Git` and
+   Scoop's `%USERPROFILE%\scoop\apps\git\current`. Never the `bash.exe` under the
+   Windows folder or `WindowsApps`: those start WSL.
+2. **PowerShell 7**: `pwsh.exe` on `PATH`, then `%ProgramFiles%\PowerShell\7\pwsh.exe`.
+3. **Windows PowerShell 5.1**, which every Windows has.
+
+cmd runs only when you choose it (`windows = "cmd"`), or when none of the others is there. `"git-bash"`, `"pwsh"` and
+`"powershell"` choose the others; `[shell] path` says where a chosen shell is when LOW
+cannot find it. A chosen shell that is not found falls back to `auto`, and `low doctor`
+says so. Git Bash comes first because models write POSIX commands, and a rule such as
+`bash(cargo test*)` then means the same on every OS.
+
+The model is told which shell it writes for: the prompt's environment line names it
+(`shell Git Bash`, `shell PowerShell 7`, `shell Windows PowerShell 5.1`, `shell cmd`), on
+Windows with one sentence on how its commands are written. The shell is fixed for a context, so a
+change of `[shell] windows` or `path` applies from a session's next context (a compaction,
+`/clear` or a change of model). A resumed session whose shell changed is told once:
+"Commands now run in PowerShell 7; earlier in this conversation they ran in cmd."
+
+**On each Windows shell:**
+
+- **Output is UTF-8** in Git Bash and both PowerShells, which run the command inside a
+  fixed wrapper that sets their output to UTF-8 (no byte-order mark) and turns off progress
+  bars. cmd is the exception: it runs without a console, so it cannot switch its code page,
+  and letters outside the system's code page (✓, 日本) may come out wrong. Choose Git Bash
+  or PowerShell when that matters.
+- **The exit code is the command's.** PowerShell ends with 0 when the last statement
+  succeeded and no statement wrote an error; otherwise with the exit code of the last
+  program that set one; otherwise with 1.
+- **Long commands run from a file.** A command too long for a Windows command line (over
+  30,000 characters, or 8,000 for cmd) and a cmd command of several lines go to a file in
+  `scripts/` in LOW's cache folder, which the shell runs. Git Bash and PowerShell delete it
+  once they have read it; cmd's are removed after a day. LOW never uses
+  `-EncodedCommand`.
+- **PowerShell's execution policy** is left as you set it. When it stops a script (npm's
+  `npm.ps1`, say), the result ends with the `.cmd` that does the same:
+  `[shell] PowerShell's execution policy stopped a script. "npm.cmd test" runs the same
+  thing.`
+- PowerShell keeps its module cache in `powershell/` in LOW's cache folder.
+
+**Stopping a command stops what it started.** On macOS and Linux a command leads a
+process group of its own, and the group is killed. On Windows a command starts with no
+console window, so it cannot reach the terminal LOW runs in, and in a Job object: stopping
+it ends the whole tree, and so does LOW's own end, even a crash. A command that ends by
+itself leaves running what it put in the background, on every OS.
+
+**Time limits.** A call that sets no `timeout_ms` may run for `[shell] timeout_secs` (120
+seconds); a call may ask for at most `[shell] max_timeout_secs` (600 seconds, up to 3600).
+Your own `!` commands get the most. When the limit passes or you interrupt the turn, the
+whole tree is stopped. A call that ran out of the longest time it may ask for reads:
+
+> [timed out after 600s; process killed] The longest a command may run here is 600 s;
+> start long commands with background.
+
+Settings › Advanced › Commands has both limits; a change applies at once, also in an open
+session.
+
+**Background commands.** `bash` with `background` starts the command and returns at once
+with its id (`b1`); `bash_output` reads what it printed and `bash_kill` stops it
+([agents.md](agents.md#background-commands)). Starting one goes through the same checks as
+any command: the same rules, risks, mode and sandbox. Its approval card adds "Runs in the
+background until you stop it or the session closes." `bash_output` and `bash_kill` never
+ask. Sub-agents cannot start one. At most `[shell] background_max` (8) run at once in a
+session.
 
 The environment is LOW's own without the variables that look like secrets (`*_API_KEY`,
 `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `HF_TOKEN`, `AWS_SECRET*`), with `TERM=dumb`,
 `PAGER=cat`, `GIT_PAGER=cat`, `NO_COLOR=1`, `GIT_OPTIONAL_LOCKS=0` and `LOW_AGENT=1`. With
-the OS sandbox on, it runs inside it ([sandbox.md](sandbox.md)).
+the OS sandbox on, it runs inside it ([sandbox.md](sandbox.md)); on Windows there is no OS
+sandbox for commands yet ([sandbox.md](sandbox.md#windows)).
+
+Hooks keep their own shell: `sh -c`, or `cmd /D /S /C` on Windows
+([hooks.md](hooks.md)).
 
 ## Output
 

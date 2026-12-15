@@ -241,7 +241,7 @@ mod rewind {
         assert!(
             notices(&events)
                 .iter()
-                .any(|(l, t)| *l == Level::Info && t == "restored 1 file(s)"),
+                .any(|(l, t)| *l == Level::Info && t == low_view::words::REWOUND_RESTORED_ONE),
             "{:?}",
             notices(&events)
         );

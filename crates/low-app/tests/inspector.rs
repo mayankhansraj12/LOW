@@ -1174,7 +1174,7 @@ fn the_rewind_dialog_previews_shows_its_files_and_sends_the_chosen_flags() {
             "{choice}"
         );
         let toast = if files {
-            "Rewound · 2 files restored"
+            "Rewound · restored 2 files. What they held is kept with this session."
         } else {
             "Rewound"
         };

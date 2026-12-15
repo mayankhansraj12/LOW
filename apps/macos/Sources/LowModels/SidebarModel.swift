@@ -148,6 +148,9 @@ public enum SidebarContent: Hashable, Sendable {
     /// Whether a project's folder exists. The app looks at the disk; tests and the demo,
     /// whose folders are not on this machine, leave the default.
     @ObservationIgnored public var folderExists: @MainActor (String) -> Bool = { _ in true }
+    /// The background commands that run in an open session (`AgentsModel.runningProcesses`;
+    /// set by the app): an idle row's second line says "1 background command running".
+    @ObservationIgnored public var runningProcesses: @MainActor (SessionID) -> Int = { _ in 0 }
     /// Statuses that arrived before their session's row.
     @ObservationIgnored private var early: [SessionID: (SessionStatus, String?)] = [:]
     @ObservationIgnored private var nextPlaceholder = 1
@@ -379,8 +382,10 @@ public enum SidebarContent: Hashable, Sendable {
             projectName: project.scratch ? SidebarModel.noProjectName : project.name,
             title: row.title,
             state: state,
-            line2: RowText.secondLine(
-                state: state, detail: row.detail, model: row.model, turns: row.turns),
+            line2: state == .idle && runningProcesses(row.id) > 0
+                ? ProcessWordsText.running(runningProcesses(row.id))
+                : RowText.secondLine(
+                    state: state, detail: row.detail, model: row.model, turns: row.turns),
             detail: SidebarModel.carriesDetail(state)
                 ? row.detail.flatMap { $0.isEmpty ? nil : $0 } : nil,
             time: RowText.relative(now: now, then: row.updated, utcOffset: utcOffset),

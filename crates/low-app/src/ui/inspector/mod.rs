@@ -20,6 +20,7 @@ pub mod changes;
 pub mod context;
 pub mod model;
 pub mod plan;
+pub mod procs;
 pub mod revert;
 pub mod rewind;
 
@@ -208,7 +209,7 @@ pub enum InspectorAction {
     /// A rewind of the conversation went out: put the message back in the composer, or,
     /// when a draft is there, offer it in a toast, "Insert the old message" (6.10).
     OldMessage(String),
-    /// A toast confirms what was done: "Reverted src/lexer.rs", "Rewound · 2 files restored".
+    /// A toast confirms what was done: "Reverted src/lexer.rs", "Rewound · restored 2 files. …".
     Toast(String),
     /// "Open the model manager".
     OpenModels,
@@ -381,7 +382,9 @@ fn tab_bar(
     let files = state.changes.len();
     let (done, total) = plan_counts(state);
     let narrow = ui.available_width() < look(ui).tokens().layout.inspector_icon_tabs_below;
-    let live = state.agents.iter().any(|e| e.node.status.is_live());
+    // A sub-agent at work, or a background command that runs.
+    let live =
+        state.agents.iter().any(|e| e.node.status.is_live()) || state.running_processes() > 0;
     let list: &[InspectorTab] = if agents_tab {
         &InspectorTab::WITH_AGENTS
     } else {

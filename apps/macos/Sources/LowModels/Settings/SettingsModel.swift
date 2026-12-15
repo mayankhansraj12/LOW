@@ -472,10 +472,12 @@ import Observation
 
     // MARK: - Choices that cannot be written back
 
-    /// Why a choice cannot be made, when it cannot. Every choice can: "Default" (effort)
-    /// takes the key out of config.toml (`settings.unset`).
+    /// Why a choice cannot be made, when it cannot. "Default" (effort) always can: it takes
+    /// the key out of config.toml (`settings.unset`). The network's Allowlist cannot where
+    /// the sandbox cannot hold commands to LOW's proxy (never with Seatbelt).
     public func reasonUnavailable(_ choice: SettingChoice, in row: SettingRow) -> String? {
-        nil
+        guard row.id == "sandbox.network", choice.value == "allowlist" else { return nil }
+        return Self.allowlistReason(sandbox?.status)
     }
 
     /// Local models › Port is "Fixed": a port is set, or Fixed was chosen and a port is
@@ -505,7 +507,7 @@ import Observation
     /// Every row search looks at: the catalog's, the providers', the shortcuts' and the
     /// projects'.
     public var searchRows: [(id: String, section: SettingsSection, words: String)] {
-        var rows = SettingsCatalog.every.filter { !$0.eguiOnly }.map {
+        var rows = SettingsCatalog.every.filter { !$0.eguiOnly && !$0.windowsOnly }.map {
             (id: $0.id, section: $0.section, words: $0.words)
         }
         rows.append(

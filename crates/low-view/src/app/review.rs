@@ -523,6 +523,107 @@ pub fn revert_label(f: &low_types::FileChangeSummary) -> &'static str {
     }
 }
 
+// ---------------------------------------------------------------------------------------
+// What commands changed (plan-windows-shell 2.4): the rows' quiet tag, the line of a file
+// too large to keep, and the rewind dialog's lines. `review-labels.json` (`commands`,
+// `rewind_notes`) pins them for the Mac's port in `ReviewWords.swift`.
+
+/// A changed file's quiet tag for what commands did to it, from its summary's `edits`
+/// (every tool call, commands among them) and `commands`: "by a command" when only one
+/// command changed it, "by 3 commands" when only commands did, "2 edits · 1 command" when
+/// edits did too; `None` when no command did.
+pub fn command_tag(edits: u32, commands: u32) -> Option<String> {
+    use crate::words::{self, fill};
+    let count = |n: u32, one: &str, many: &str| match n {
+        1 => one.to_string(),
+        n => fill(many, &[("n", &n.to_string())]),
+    };
+    let others = edits.saturating_sub(commands);
+    match (commands, others) {
+        (0, _) => None,
+        (1, 0) => Some(words::BY_A_COMMAND.to_string()),
+        (n, 0) => Some(fill(words::BY_N_COMMANDS, &[("n", &n.to_string())])),
+        (n, e) => Some(format!(
+            "{} \u{b7} {}",
+            count(e, words::EDITS_ONE, words::EDITS_N),
+            count(n, words::COMMANDS_ONE, words::COMMANDS_N)
+        )),
+    }
+}
+
+/// The words after a row's name: its kind word, then its [`command_tag`], joined by " · "
+/// ("new · by a command"); "" for a modified file no command changed.
+pub fn kind_words(kind: FileKind, f: &low_types::FileChangeSummary) -> String {
+    let tag = command_tag(f.edits, f.commands);
+    match (kind.word(), tag) {
+        (w, None) => w.to_string(),
+        ("", Some(t)) => t,
+        (w, Some(t)) => format!("{w} \u{b7} {t}"),
+    }
+}
+
+/// A row's value for assistive technology with its command tag after it: "changed, 0
+/// added, 0 removed, by a command".
+pub fn tagged_value(value: String, f: &low_types::FileChangeSummary) -> String {
+    match command_tag(f.edits, f.commands) {
+        Some(t) => format!("{value}, {}", t.replace(" \u{b7} ", ", ")),
+        None => value,
+    }
+}
+
+/// What Review shows instead of the lines of a file a command changed while it was too
+/// large to keep (`unkept`, its size then): "Changed by a command; too large to keep (14
+/// MB), so it cannot be reverted." `None` for a file whose content was kept.
+pub fn unkept_line(unkept: Option<u64>) -> Option<String> {
+    unkept.map(|size| {
+        crate::words::fill(
+            crate::words::TOO_LARGE_TO_KEEP,
+            &[("size", &crate::attach::size(size))],
+        )
+    })
+}
+
+/// Whether Review offers to revert the file: not when what it held was too large to keep.
+pub fn can_revert(f: &low_types::FileChangeSummary) -> bool {
+    f.unkept.is_none()
+}
+
+/// The files "Revert all…" reverts: those [`can_revert`] allows, in the list's order.
+pub fn revertable(
+    files: &[low_types::FileChangeSummary],
+) -> impl Iterator<Item = &low_types::FileChangeSummary> {
+    files.iter().filter(|f| can_revert(f))
+}
+
+/// Whether a rewind preview's note is about the background commands it stops, which it
+/// does whatever it puts back ("Stops 1 background command started after this message.").
+pub fn stops_note(note: &str) -> bool {
+    use crate::words::{REWIND_STOPS_MANY, REWIND_STOPS_ONE};
+    if note == REWIND_STOPS_ONE {
+        return true;
+    }
+    let (head, tail) = REWIND_STOPS_MANY
+        .split_once("{n}")
+        .unwrap_or((REWIND_STOPS_MANY, ""));
+    note.len() > head.len() + tail.len()
+        && note.starts_with(head)
+        && note.ends_with(tail)
+        && note[head.len()..note.len() - tail.len()]
+            .chars()
+            .all(|c| c.is_ascii_digit())
+}
+
+/// The rewind dialog's lines from the preview's `notes`, for the choice made: with the
+/// files (`files`) every note; without them only what the rewind does anyway, stopping
+/// the background commands started after the message.
+pub fn rewind_notes(notes: &[String], files: bool) -> Vec<&str> {
+    notes
+        .iter()
+        .map(String::as_str)
+        .filter(|n| files || stops_note(n))
+        .collect()
+}
+
 /// An index row's two parts (6.1.5): the file's name, then its folder with a trailing
 /// `/` ("" at the top). `src/lexer.rs` → (`lexer.rs`, `src/`). Truncation eats the folder
 /// first, from its head.
@@ -1111,6 +1212,27 @@ mod tests {
             check(case, "word", json!(FileKind::of(&f).word()));
             check(case, "revert", json!(revert_label(&f)));
         }
+        for case in doc["commands"].as_array_mut().unwrap() {
+            let n = |k: &str| case[k].as_u64().unwrap_or_default();
+            let f = low_types::FileChangeSummary {
+                created: case["created"].as_bool().unwrap_or_default(),
+                deleted: case["deleted"].as_bool().unwrap_or_default(),
+                binary: case["binary"].as_bool().unwrap_or_default(),
+                edits: n("edits") as u32,
+                commands: n("commands") as u32,
+                unkept: case["unkept"].as_u64(),
+                ..Default::default()
+            };
+            check(case, "tag", json!(command_tag(f.edits, f.commands)));
+            check(case, "words", json!(kind_words(FileKind::of(&f), &f)));
+            check(case, "line", json!(unkept_line(f.unkept)));
+            check(case, "can_revert", json!(can_revert(&f)));
+        }
+        for case in doc["rewind_notes"].as_array_mut().unwrap() {
+            let notes: Vec<String> = serde_json::from_value(case["notes"].clone()).unwrap();
+            let files = case["files"].as_bool().unwrap();
+            check(case, "shown", json!(rewind_notes(&notes, files)));
+        }
         for case in doc["widths"].as_array_mut().unwrap() {
             let w = case["width"].as_f64().unwrap() as f32;
             let class = match ReviewWidth::of(w) {
@@ -1146,6 +1268,46 @@ mod tests {
             "review-labels.json differs (LOW_BLESS=1 cargo test -p low-view labels_and):\n{}",
             wrong.join("\n")
         );
+    }
+
+    /// The words of plan-windows-shell 2.4: the tags, the line of a file too large to
+    /// keep, which has no revert, and the dialog's lines by the choice.
+    #[test]
+    fn what_commands_changed_reads_as_the_plan_says() {
+        assert_eq!(command_tag(1, 1).as_deref(), Some("by a command"));
+        assert_eq!(
+            command_tag(3, 1).as_deref(),
+            Some("2 edits \u{b7} 1 command")
+        );
+        assert_eq!(command_tag(2, 0), None);
+        let big = low_types::FileChangeSummary {
+            path: "data.bin".into(),
+            edits: 1,
+            commands: 1,
+            unkept: Some(14 * 1024 * 1024),
+            ..Default::default()
+        };
+        assert_eq!(
+            unkept_line(big.unkept).as_deref(),
+            Some("Changed by a command; too large to keep (14 MB), so it cannot be reverted.")
+        );
+        assert!(!can_revert(&big));
+        let small = low_types::FileChangeSummary {
+            unkept: None,
+            ..big.clone()
+        };
+        assert_eq!(
+            revertable(&[big, small])
+                .map(|f| f.unkept)
+                .collect::<Vec<_>>(),
+            [None]
+        );
+        let notes = vec![
+            "Also undoes what 2 commands changed (5 files).".to_string(),
+            "Stops 12 background commands started after this message.".to_string(),
+        ];
+        assert_eq!(rewind_notes(&notes, true).len(), 2);
+        assert_eq!(rewind_notes(&notes, false), [notes[1].as_str()]);
     }
 
     /// The plan's column table (plan-design-pass 1.7): 34, 42, 59 and 77 columns.

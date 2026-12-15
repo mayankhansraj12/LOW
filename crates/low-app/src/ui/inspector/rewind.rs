@@ -10,15 +10,21 @@
 //! Files that will change
 //!  [M] src/lexer.rs   +4 −18   restored
 //!  [A] tests/lexer_peek.rs     deleted
+//! Also undoes what 2 commands changed (5 files).
 //! Messages after this one leave the conversation. …              [Cancel] [Rewind]
 //! ```
+//!
+//! Under the files, the preview's notes (plan-windows-shell 2.4): what commands it also
+//! undoes, the background commands it stops, what it cannot put back, that ignored files
+//! stay and that git's history stays. "Conversation only" keeps the files, so only the
+//! background commands' line is left (`low_view::app::review::rewind_notes`).
 //!
 //! Opening it asks which files a rewind would put back (`Op::RewindPreview`); "Rewind" sends
 //! `Op::Rewind` with the flags of the chosen radio. It is opened from the transcript, the
 //! composer and the palette, so the shell draws it with [`show`] every frame, whether the
 //! inspector is open or not. The words are the macOS app's (`InspectorPrompts.swift`).
 
-use super::{InspectorAction, files_word, revert, text, weighted};
+use super::{InspectorAction, revert, text, weighted};
 use crate::ui::a11y::names;
 use crate::ui::theme::{Fit, Type, look, look_of};
 use crate::ui::widgets::{Button, Dialog, DialogAction, DialogOutcome, RadioGroup, Skeleton};
@@ -107,13 +113,18 @@ pub fn first_line(message: &str) -> &str {
         .unwrap_or("")
 }
 
-/// The toast after a rewind: "Rewound · 2 files restored", or "Rewound" when no file goes
-/// back (6.7, 6.10).
+/// The toast after a rewind: "Rewound · restored 2 files. What they held is kept with this
+/// session.", in the engine's notice's words (`REWOUND_RESTORED_*`), or "Rewound" when no
+/// file goes back (6.7, 6.10).
 pub fn toast(files: usize) -> String {
-    if files == 0 {
-        "Rewound".to_string()
-    } else {
-        format!("Rewound · {} restored", files_word(files))
+    use low_view::words;
+    match files {
+        0 => "Rewound".to_string(),
+        1 => format!("Rewound · {}", words::REWOUND_RESTORED_ONE),
+        n => format!(
+            "Rewound · {}",
+            words::fill(words::REWOUND_RESTORED_MANY, &[("n", &n.to_string())])
+        ),
     }
 }
 
@@ -237,8 +248,13 @@ pub fn show(
     });
     let mut stop = false;
     let choice = &mut r.choice;
+    let notes: &[String] = if preview.is_some() {
+        &state.rewind_notes
+    } else {
+        &[]
+    };
     let outcome = d.show(ctx, |ui| {
-        contents(ui, choice, preview, since, busy, &mut stop);
+        contents(ui, choice, preview, notes, since, busy, &mut stop);
     });
     if stop {
         out.push(InspectorAction::Op(Op::Interrupt));
@@ -267,12 +283,13 @@ pub fn show(
     }
 }
 
-/// The radios, the files the rewind changes, what it does, and during a turn the disabled
-/// "Rewind" with "Stop turn" beside it.
+/// The radios, the files the rewind changes, the preview's notes, what it does, and during
+/// a turn the disabled "Rewind" with "Stop turn" beside it.
 fn contents(
     ui: &mut Ui,
     choice: &mut usize,
     preview: Option<&[FileChangeSummary]>,
+    notes: &[String],
     since: f64,
     busy: bool,
     stop: &mut bool,
@@ -301,6 +318,13 @@ fn contents(
         }
         Some(files) => {
             revert::outcome_rows(ui, "inspector-rewind-files", files, VISIBLE_ROWS, stays)
+        }
+    }
+    let lines = low_view::app::review::rewind_notes(notes, chosen.files());
+    if !lines.is_empty() {
+        ui.add_space(t.space.sp8);
+        for line in lines {
+            text(ui, line, Type::Ui, c.text_muted, Fit::Wrap(w));
         }
     }
     ui.add_space(t.space.sp8);
@@ -386,7 +410,13 @@ mod tests {
         assert!(!ConversationOnly.changes_files(Some(&[file(true)])));
         assert_eq!(first_line("\n  Fix it.  \nmore"), "Fix it.");
         assert_eq!(toast(0), "Rewound");
-        assert_eq!(toast(2), "Rewound · 2 files restored");
-        assert_eq!(toast(1), "Rewound · 1 file restored");
+        assert_eq!(
+            toast(2),
+            "Rewound · restored 2 files. What they held is kept with this session."
+        );
+        assert_eq!(
+            toast(1),
+            "Rewound · restored 1 file. What it held is kept with this session."
+        );
     }
 }

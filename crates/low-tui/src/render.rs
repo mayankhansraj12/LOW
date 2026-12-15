@@ -560,9 +560,11 @@ fn trace_tool(
         .map(str::trim)
         .filter(|l| !l.is_empty());
     let verb = label.unwrap_or(verb).to_string();
-    let details = match state {
-        ToolState::Running => String::new(),
-        _ => group::tool_details(cell, state, 0.0),
+    // A call that started a background command says so: "started · b1".
+    let details = match (low_view::procs::cell_tag(cell), state) {
+        (Some(tag), _) => tag,
+        (None, ToolState::Running) => String::new(),
+        (None, _) => group::tool_details(cell, state, 0.0),
     };
     let lead = format!("{RAIL}{glyph} ");
     let used = lead.width() + verb.width();
@@ -882,7 +884,10 @@ fn own_lines(cell: &Cell, width: u16, pal: &Palette, show_thinking: bool) -> Vec
                     ("✗", pal.error())
                 };
                 let mut parts = Vec::new();
-                if let Some(d) = &sum.detail {
+                // A call that started a background command says so: "started · b1".
+                if let Some(tag) = low_view::procs::cell_tag(cell) {
+                    parts.push(tag);
+                } else if let Some(d) = &sum.detail {
                     parts.push(d.clone());
                 }
                 // A sub-agent's detail counts its own tokens; its report's would read as
@@ -1278,6 +1283,8 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
         draw_allow_all(f, app, body, info.as_ref());
     } else if let Some(Modal::Help) = app.modal {
         draw_help(f, app, body);
+    } else if let Some(Modal::Quit(n)) = app.modal {
+        draw_quit(f, app, body, n);
     } else if let Some(p) = app.state.current_pending().cloned() {
         draw_pending(f, app, body, &p);
     }
@@ -1737,13 +1744,17 @@ fn draw_activity(f: &mut Frame, app: &App, area: Rect) {
             "Enter send · Alt+Enter newline · / commands · ? keys · Shift+Tab mode · Esc stop";
         // A local model that has not loaded: it loads with the next message.
         let local = st.place == Some(low_types::ModelPlace::Local);
+        // Background commands that run: "1 background command running", first.
+        let running = low_view::procs::status_words(st.running_processes())
+            .map(|w| crate::agents::plain(&format!("{w} · "), app.ascii))
+            .unwrap_or_default();
         if local && !st.loaded && st.loading.is_none() {
             Line::from(s(
-                format!("  {} · {keys}", low_view::format::NOT_LOADED),
+                format!("  {running}{} · {keys}", low_view::format::NOT_LOADED),
                 pal.muted(),
             ))
         } else {
-            Line::from(s(format!("  {keys}"), pal.muted()))
+            Line::from(s(format!("  {running}{keys}"), pal.muted()))
         }
     } else if let Some(l) = &st.loading {
         // The session's local model loads (ui-spec.md 5.10): its stage and the time left.
@@ -2311,6 +2322,16 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         )),
         None => {}
     }
+    // While a turn runs, the background commands that run are said here (idle, the line
+    // above says them).
+    if app.state.busy
+        && let Some(w) = low_view::procs::status_words(app.state.running_processes())
+    {
+        spans.push(s(
+            crate::agents::plain(&format!(" · {w}"), app.ascii),
+            pal.muted(),
+        ));
+    }
     // A local model's speeds in the apps' words: "input 118 tok/s · output 12.4 tok/s".
     if let Some(line) = app
         .state
@@ -2644,6 +2665,34 @@ fn draw_allow_all(f: &mut Frame, app: &App, body: Rect, info: Option<&low_types:
     let inner = block.inner(area);
     f.render_widget(block, area);
     // Keep the keys in view on a short screen.
+    let skip = lines.len().saturating_sub(inner.height as usize);
+    f.render_widget(Paragraph::new(lines.split_off(skip)), inner);
+}
+
+/// Quitting while background commands run: "This session has 2 background commands
+/// running. Closing it stops them." with Close and stop and Cancel.
+fn draw_quit(f: &mut Frame, app: &App, body: Rect, running: usize) {
+    use low_view::words;
+    let pal = &app.pal;
+    let width = body.width.saturating_sub(8).min(72) as usize;
+    let text = low_view::procs::close_words(running).unwrap_or_default();
+    let mut lines = wrap(vec![s(text, pal.text())], width, vec![], vec![]);
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        s(
+            format!("[y] {}", words::CLOSE_AND_STOP),
+            pal.warning().add_modifier(Modifier::BOLD),
+        ),
+        s(format!("   [Esc] {}", words::CANCEL), pal.muted()),
+    ]));
+    let area = modal_area(body, lines.len());
+    f.render_widget(Clear, area);
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(pal.warning())
+        .style(pal.base());
+    let inner = block.inner(area);
+    f.render_widget(block, area);
     let skip = lines.len().saturating_sub(inner.height as usize);
     f.render_widget(Paragraph::new(lines.split_off(skip)), inner);
 }

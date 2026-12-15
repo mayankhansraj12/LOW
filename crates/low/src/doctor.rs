@@ -1,5 +1,6 @@
 //! `low doctor`: what LOW can see on this machine ([`low_core::diagnostics::report`], the
-//! same text the apps' "Copy diagnostics" copies), then the OS sandbox, checked again
+//! same text the apps' "Copy diagnostics" copies, with the shell and the readers), then
+//! the OS sandbox, checked again
 //! (its probe battery runs every time), the last prompt-cache misses nothing explains, and
 //! the MCP servers.
 
@@ -39,7 +40,10 @@ async fn sandbox(paths: &Paths, cfg: &Config) -> String {
     let mut on = cfg.clone();
     on.sandbox.enabled = true;
     let s = low_core::sandbox::check(&on, paths).await;
-    let mut out = format!("sandbox: {}", low_core::sandbox::summary(&s));
+    let mut out = format!(
+        "sandbox: {}",
+        allowlist_detail(&low_core::sandbox::summary(&s), &cfg.sandbox)
+    );
     if !cfg.sandbox.enabled {
         out.push_str(" · off in config.toml ([sandbox] enabled = false)");
     }
@@ -63,6 +67,24 @@ async fn sandbox(paths: &Paths, cfg: &Config) -> String {
         out.push_str(&format!("  {r}\n"));
     }
     out
+}
+
+/// The summary's `network allowlist` with what the allowlist takes:
+/// `network allowlist (2 sets, 3 domains)`.
+fn allowlist_detail(summary: &str, sb: &low_core::config::SandboxConfig) -> String {
+    match summary.strip_suffix("network allowlist") {
+        Some(head) => format!(
+            "{head}{}",
+            low_view::words::fill(
+                low_view::words::NETWORK_ALLOWLIST,
+                &[
+                    ("sets", &sb.allow_sets.len().to_string()),
+                    ("domains", &sb.allow_domains.len().to_string()),
+                ],
+            )
+        ),
+        None => summary.to_string(),
+    }
 }
 
 /// `usage: <folder> · 1.2 MB in 3 months · 4,120 requests · prices as of 29 Nov 2026
@@ -289,5 +311,46 @@ mod tests {
             "{text}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_shell_line_names_the_shell_its_version_and_a_choice_not_found() {
+        use low_core::config::ShellConfig;
+        use low_core::diagnostics::shell_line;
+        use low_core::shell::{ShellSpec, detect::FakeEnv};
+        use low_types::ShellChoice;
+        let mac =
+            ShellSpec::resolve_in(&ShellConfig::default(), &FakeEnv::unix().file("/bin/bash"));
+        assert_eq!(
+            shell_line(&mac, Some("5.2.37")),
+            "shell: bash 5.2.37 · /bin/bash\n"
+        );
+        let cfg = ShellConfig {
+            windows: ShellChoice::Pwsh,
+            ..ShellConfig::default()
+        };
+        let win = FakeEnv::windows().file(r"C:\Windows\System32\cmd.exe");
+        let spec = ShellSpec::resolve_in(&cfg, &win);
+        assert_eq!(
+            shell_line(&spec, None),
+            "shell: cmd · C:\\Windows\\System32\\cmd.exe\n  [shell] windows = \"pwsh\" was not found; set [shell] path to where it is\n"
+        );
+    }
+
+    #[test]
+    fn the_allowlist_says_how_many_sets_and_domains_it_takes() {
+        let sb = low_core::config::SandboxConfig {
+            allow_sets: vec!["rust".into(), "npm".into()],
+            allow_domains: vec!["a.example".into(), "b.example".into(), "c.example".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            allowlist_detail("seatbelt · verified (14 probes) · network allowlist", &sb),
+            "seatbelt · verified (14 probes) · network allowlist (2 sets, 3 domains)"
+        );
+        assert_eq!(
+            allowlist_detail("seatbelt · verified (14 probes) · network off", &sb),
+            "seatbelt · verified (14 probes) · network off"
+        );
     }
 }

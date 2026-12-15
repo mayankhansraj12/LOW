@@ -26,12 +26,16 @@ public struct SessionState: Codable, Hashable, Sendable {
     public var commands: [CommandInfo]?
     /// Every sub-agent of the session, in order (9.10). `nil` when there are none.
     public var agents: [AgentView]?
+    /// The session's background commands, running or ended, in the order they started
+    /// (plan-windows-shell 2.3). `nil` when there are none.
+    public var processes: [ProcessView]?
 
     public init(
         id: SessionID, seq: Int = 0, title: String? = nil, cwd: String, totalCells: Int,
         cells: [Cell], status: Status, pending: [PendingView] = [], todos: [Todo] = [],
         changes: [ChangedFile] = [], pins: [Pin]? = nil, queued: [QueuedMessage]? = nil,
-        commands: [CommandInfo]? = nil, agents: [AgentView]? = nil
+        commands: [CommandInfo]? = nil, agents: [AgentView]? = nil,
+        processes: [ProcessView]? = nil
     ) {
         self.id = id
         self.seq = seq
@@ -47,6 +51,7 @@ public struct SessionState: Codable, Hashable, Sendable {
         self.queued = queued
         self.commands = commands
         self.agents = agents
+        self.processes = processes
     }
 
     enum CodingKeys: String, CodingKey {
@@ -64,6 +69,7 @@ public struct SessionState: Codable, Hashable, Sendable {
         case queued
         case commands
         case agents
+        case processes
     }
 }
 
@@ -84,21 +90,24 @@ public struct SessionUpdate: Codable, Hashable, Sendable {
     public var pins: [Pin]?
     /// Proposed (D9): the whole list of queued messages, when it changed.
     public var queued: [QueuedMessage]?
-    /// Proposed (protocol section 16): the answer to `Op.rewindPreview`, sent once per
-    /// answer, even when it equals the last.
+    /// The answer to `Op.rewindPreview` (protocol section 9.7), sent once per answer, even
+    /// when it equals the last.
     public var rewindPreview: RewindPreview?
     /// The sub-agents' nodes that changed (not the whole list): each replaces the node with
     /// the same `call`, or is added at the end (9.10).
     public var agents: [AgentView]?
     /// Steps of the running turn's sub-agents that started or changed, each put by `id`.
     public var agentSteps: [AgentSteps]?
+    /// The background commands that started or changed (not the whole list): each
+    /// replaces the one with the same `id`, or is added at the end.
+    public var processes: [ProcessView]?
 
     public init(
         id: SessionID, seq: Int, truncate: Int? = nil, cells: [CellPatch] = [],
         status: Status? = nil, pending: [PendingView]? = nil, todos: [Todo]? = nil,
         changes: [ChangedFile]? = nil, pins: [Pin]? = nil, queued: [QueuedMessage]? = nil,
         rewindPreview: RewindPreview? = nil, agents: [AgentView]? = nil,
-        agentSteps: [AgentSteps]? = nil
+        agentSteps: [AgentSteps]? = nil, processes: [ProcessView]? = nil
     ) {
         self.id = id
         self.seq = seq
@@ -113,6 +122,7 @@ public struct SessionUpdate: Codable, Hashable, Sendable {
         self.rewindPreview = rewindPreview
         self.agents = agents
         self.agentSteps = agentSteps
+        self.processes = processes
     }
 
     enum CodingKeys: String, CodingKey {
@@ -129,11 +139,12 @@ public struct SessionUpdate: Codable, Hashable, Sendable {
         case rewindPreview = "rewind_preview"
         case agents
         case agentSteps = "agent_steps"
+        case processes
     }
 }
 
-/// The answer to `Op.rewindPreview` (protocol section 16, proposed): the files a rewind to
-/// `to` with `files: true` would put back.
+/// The answer to `Op.rewindPreview` (protocol section 9.7): the files a rewind to `to` with
+/// `files: true` would put back.
 public struct RewindPreview: Codable, Hashable, Sendable {
     /// The user cell's item the preview is for.
     public var to: ItemID
@@ -141,10 +152,14 @@ public struct RewindPreview: Codable, Hashable, Sendable {
     /// deletes the file. Empty when nothing would change, also when `to` is not a message
     /// to rewind to.
     public var files: [ChangedFile]
+    /// What else the rewind does or cannot do, in sentences ("Also undoes what 2 commands
+    /// changed (5 files)."); `nil` when there is nothing to say.
+    public var notes: [String]?
 
-    public init(to: ItemID, files: [ChangedFile] = []) {
+    public init(to: ItemID, files: [ChangedFile] = [], notes: [String]? = nil) {
         self.to = to
         self.files = files
+        self.notes = notes
     }
 }
 
@@ -218,6 +233,12 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
     /// User cells: the files attached to the message, in order, for the group above its
     /// bubble (`images` counts only old inline images); `nil` when none.
     public var files: [FileCard]?
+    /// Tool cells: the background command this `bash` call started (`b1`), for "Started in
+    /// the background · b1" and Show output; `nil` for other cells.
+    public var process: String?
+    /// Tool cells: the tool call's id (`toolu_07`), what `Op.backgroundCall` names for
+    /// "Keep running in the background"; `nil` for other cells.
+    public var call: String?
 
     public var id: Int { index }
 
@@ -227,7 +248,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         item: ItemID? = nil, summary: ToolSummary? = nil, elapsedMs: Int? = nil,
         attachments: [Attachment]? = nil, lines: Int? = nil, label: String? = nil,
         handle: String? = nil, images: Int? = nil, steered: Bool = false,
-        search: WebSearch? = nil, sources: [WebSource]? = nil, files: [FileCard]? = nil
+        search: WebSearch? = nil, sources: [WebSource]? = nil, files: [FileCard]? = nil,
+        process: String? = nil, call: String? = nil
     ) {
         self.index = index
         self.version = version
@@ -250,6 +272,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         self.search = search
         self.sources = sources
         self.files = files
+        self.process = process
+        self.call = call
     }
 
     enum CodingKeys: String, CodingKey {
@@ -274,6 +298,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         case search
         case sources
         case files
+        case process
+        case call
     }
 
     public init(from decoder: any Decoder) throws {
@@ -302,6 +328,10 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         sources = try c.decodeIfPresent([WebSource].self, forKey: .sources)
         // A host from before attachments leaves it out.
         files = try c.decodeIfPresent([FileCard].self, forKey: .files)
+        // A host from before background commands leaves it out.
+        process = try c.decodeIfPresent(String.self, forKey: .process)
+        // A host from before the call id leaves it out.
+        call = try c.decodeIfPresent(String.self, forKey: .call)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -327,6 +357,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         try c.encodeIfPresent(search, forKey: .search)
         try c.encodeIfPresent(sources, forKey: .sources)
         try c.encodeIfPresent(files, forKey: .files)
+        try c.encodeIfPresent(process, forKey: .process)
+        try c.encodeIfPresent(call, forKey: .call)
     }
 }
 
@@ -780,6 +812,9 @@ public struct Status: Codable, Hashable, Sendable {
     /// Why the session's model is not offered sub-agents, for the Agents tab's empty state;
     /// `nil` when it is, or from a host that does not say.
     public var agentsOff: AgentsOff?
+    /// The session's background commands that run now, for the status line ("1 background
+    /// command running"). Left out of the wire when 0.
+    public var processes: Int
 
     public init(
         busy: Bool = false, phase: Phase = .idle, phaseLabel: String? = nil,
@@ -790,7 +825,7 @@ public struct Status: Codable, Hashable, Sendable {
         loading: LoadingInfo? = nil, compacting: Bool = false, problem: SessionProblem? = nil,
         autoAllowed: Bool? = nil, modes: [PermissionMode] = [], billing: Billing? = nil,
         price: Rate? = nil, profile: String? = nil, vision: Bool? = nil, pdf: Bool? = nil,
-        inputs: InputLimits? = nil, agentsOff: AgentsOff? = nil
+        inputs: InputLimits? = nil, agentsOff: AgentsOff? = nil, processes: Int = 0
     ) {
         self.busy = busy
         self.phase = phase
@@ -817,6 +852,7 @@ public struct Status: Codable, Hashable, Sendable {
         self.pdf = pdf
         self.inputs = inputs
         self.agentsOff = agentsOff
+        self.processes = processes
     }
 
     enum CodingKeys: String, CodingKey {
@@ -845,6 +881,7 @@ public struct Status: Codable, Hashable, Sendable {
         case pdf
         case inputs
         case agentsOff = "agents_off"
+        case processes
     }
 
     public init(from decoder: any Decoder) throws {
@@ -875,6 +912,7 @@ public struct Status: Codable, Hashable, Sendable {
         pdf = try c.decodeIfPresent(Bool.self, forKey: .pdf)
         inputs = try c.decodeIfPresent(InputLimits.self, forKey: .inputs)
         agentsOff = try c.decodeIfPresent(AgentsOff.self, forKey: .agentsOff)
+        processes = try c.decodeIfPresent(Int.self, forKey: .processes) ?? 0
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -904,6 +942,7 @@ public struct Status: Codable, Hashable, Sendable {
         try c.encodeIfPresent(pdf, forKey: .pdf)
         try c.encodeIfPresent(inputs, forKey: .inputs)
         try c.encodeIfPresent(agentsOff, forKey: .agentsOff)
+        if processes != 0 { try c.encode(processes, forKey: .processes) }
     }
 }
 
@@ -1186,12 +1225,19 @@ public struct ChangedFile: Codable, Hashable, Sendable, Identifiable {
     public var deleted: Bool
     /// It is binary before or now: its diff has no lines.
     public var binary: Bool
+    /// How many `bash` commands changed it (of `edits`), as the command checkpoints found:
+    /// Review's "by a command". 0 when none (left out of the wire).
+    public var commands: Int
+    /// A command changed it and its content then was too large to keep: its size in bytes.
+    /// It cannot be reverted. `nil` when everything was kept.
+    public var unkept: Int?
 
     public var id: String { path }
 
     public init(
         path: String, created: Bool = false, added: Int, removed: Int, edits: Int = 1,
-        hunks: Int? = nil, deleted: Bool = false, binary: Bool = false
+        hunks: Int? = nil, deleted: Bool = false, binary: Bool = false, commands: Int = 0,
+        unkept: Int? = nil
     ) {
         self.path = path
         self.created = created
@@ -1201,10 +1247,12 @@ public struct ChangedFile: Codable, Hashable, Sendable, Identifiable {
         self.hunks = hunks
         self.deleted = deleted
         self.binary = binary
+        self.commands = commands
+        self.unkept = unkept
     }
 
     enum CodingKeys: String, CodingKey {
-        case path, created, added, removed, edits, hunks, deleted, binary
+        case path, created, added, removed, edits, hunks, deleted, binary, commands, unkept
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1217,9 +1265,11 @@ public struct ChangedFile: Codable, Hashable, Sendable, Identifiable {
         hunks = try c.decodeIfPresent(Int.self, forKey: .hunks)
         deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
         binary = try c.decodeIfPresent(Bool.self, forKey: .binary) ?? false
+        commands = try c.decodeIfPresent(Int.self, forKey: .commands) ?? 0
+        unkept = try c.decodeIfPresent(Int.self, forKey: .unkept)
     }
 
-    /// The three later fields are left out at their defaults, as the host leaves them out.
+    /// The later fields are left out at their defaults, as the host leaves them out.
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(path, forKey: .path)
@@ -1230,5 +1280,165 @@ public struct ChangedFile: Codable, Hashable, Sendable, Identifiable {
         try c.encodeIfPresent(hunks, forKey: .hunks)
         if deleted { try c.encode(deleted, forKey: .deleted) }
         if binary { try c.encode(binary, forKey: .binary) }
+        if commands != 0 { try c.encode(commands, forKey: .commands) }
+        try c.encodeIfPresent(unkept, forKey: .unkept)
+    }
+}
+
+// MARK: Background commands (plan-windows-shell 2.3)
+
+/// Where a background command is.
+public enum ProcessState: String, WireEnum {
+    case running
+    /// It ended with exit code 0.
+    case exited
+    /// It ended with another exit code, or by a signal.
+    case failed
+    /// LOW stopped it; `why` says who.
+    case stopped
+    case unknown
+}
+
+/// Why a background command was stopped.
+public enum ProcessStop: String, WireEnum {
+    /// The user's Stop (`Op.stopProcess`).
+    case user
+    /// The model's `bash_kill`.
+    case model
+    /// The session closed, or LOW quit or handed over.
+    case closed
+    /// A rewind to a message before it started.
+    case rewind
+    /// It outlived a crash of LOW and was stopped when the session opened again.
+    case crashed
+    case unknown
+}
+
+/// A background command of the session: the engine's `ProcessNode`, flat, and `cell`, the
+/// index of the `bash` cell that started it. Its identity is `id` (`b1`), never reused.
+public struct ProcessView: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    /// The `bash` call that started it.
+    public var call: String
+    public var command: String
+    /// The call's label ("Start the dev server"); `nil` when it had none.
+    public var label: String?
+    public var state: ProcessState
+    /// Who stopped it, when `stopped`.
+    public var why: ProcessStop?
+    /// Its exit code, once it ended with one.
+    public var exit: Int?
+    /// Unix ms.
+    public var startedMs: Int
+    public var endedMs: Int?
+    /// What it printed so far.
+    public var lines: Int
+    public var bytes: Int
+    /// The file that holds all it printed, for Open log.
+    public var log: String?
+    /// The shell's process id, while it runs.
+    public var pid: Int?
+    /// It runs in the OS sandbox. Left out of the wire when false.
+    public var sandboxed: Bool
+    /// The `bash` cell that started it: "Show in chat" goes there. `nil` when the host has
+    /// no cell for it.
+    public var cell: Int?
+
+    public init(
+        id: String, call: String, command: String, label: String? = nil,
+        state: ProcessState = .running, why: ProcessStop? = nil, exit: Int? = nil,
+        startedMs: Int = 0, endedMs: Int? = nil, lines: Int = 0, bytes: Int = 0,
+        log: String? = nil, pid: Int? = nil, sandboxed: Bool = false, cell: Int? = nil
+    ) {
+        self.id = id
+        self.call = call
+        self.command = command
+        self.label = label
+        self.state = state
+        self.why = why
+        self.exit = exit
+        self.startedMs = startedMs
+        self.endedMs = endedMs
+        self.lines = lines
+        self.bytes = bytes
+        self.log = log
+        self.pid = pid
+        self.sandboxed = sandboxed
+        self.cell = cell
+    }
+
+    /// It still runs.
+    public var running: Bool { state == .running }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case call
+        case command
+        case label
+        case state
+        case why
+        case exit
+        case startedMs = "started_ms"
+        case endedMs = "ended_ms"
+        case lines
+        case bytes
+        case log
+        case pid
+        case sandboxed
+        case cell
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        call = try c.decode(String.self, forKey: .call)
+        command = try c.decode(String.self, forKey: .command)
+        label = try c.decodeIfPresent(String.self, forKey: .label)
+        state = try c.decode(ProcessState.self, forKey: .state)
+        why = try c.decodeIfPresent(ProcessStop.self, forKey: .why)
+        exit = try c.decodeIfPresent(Int.self, forKey: .exit)
+        startedMs = try c.decodeIfPresent(Int.self, forKey: .startedMs) ?? 0
+        endedMs = try c.decodeIfPresent(Int.self, forKey: .endedMs)
+        lines = try c.decodeIfPresent(Int.self, forKey: .lines) ?? 0
+        bytes = try c.decodeIfPresent(Int.self, forKey: .bytes) ?? 0
+        log = try c.decodeIfPresent(String.self, forKey: .log)
+        pid = try c.decodeIfPresent(Int.self, forKey: .pid)
+        sandboxed = try c.decodeIfPresent(Bool.self, forKey: .sandboxed) ?? false
+        cell = try c.decodeIfPresent(Int.self, forKey: .cell)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(call, forKey: .call)
+        try c.encode(command, forKey: .command)
+        try c.encodeIfPresent(label, forKey: .label)
+        try c.encode(state, forKey: .state)
+        try c.encodeIfPresent(why, forKey: .why)
+        try c.encodeIfPresent(exit, forKey: .exit)
+        try c.encode(startedMs, forKey: .startedMs)
+        try c.encodeIfPresent(endedMs, forKey: .endedMs)
+        try c.encode(lines, forKey: .lines)
+        try c.encode(bytes, forKey: .bytes)
+        try c.encodeIfPresent(log, forKey: .log)
+        try c.encodeIfPresent(pid, forKey: .pid)
+        if sandboxed { try c.encode(true, forKey: .sandboxed) }
+        try c.encodeIfPresent(cell, forKey: .cell)
+    }
+}
+
+/// `session.process_output`: bytes `start..<end` of a background command's log, of
+/// `total`. `start` is a line's beginning unless that would leave nothing.
+public struct ProcessOutput: Codable, Hashable, Sendable {
+    public var text: String
+    public var start: Int
+    public var end: Int
+    public var total: Int
+
+    public init(text: String, start: Int, end: Int, total: Int) {
+        self.text = text
+        self.start = start
+        self.end = end
+        self.total = total
     }
 }

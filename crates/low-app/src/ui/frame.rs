@@ -1005,6 +1005,26 @@ fn chat_area(
                                 .agents
                                 .select(&s.view.state.agents, &format!("agent/{call}"));
                         }
+                        // A start card's "Show output": the Agents tab opens at once, with
+                        // the command selected and its output shown.
+                        let procs = &s.view.state.processes;
+                        let mine = |c: &str| procs.iter().any(|p| p.call == c);
+                        let asked = crate::ui::session::tool::take_asks(
+                            ui.ctx(),
+                            crate::ui::session::tool::OUTPUT_ASKS,
+                            mine,
+                        );
+                        let ids: Vec<String> = asked
+                            .iter()
+                            .filter_map(|call| procs.iter().rfind(|p| p.call == *call))
+                            .map(|p| p.id.clone())
+                            .collect();
+                        for id in &ids {
+                            s.inspector.agents.show_process(id);
+                        }
+                        if !ids.is_empty() {
+                            out.push(UiAction::ShowInspector(InspectorTab::Agents));
+                        }
                     }
                 }
             });

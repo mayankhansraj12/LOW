@@ -154,6 +154,11 @@ pub struct Shell {
     traces: AgentTraces,
     /// The update as it was last seen ready, for when a restart to it is declined.
     ready_update: Option<low_view::app::settings::UpdatePhase>,
+    /// Closing the window while background commands run asks first (plan-windows-shell
+    /// 2.3): how many ran when it was asked; `None`: not asking.
+    quit_asked: Option<usize>,
+    /// The user chose Close and stop: the next close goes through.
+    quit_ok: bool,
 }
 
 /// A finished sub-agent's steps, read from its log: the session, its call and its steps.
@@ -218,6 +223,8 @@ impl Shell {
             terminal_intro: false,
             traces: AgentTraces::default(),
             ready_update: None,
+            quit_asked: None,
+            quit_ok: false,
         }
     }
 
@@ -532,6 +539,7 @@ impl Shell {
         self.follow_settings_theme(&ctx);
         self.sync_terminals(&ctx);
         self.update_visibility();
+        self.ask_before_quit(&ctx);
         if let Some(t) = self.model.next_expiry() {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
         }
@@ -561,6 +569,41 @@ impl Shell {
         crate::ui::end_frame(&ctx);
         // Last: whether, and when, the next frame is drawn (ui-spec.md 3.8).
         crate::ui::motion::Motion::end_frame(&ctx);
+    }
+
+    /// Closing the window (Quit, the close button) while background commands run: the
+    /// close waits for "This session has 2 background commands running. Closing it stops
+    /// them." with Close and stop and Cancel.
+    fn ask_before_quit(&mut self, ctx: &egui::Context) {
+        use crate::ui::widgets::{Dialog, DialogAction, DialogOutcome};
+        use low_view::words;
+        if !self.quit_ok && ctx.input(|i| i.viewport().close_requested()) {
+            let running: usize = self
+                .views
+                .values()
+                .map(|v| v.ui.state.running_processes())
+                .sum();
+            if running > 0 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.quit_asked = Some(running);
+            }
+        }
+        let Some(text) = self.quit_asked.and_then(low_view::procs::close_words) else {
+            return;
+        };
+        let dialog = Dialog::new("quit-background-commands", text)
+            .destructive()
+            .action(DialogAction::cancel(words::CANCEL))
+            .action(DialogAction::main(words::CLOSE_AND_STOP));
+        match dialog.show(ctx, |_| ()) {
+            Some(DialogOutcome::Action(1)) => {
+                self.quit_asked = None;
+                self.quit_ok = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Some(_) => self.quit_asked = None,
+            None => {}
+        }
     }
 
     /// The sub-agent sheet is a session's on screen only (ui-spec.md 6.18): leaving the

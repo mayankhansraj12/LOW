@@ -8,6 +8,7 @@
 
 mod agents;
 mod app;
+pub mod bell;
 pub mod clipboard;
 mod composer;
 mod files;
@@ -16,6 +17,7 @@ mod logo;
 mod mark;
 mod menu;
 pub mod mouse;
+mod procs;
 mod refs;
 mod render;
 pub mod settings;
@@ -567,6 +569,12 @@ impl TuiSession {
         self.app.modal == Some(app::Modal::Agents)
     }
 
+    /// Whether a background command's clock shows on the open Agents screen: the chat
+    /// ticks once a second while it does, so the time turns.
+    pub fn procs_ticking(&self) -> bool {
+        self.agents_open() && self.app.agent_page.is_none() && self.app.agents.ticking()
+    }
+
     /// Draw the whole interface into the frame.
     pub fn draw(&mut self, frame: &mut Frame) {
         render::draw(frame, &mut self.app);
@@ -604,7 +612,9 @@ impl TuiSession {
         }
         // A sub-agent's page moves while its sub-agent works; a finished one never asks.
         let page = self.app.agent_page.as_ref().is_some_and(|p| p.busy());
-        self.app.state.busy || screen || shining || page
+        // A background command's time on the Agents screen turned.
+        let procs = self.procs_ticking() && self.app.agents.due(self.app.now_ms());
+        self.app.state.busy || screen || shining || page || procs
     }
 
     /// The transcript and session state the interface shows.
@@ -864,8 +874,25 @@ fn set_mouse_reporting(on: bool) {
     };
 }
 
+/// The terminal's focus reports (DECSET 1004) are on now, for the bell: the panic hook
+/// turns them off.
+static FOCUS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ask the terminal for focus reports, or stop, as `on` says (the bell's `unfocused`).
+fn set_focus_reports(on: bool) {
+    use std::sync::atomic::Ordering;
+    if FOCUS_ON.swap(on, Ordering::SeqCst) == on {
+        return;
+    }
+    let _ = if on {
+        crossterm::execute!(std::io::stdout(), crossterm::event::EnableFocusChange)
+    } else {
+        crossterm::execute!(std::io::stdout(), crossterm::event::DisableFocusChange)
+    };
+}
+
 /// Once per process, before ratatui's own hook restores the screen: a panic turns mouse
-/// reporting and bracketed paste off, which `ratatui::restore()` does not.
+/// reporting, focus reports and bracketed paste off, which `ratatui::restore()` does not.
 fn install_panic_hook() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -873,6 +900,10 @@ fn install_panic_hook() {
         std::panic::set_hook(Box::new(move |info| {
             if MOUSE_ON.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 let _ = crossterm::execute!(std::io::stdout(), mouse::DisableMouse);
+            }
+            if FOCUS_ON.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                let _ =
+                    crossterm::execute!(std::io::stdout(), crossterm::event::DisableFocusChange);
             }
             let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
             previous(info);
@@ -953,6 +984,11 @@ pub async fn run_with(
         }
     }
     set_mouse_reporting(session.mouse());
+    // The bell (plan-windows-shell 2.6): written to this terminal only, never drawn, so the
+    // app's terminal view (which draws a `TuiSession` itself) never has it.
+    let config_paths = low_core::config::Paths::resolve();
+    let mut bell = bell::Bell::new(bell::configured(&config_paths));
+    set_focus_reports(bell.wants_focus());
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let min_frame = Duration::from_millis(40);
@@ -964,6 +1000,11 @@ pub async fn run_with(
 
     let result: anyhow::Result<TuiExit> = loop {
         let settings_open = session.settings_open();
+        if settings_were_open && !settings_open {
+            // "Ring when a turn ends or waits" may have changed.
+            bell.set(bell::configured(&config_paths));
+            set_focus_reports(bell.wants_focus());
+        }
         if settings_were_open
             && !settings_open
             && let Some(read) = plans_again.as_mut()
@@ -1027,16 +1068,24 @@ pub async fn run_with(
                     dirty = true;
                 }
                 Some(Ok(TermEvent::Resize(_, _))) => dirty = true,
+                Some(Ok(TermEvent::FocusGained)) => bell.focus(true),
+                Some(Ok(TermEvent::FocusLost)) => bell.focus(false),
                 Some(Ok(_)) => {}
                 Some(Err(e)) => break Err(e.into()),
                 None => break Ok(TuiExit::Quit),
             },
             ev = rx.recv() => match ev {
                 Some(ev) => {
+                    bell.set_title(session.state().session.title.clone());
+                    let mut ring = bell.hear(&ev, Instant::now());
                     session.apply(&ev);
                     // Drain whatever else is queued before drawing.
                     while let Ok(more) = rx.try_recv() {
+                        ring = ring.or(bell.hear(&more, Instant::now()));
                         session.apply(&more);
+                    }
+                    if let Some(r) = ring {
+                        bell::ring(&r);
                     }
                     dirty = true;
                 }
@@ -1076,7 +1125,7 @@ pub async fn run_with(
                 // Its engine stopped: what it showed last stays.
                 None => watched = None,
             },
-            _ = tick.tick(), if session.state().busy || dirty || session.settings_busy() || session.animating() => {
+            _ = tick.tick(), if session.state().busy || dirty || session.settings_busy() || session.animating() || session.procs_ticking() => {
                 if session.tick() {
                     dirty = true;
                 }
@@ -1085,6 +1134,7 @@ pub async fn run_with(
     };
 
     set_mouse_reporting(false);
+    set_focus_reports(false);
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();
     result

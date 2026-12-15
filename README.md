@@ -39,7 +39,7 @@ your ChatGPT plan and any OpenAI-compatible server. It comes as a terminal inter
 all on one engine.
 
 > [!NOTE]
-> **Status: early release (0.1).** LOW is usable every day, and it is young: expect
+> **Status: early release (0.3).** LOW is usable every day, and it is young: expect
 > breaking changes before 1.0. The [changelog](CHANGELOG.md) says what changed in each
 > release.
 
@@ -216,14 +216,16 @@ desktop app. Project instructions go in `LOW.md` (or `AGENTS.md`) at the project
 | Feature | What it does |
 |---|---|
 | **Parallel sub-agents** | The model hands self-contained jobs to read-only sub-agents, up to 4 at once by default, each with its own context. A live tree in the apps' Agents tab and the terminal's Ctrl+G screen; Stop one without stopping the turn. [agents.md](docs/agents.md) |
-| **Attachments** | Pictures, PDFs, Word, Excel, PowerPoint and text, sent in the form each model reads best, with the cost shown before you send. Readers run in a short-lived child process. [attachments.md](docs/attachments.md) |
+| **Attachments** | Pictures, PDFs, Word, Excel, PowerPoint and text, sent in the form each model reads best, with the cost shown before you send. Readers run in a short-lived child process, in the OS sandbox on macOS, Linux and Windows. [attachments.md](docs/attachments.md) |
 | **Live web search** | The provider's own search on Claude, and on your ChatGPT plan when you turn it on. Each search is a step in the transcript, with the cited pages under the answer. [config.md](docs/config.md#tools) |
-| **Review** | Every file the agent changed, hunk by hunk: Keep, Revert one hunk alone, or comment on a line and send the comments back. [ui-spec.md](docs/design/ui-spec.md#69-reviewing-and-reverting-changes) |
+| **Review and rewind** | Every file the agent changed, by an edit or by a command, hunk by hunk: Keep, Revert one hunk alone, or comment on a line and send the comments back. Rewind to a message puts the files back. [ui-spec.md](docs/design/ui-spec.md#69-reviewing-and-reverting-changes), [files.md](docs/files.md#what-commands-change) |
+| **Background commands** | A dev server or a watcher keeps running while the agent works: the model starts it in the background, reads its output and stops it. Listed in the Agents tab with Stop and Show output; stopped when the session closes. [agents.md](docs/agents.md#background-commands) |
+| **Shells on Windows** | Commands run in Git Bash when Git for Windows is installed, else PowerShell 7 or Windows PowerShell 5.1, or cmd if you choose it; permission rules and risks read each shell's own syntax. [permissions.md](docs/permissions.md#how-a-command-runs) |
 | **Plans and to-dos** | Plan mode reads but never edits. The Plan tab shows the agent's to-do list, which you can edit, reorder or skip. [permissions.md](docs/permissions.md) |
 | **Local model manager** | Hardware probe, memory-fit planner, Hugging Face downloads with resume and checksums, llama-server started on first message and stopped for you. [local-models.md](docs/local-models.md) |
 | **Context management** | Append-only context epochs, tool output budgets sized to your model, priced compaction, and a context meter. [context.md](docs/context.md) |
 | **Permissions and modes** | Plan, Ask, Accept edits, Auto and Allow everything, with `allow`, `ask` and `deny` rules per tool and per command. [permissions.md](docs/permissions.md) |
-| **OS sandbox** | Commands run in Seatbelt on macOS, or bubblewrap or Landlock on Linux; LOW checks it with probes before trusting it. [sandbox.md](docs/sandbox.md) |
+| **OS sandbox** | Commands run in Seatbelt on macOS, or bubblewrap or Landlock on Linux; LOW checks it with probes before trusting it. The network can be off, on, or an allowlist of domains (package registries, your own) through a proxy inside LOW. [sandbox.md](docs/sandbox.md) |
 | **MCP, hooks and skills** | Tools from MCP servers, started only when needed; your own commands before and after tool calls; folders of instructions the model loads when a task matches. [mcp.md](docs/mcp.md), [hooks.md](docs/hooks.md), [skills.md](docs/skills.md) |
 | **Usage history** | Every request's tokens and cost, kept on this computer until you delete it. ChatGPT plan rows show what they would have cost at API prices. [usage.md](docs/usage.md) |
 | **Settings in the terminal** | The apps' Settings, model manager and Usage, as `/settings`, `/models`, `/usage` and `low settings`. [tui.md](docs/tui.md#settings) |
@@ -304,8 +306,10 @@ desktop app. Project instructions go in `LOW.md` (or `AGENTS.md`) at the project
   mode ([permissions.md](docs/permissions.md)).
 - **OS sandbox.** With `[sandbox] enabled = true`, commands can write only to the
   project, the session's folder and the temporary folders, with no network unless you
-  allow it. If the sandbox fails its checks, commands are refused rather than run
-  unsandboxed. Windows has no OS sandbox yet ([sandbox.md](docs/sandbox.md)).
+  allow it, or only to the domains you allow. If the sandbox fails its checks, commands
+  are refused rather than run unsandboxed. Windows has no OS sandbox for commands yet; run
+  LOW inside WSL 2 for one ([sandbox.md](docs/sandbox.md#windows)). The readers of
+  attached files are sandboxed on every OS.
 - **Workspace trust.** A cloned project's own settings, commands, MCP servers and hooks
   apply only once you trust the folder ([trust.md](docs/trust.md)).
 - **Broad-folder guard.** LOW asks before it works in your home folder, `/` or a
@@ -402,6 +406,7 @@ flowchart TB
     fx["low-fx<br/>app effects, no UI"]
     core["low-core<br/>engine, context, tools,<br/>permissions, sessions, host"]
     attach["low-attach<br/>file readers"]
+    jail["low-jail<br/>OS sandbox mechanisms"]
     view["low-view<br/>view model, markdown, themes"]
     local["low-local<br/>hardware, GGUF, llama-server"]
     providers["low-providers<br/>Anthropic, OpenAI, ChatGPT,<br/>OpenAI-compatible"]
@@ -416,12 +421,15 @@ flowchart TB
     tui --> fx
     fx --> core
     core --> attach
+    core --> jail
+    attach --> jail
     core --> local
     core --> view
     attach --> view
     local --> providers
     providers --> types
     view --> types
+    jail --> types
 ```
 
 [docs/architecture.md](docs/architecture.md) describes each crate, the engine, the host
@@ -431,7 +439,7 @@ and the tests.
 
 - The Homebrew tap.
 - A signed and notarized Mac app, and a signed Windows installer.
-- An OS sandbox on Windows, and the attachment readers' sandbox on Linux and Windows.
+- An OS sandbox for commands on Windows.
 
 The [changelog](CHANGELOG.md) lists what has landed so far.
 

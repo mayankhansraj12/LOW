@@ -188,7 +188,7 @@ const fn top(slots: &'static [&'static str]) -> Group {
 const GENERAL: &[Group] = &[
     g(
         words::THIS_TERMINAL,
-        &["ui.frontend", "ui.mouse", "ui.intro"],
+        &["ui.frontend", "ui.mouse", "ui.intro", "ui.bell"],
     ),
     g(words::TOOLS, &["tools.web_search"]),
     g(
@@ -236,7 +236,13 @@ const PERMISSIONS: &[Group] = &[
     g("Default mode", &["permissions.default_mode"]),
     g(
         "Sandbox",
-        &["sandbox.enabled", "sandbox.network", "sandbox.status"],
+        &[
+            "sandbox.enabled",
+            "sandbox.network",
+            "sandbox.allow_sets",
+            "sandbox.allow_domains",
+            "sandbox.status",
+        ],
     ),
     g(
         "Rules",
@@ -349,6 +355,17 @@ const ADVANCED: &[Group] = &[
             "agents.tools",
         ],
     ),
+    g(
+        words::COMMANDS_GROUP,
+        &[
+            "shell.timeout_secs",
+            "shell.max_timeout_secs",
+            "shell.background_max",
+            "shell.windows",
+            "shell.path",
+        ],
+    ),
+    g(words::REWIND_GROUP, &["rewind.commands"]),
     g("Diagnostics", &["advanced.diagnostics"]),
     g("Setup", &["advanced.setup"]),
 ];
@@ -436,6 +453,9 @@ pub struct TerminalState {
     /// The environment variables that decide a row for this run, as set: `NO_COLOR`,
     /// `LOW_TUI_MOUSE`, `LOW_INTRO`, `LOW_KEYCHAIN`, `HF_TOKEN`, a provider's key variable.
     pub env: BTreeMap<String, String>,
+    /// The system the rows are for: the shell's rows and the sandbox's Windows line show on
+    /// Windows only (plan-windows-shell). This one, unless a test says another.
+    pub os: settings::Os,
 }
 
 impl TerminalState {

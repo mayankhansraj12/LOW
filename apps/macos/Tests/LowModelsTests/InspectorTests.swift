@@ -459,10 +459,17 @@ struct InspectorTests {
                 try ops(host).last
                     == .rewind(to: 5, conversation: choice.conversation, files: choice.files),
                 "\(choice)")
-            // "Rewound · 2 files restored" (6.10), or "Rewound" when files stay.
-            #expect(toasts == [choice.files ? "Rewound · 2 files restored" : "Rewound"])
+            // "Rewound · restored 2 files. …" (6.10), or "Rewound" when files stay.
+            #expect(
+                toasts == [
+                    choice.files
+                        ? "Rewound · restored 2 files. What they held is kept with this session."
+                        : "Rewound"
+                ])
         }
-        #expect(InspectorModel.rewoundToast(files: 1) == "Rewound · 1 file restored")
+        #expect(
+            InspectorModel.rewoundToast(files: 1)
+                == "Rewound · restored 1 file. What it held is kept with this session.")
         #expect(
             RewindChoice.conversationAndFiles.conversation
                 && RewindChoice.conversationAndFiles.files)

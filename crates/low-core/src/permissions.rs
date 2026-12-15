@@ -68,6 +68,12 @@ impl Rule {
     }
 
     fn matches(&self, tool: &str, subject: &Subject<'_>) -> bool {
+        self.matches_in(tool, subject, false)
+    }
+
+    /// As [`Rule::matches`]; with `fold`, a command's pattern ignores case (the cmd and
+    /// PowerShell dialects, whose programs and parameters do).
+    fn matches_in(&self, tool: &str, subject: &Subject<'_>, fold: bool) -> bool {
         if !self.names(tool) {
             return false;
         }
@@ -75,6 +81,7 @@ impl Rule {
             return true;
         };
         match subject {
+            Subject::Command(c) if fold => wildcard(&pat.to_lowercase(), &c.trim().to_lowercase()),
             Subject::Command(c) => wildcard(pat, c.trim()),
             // `mcp(<server>)` is every tool of the server.
             Subject::Text(t) if tool == "mcp" && !pat.contains(':') => {
@@ -329,40 +336,96 @@ fn is_root(p: &Path) -> bool {
 pub(crate) use low_jail::canonical;
 
 /// What LOW never touches, under the home folder, and what each holds. The OS sandbox
-/// hides them from commands where it can (`crate::sandbox`).
+/// hides them from commands where it can (`crate::sandbox`). [`sensitive_dirs`] adds the
+/// Windows stores under `%APPDATA%` and `%LOCALAPPDATA%`.
 pub const SENSITIVE: &[(&str, &str)] = &[
     (".ssh", "SSH keys"),
     (".aws", "AWS credentials"),
+    (".azure", "Azure credentials"),
     (".gnupg", "GPG keys"),
     (".config/gcloud", "Google Cloud credentials"),
+    (".config/gh", "GitHub CLI's token"),
     (".kube", "Kubernetes credentials"),
     (".docker", "Docker credentials"),
     ("Library/Keychains", "the keychain"),
     (".netrc", "network credentials"),
+    ("_netrc", "network credentials"),
+    (".git-credentials", "git's saved passwords"),
+    // Browser profiles (saved passwords and cookies): macOS, then Linux.
+    (
+        "Library/Application Support/Google/Chrome",
+        "Chrome's saved passwords",
+    ),
+    (
+        "Library/Application Support/Microsoft Edge",
+        "Edge's saved passwords",
+    ),
+    (
+        "Library/Application Support/BraveSoftware/Brave-Browser",
+        "Brave's saved passwords",
+    ),
+    (
+        "Library/Application Support/Vivaldi",
+        "Vivaldi's saved passwords",
+    ),
+    (
+        "Library/Application Support/Chromium",
+        "Chromium's saved passwords",
+    ),
+    (
+        "Library/Application Support/Firefox/Profiles",
+        "Firefox's saved passwords",
+    ),
+    (".config/google-chrome", "Chrome's saved passwords"),
+    (".config/microsoft-edge", "Edge's saved passwords"),
+    (
+        ".config/BraveSoftware/Brave-Browser",
+        "Brave's saved passwords",
+    ),
+    (".config/vivaldi", "Vivaldi's saved passwords"),
+    (".config/chromium", "Chromium's saved passwords"),
+    (".mozilla/firefox", "Firefox's saved passwords"),
+    (
+        "snap/firefox/common/.mozilla/firefox",
+        "Firefox's saved passwords",
+    ),
 ];
 
 /// The folders and files LOW never touches on this computer, and what each holds, for a
-/// user whose home folder is `home`; `env` reads the environment (`APPDATA` on Windows).
-/// Today [`SENSITIVE`] under `home` on every OS; lane A2b adds Windows' stores and the
-/// browsers' profiles.
+/// user whose home folder is `home`; `env` reads the environment. [`SENSITIVE`] under
+/// `home` on every OS, then Windows' own stores where `APPDATA`, `LOCALAPPDATA` and
+/// `SystemRoot` are set: Credential Manager, DPAPI's keys, `gcloud`, GitHub CLI, the
+/// browsers' profiles and the registry's files.
 pub fn sensitive_dirs(
     home: &Path,
-    _env: &dyn Fn(&str) -> Option<OsString>,
+    env: &dyn Fn(&str) -> Option<OsString>,
 ) -> Vec<(PathBuf, &'static str)> {
-    SENSITIVE
+    let mut out: Vec<(PathBuf, &'static str)> = SENSITIVE
         .iter()
         .map(|&(dir, what)| (home.join(dir), what))
-        .collect()
+        .collect();
+    out.extend(winpaths::windows_stores(env));
+    out
+}
+
+/// `p` is `dir` or inside it. On Windows `Path::starts_with` keeps case and the `\\?\`
+/// prefix, so there the clean strings are compared: case folded, `\\?\` off, `/` as `\`.
+fn inside(p: &Path, dir: &Path) -> bool {
+    if cfg!(windows) {
+        let f = |x: &Path| winpaths::clean(&x.display().to_string());
+        winpaths::under(&f(p), &f(dir))
+    } else {
+        p.starts_with(dir)
+    }
 }
 
 fn sensitive(p: &Path) -> Option<&'static str> {
     let home = std::env::home_dir()?;
-    for (dir, what) in sensitive_dirs(&home, &|k| std::env::var_os(k)) {
-        if p.starts_with(dir) {
-            return Some(what);
-        }
-    }
-    None
+    // The canonical form too: it has the long names (`RUNNER~1` is `runneradmin`).
+    sensitive_dirs(&home, &|k| std::env::var_os(k))
+        .into_iter()
+        .find(|(dir, _)| inside(p, dir) || inside(p, &canonical(dir)))
+        .map(|(_, what)| what)
 }
 
 fn is_env_file(p: &Path) -> bool {
@@ -442,7 +505,7 @@ impl Permissions {
     }
 
     fn inside_roots(&self, p: &Path) -> bool {
-        self.roots.iter().any(|r| p.starts_with(r))
+        self.roots.iter().any(|r| inside(p, r))
     }
 
     fn allowed_by_rules(&self, tool: &str, subject: &Subject<'_>) -> bool {
@@ -503,14 +566,17 @@ impl Permissions {
             classify_in(self.dialect, cmd, &self.workspace, cwd.as_deref())
         });
         // Deny and ask rules also meet each part as the shell reads it (`'git' push`,
-        // `nice /usr/bin/git push`); allow rules only ever see the text as written.
+        // `nice /usr/bin/git push`); allow rules see the text as written, and in the cmd
+        // and PowerShell dialects also the part as the shell reads it. There, matching
+        // ignores case.
+        let fold = kind == ToolKind::Execute && self.dialect != Dialect::Posix;
         let hits = |r: &Rule| {
-            r.matches(name, &subject)
+            r.matches_in(name, &subject, fold)
                 || class.as_ref().is_some_and(|c| {
                     c.segments.iter().any(|s| {
                         s.read_as()
                             .iter()
-                            .any(|t| r.matches(name, &Subject::Command(t)))
+                            .any(|t| r.matches_in(name, &Subject::Command(t), fold))
                     })
                 })
         };
@@ -553,8 +619,7 @@ impl Permissions {
                 let outside: Vec<&PathBuf> = paths
                     .iter()
                     .filter(|p| {
-                        !self.inside_roots(p)
-                            && !self.extra_readable.iter().any(|r| p.starts_with(r))
+                        !self.inside_roots(p) && !self.extra_readable.iter().any(|r| inside(p, r))
                     })
                     .collect();
                 if outside.is_empty() || self.allowed_by_rules(name, &subject) || auto_like {
@@ -624,12 +689,16 @@ impl Permissions {
                         }
                     };
                 }
+                let allowed = |t: &str| {
+                    self.allow
+                        .iter()
+                        .chain(self.session.iter())
+                        .any(|r| r.matches_in(name, &Subject::Command(t), fold))
+                };
                 let missing: Vec<&Segment> = c
                     .segments
                     .iter()
-                    .filter(|s| {
-                        !s.free() && !self.allowed_by_rules(name, &Subject::Command(&s.text))
-                    })
+                    .filter(|s| !s.free() && !allowed(&s.text) && !(fold && allowed(&s.norm)))
                     .collect();
                 if missing.is_empty() || auto_like {
                     return Verdict::Allow;
@@ -1338,21 +1407,28 @@ fn skip_word(text: &str) -> &str {
 /// The rule that allows a command like this one: `bash(cargo test*)`; for an inline
 /// script, `bash(python3 *)`. `None` when its first word is not plain text.
 fn rule_for(text: &str, inline: bool) -> Option<String> {
-    let odd = |w: &str| {
-        w.contains([
-            '\'', '"', '*', '(', ')', '\\', '`', '$', '<', '>', '|', ';', '&',
-        ])
+    rule_for_in(text, inline, false)
+}
+
+/// As [`rule_for`]; in the cmd and PowerShell dialects (`win`) a `\` in the first word is
+/// a path's (`.\gradlew.bat build` offers `bash(.\gradlew.bat build*)`), and a `/x`
+/// second word is a switch.
+fn rule_for_in(text: &str, inline: bool, win: bool) -> Option<String> {
+    let odd = |w: &str, first: bool| {
+        w.contains(['\'', '"', '*', '(', ')', '`', '$', '<', '>', '|', ';', '&'])
+            || (w.contains('\\') && !(win && first))
     };
     let mut words = text.split_whitespace();
     let t0 = words.next()?;
-    if odd(t0) {
+    if odd(t0, true) {
         return None;
     }
     if inline {
         return Some(format!("bash({t0} *)"));
     }
+    let switch = |t: &str| t.starts_with('-') || (win && t.starts_with('/'));
     Some(match words.next() {
-        Some(t1) if !t1.starts_with('-') && !odd(t1) => format!("bash({t0} {t1}*)"),
+        Some(t1) if !switch(t1) && !odd(t1, false) => format!("bash({t0} {t1}*)"),
         _ => format!("bash({t0}*)"),
     })
 }
@@ -1365,9 +1441,34 @@ struct Cx<'a> {
     /// `None` once a `cd` went somewhere the classifier cannot tell.
     cwd: Option<PathBuf>,
     stack: Vec<Option<PathBuf>>,
+    env: &'a dyn Fn(&str) -> Option<OsString>,
+    /// [`sensitive_dirs`] for this home folder.
+    stores: Vec<(PathBuf, &'static str)>,
 }
 
 impl Cx<'_> {
+    /// The credential store a path argument is in, and what it holds.
+    fn store(&self, arg: &str) -> Option<&'static str> {
+        let arg = self.msys(arg);
+        let p = if let Some(rest) = arg.strip_prefix("~/") {
+            self.home.as_ref()?.join(rest)
+        } else {
+            crate::tools::resolve(self.base(), &arg)
+        };
+        self.stores
+            .iter()
+            .find(|(d, _)| inside(&p, d))
+            .map(|(_, what)| *what)
+    }
+
+    /// Git Bash on Windows: `/c/Users/me` is `C:\Users\me`.
+    fn msys(&self, arg: &str) -> String {
+        if cfg!(windows) {
+            winpaths::msys(arg).unwrap_or_else(|| arg.to_string())
+        } else {
+            arg.to_string()
+        }
+    }
     fn base(&self) -> &Path {
         self.cwd.as_deref().unwrap_or(self.workspace)
     }
@@ -1397,12 +1498,13 @@ impl Cx<'_> {
         self.cwd = next;
         self.cwd
             .as_deref()
-            .is_some_and(|c| c.starts_with(self.workspace))
+            .is_some_and(|c| inside(c, self.workspace))
     }
 
     /// Whether a path argument points outside the workspace (`/tmp` and the like are
     /// fine).
     fn outside(&self, arg: &str) -> bool {
+        let arg = &self.msys(arg);
         let p = if let Some(rest) = arg.strip_prefix("~/") {
             match &self.home {
                 Some(h) => h.join(rest),
@@ -1414,7 +1516,7 @@ impl Cx<'_> {
             PathBuf::from(arg)
         } else {
             return arg.split('/').any(|s| s == "..")
-                && !crate::tools::resolve(self.base(), arg).starts_with(self.workspace);
+                && !inside(&crate::tools::resolve(self.base(), arg), self.workspace);
         };
         let allowed_system = [
             "/dev/null",
@@ -1424,12 +1526,18 @@ impl Cx<'_> {
             "/private/tmp",
             "/var/folders",
         ];
-        !p.starts_with(self.workspace) && !allowed_system.iter().any(|s| p.starts_with(s))
+        // Git Bash: Windows' temporary folder is fine too.
+        let temp = cfg!(windows).then(|| canonical(&std::env::temp_dir()));
+        !inside(&p, self.workspace)
+            && !allowed_system.iter().any(|s| p.starts_with(s))
+            && !temp.is_some_and(|t| inside(&p, &t))
     }
 
     /// `rm`'s target is `/`, the home folder or a folder above it, or everything (`*`) in
     /// one of them.
     fn erases_root(&self, t: &str) -> bool {
+        let t = self.msys(t);
+        let t = t.as_str();
         let trimmed = t.trim_end_matches(['/', '.']);
         if matches!(
             trimmed,
@@ -1456,7 +1564,7 @@ impl Cx<'_> {
         }
         let resolved = crate::tools::resolve(self.base(), target);
         let resolved = canonical(&resolved);
-        resolved.parent().is_none() || canonical(home).starts_with(&resolved)
+        resolved.parent().is_none() || inside(&canonical(home), &resolved)
     }
 }
 
@@ -1473,25 +1581,59 @@ pub fn classify_in(
     workspace: &Path,
     cwd: Option<&Path>,
 ) -> Classification {
+    classify_with(dialect, cmd, workspace, cwd, &|k| std::env::var_os(k))
+}
+
+/// As [`classify_in`], with the environment `env` gives (`USERPROFILE`, `TEMP`,
+/// `APPDATA`, …), so a test can classify Windows command lines on any OS.
+pub fn classify_with(
+    dialect: Dialect,
+    cmd: &str,
+    workspace: &Path,
+    cwd: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Classification {
     match dialect {
-        Dialect::Posix => classify_at(cmd, workspace, cwd),
-        Dialect::Cmd => cmd::classify(cmd, workspace, cwd),
-        Dialect::PowerShell => pwsh::classify(cmd, workspace, cwd),
+        Dialect::Posix => posix(cmd, workspace, cwd, env),
+        Dialect::Cmd => cmd::classify(cmd, workspace, cwd, env),
+        Dialect::PowerShell => pwsh::classify(cmd, workspace, cwd, env),
     }
+}
+
+/// A classification's verdict on the whole line: read-only when nothing was flagged and
+/// every part needs no rule.
+fn finish(out: &mut Classification) {
+    out.read_only = out.read_only && out.risks.is_empty() && out.segments.iter().all(Segment::free);
 }
 
 /// As [`classify`], run in `cwd` (the `bash` call's own, when it has one).
 pub fn classify_at(cmd: &str, workspace: &Path, cwd: Option<&Path>) -> Classification {
+    posix(cmd, workspace, cwd, &|k| std::env::var_os(k))
+}
+
+fn posix(
+    cmd: &str,
+    workspace: &Path,
+    cwd: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Classification {
     let mut out = Classification {
         read_only: true,
         ..Default::default()
     };
     let chars: Vec<char> = cmd.chars().collect();
+    let home = std::env::home_dir();
+    let stores = home
+        .as_deref()
+        .map(|h| sensitive_dirs(h, env))
+        .unwrap_or_default();
     let mut cx = Cx {
         workspace,
-        home: std::env::home_dir(),
+        home,
         cwd: Some(cwd.unwrap_or(workspace).to_path_buf()),
         stack: Vec::new(),
+        env,
+        stores,
     };
     let mut i = 0;
     match scan(&chars, &mut i, 0, false) {
@@ -1510,7 +1652,7 @@ pub fn classify_at(cmd: &str, workspace: &Path, cwd: Option<&Path>) -> Classific
     {
         out.risk("pipes a download into a shell");
     }
-    out.read_only = out.read_only && out.risks.is_empty() && out.segments.iter().all(Segment::free);
+    finish(&mut out);
     out
 }
 
@@ -1710,6 +1852,23 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
     }
     let args: Vec<&str> = core[1..].iter().map(String::as_str).collect();
 
+    // cmd and PowerShell started from here (Git Bash, or `pwsh` on macOS and Linux):
+    // their scripts are read in their own dialects.
+    let wkey = cmd::key(prog);
+    if matches!(wkey.as_str(), "cmd" | "powershell" | "pwsh") {
+        let owned: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let wenv = winpaths::WinEnv::new(cx.home.as_deref(), cx.env);
+        let wcx = winpaths::WinCx::new(&wenv, cx.workspace, cx.cwd.as_deref()).with_msys();
+        if cmd::shell(&wkey, &owned, None, depth, &wcx, out) {
+            seg.neutral = !wrapped && !steering && raw.redirects.is_empty();
+            if !seg.neutral {
+                seg.rule = rule_for(&seg.text, false);
+            }
+            out.segments.push(seg);
+            return;
+        }
+    }
+
     // A shell's script and an interpreter's inline one.
     if SHELLS.contains(&prog) || prog == "eval" {
         let mut script = (prog == "eval").then(|| args.join(" "));
@@ -1825,7 +1984,25 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
                 "searches the whole disk; search inside the workspace with glob or grep instead",
             )
         }
+        // Windows' own programs, as Git Bash starts them (`reg.exe`, `vssadmin`), and the
+        // keychain tools of macOS (`security`) and Linux (`secret-tool`).
+        _ if cmd::TOOLS.contains(&wkey.as_str()) => {
+            let owned: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            let wenv = winpaths::WinEnv::new(cx.home.as_deref(), cx.env);
+            let mut wcx = winpaths::WinCx::new(&wenv, cx.workspace, cx.cwd.as_deref()).with_msys();
+            cmd::external(&wkey, &owned, None, depth, &mut wcx, out);
+        }
         _ => {}
+    }
+    for r in &raw.redirects {
+        if let Some(what) = cx.store(r) {
+            out.risk(cmd::store_risk(what));
+        }
+    }
+    for a in args.iter().filter(|a| !a.starts_with('-')) {
+        if let Some(what) = cx.store(a) {
+            out.risk(cmd::store_risk(what));
+        }
     }
     for a in &args {
         if !a.starts_with('-')
@@ -2411,25 +2588,63 @@ mod tests {
         assert!(classify("while read l; do echo $l; done < list.txt", &w).read_only);
     }
 
-    /// Until lane A2b, every dialect reads a line as the POSIX classifier does, and the
-    /// credential list is the one under the home folder.
+    /// Containment ignores case and the verbatim prefix on Windows, as Windows does; it
+    /// keeps both elsewhere.
     #[test]
-    fn every_dialect_reads_as_before_and_the_stores_are_under_home() {
-        let ws = Path::new("/work/p");
-        for cmd in [
-            "git status",
-            "rm -rf /",
-            "del /s /q C:\\",
-            "cargo test && git push",
-        ] {
-            let posix = classify_at(cmd, ws, None);
-            for d in [Dialect::Posix, Dialect::Cmd, Dialect::PowerShell] {
-                assert_eq!(classify_in(d, cmd, ws, None), posix, "{d:?} {cmd}");
-            }
+    fn containment_follows_the_disk() {
+        let (p, d) = (Path::new(r"C:\Users\Someone\x"), Path::new(r"c:\users"));
+        assert_eq!(inside(p, d), cfg!(windows));
+        if cfg!(windows) {
+            assert!(inside(Path::new(r"\\?\C:\Work\a"), Path::new(r"C:\work")));
+            assert!(inside(Path::new("C:/Work/a"), Path::new(r"C:\Work")));
+            assert!(!inside(Path::new(r"C:\Workshop"), Path::new(r"C:\Work")));
         }
+        assert!(inside(Path::new("/a/b/c"), Path::new("/a/b")));
+        assert!(!inside(Path::new("/a/bc"), Path::new("/a/b")));
+    }
+
+    /// Each dialect reads a line as its own shell does; the credential list is the one
+    /// under the home folder, plus Windows' stores where its variables are set.
+    #[test]
+    fn each_dialect_reads_its_own_shell_and_the_stores_follow_the_environment() {
+        let ws = Path::new(r"C:\work\p");
+        let none = |_: &str| None;
+        let c = classify_with(Dialect::Cmd, r"del /s /q C:\", ws, None, &none);
+        assert!(!c.irreversible.is_empty(), "{:?}", c.risks);
+        let c = classify_with(
+            Dialect::PowerShell,
+            "Get-ChildItem | Select-Object -First 3",
+            ws,
+            None,
+            &none,
+        );
+        assert!(c.read_only, "{:?}", c);
+        // POSIX reads `del` as an unknown program.
+        let c = classify_with(
+            Dialect::Posix,
+            r"del /s /q C:\",
+            Path::new("/work/p"),
+            None,
+            &none,
+        );
+        assert!(c.irreversible.is_empty());
+
         let home = Path::new("/home/me");
         let dirs = sensitive_dirs(home, &|_| None);
         assert_eq!(dirs.len(), SENSITIVE.len());
         assert!(dirs.contains(&(home.join(".ssh"), "SSH keys")));
+        let env = |k: &str| match k {
+            "APPDATA" => Some(OsString::from(r"C:\Users\me\AppData\Roaming")),
+            "LOCALAPPDATA" => Some(OsString::from(r"C:\Users\me\AppData\Local")),
+            "SystemRoot" => Some(OsString::from(r"C:\Windows")),
+            _ => None,
+        };
+        let dirs = sensitive_dirs(Path::new(r"C:\Users\me"), &env);
+        assert!(dirs.len() > SENSITIVE.len() + 10);
+        assert!(
+            dirs.iter()
+                .any(|(d, w)| d.ends_with(r"Google\Chrome\User Data")
+                    || (w.contains("Chrome") && d.display().to_string().contains("Local")))
+        );
     }
 }

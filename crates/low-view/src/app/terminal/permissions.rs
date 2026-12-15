@@ -15,7 +15,9 @@ use super::{Act, Ask, Detail, Does, Editor, Input, Item, Kind, Page, Step, Termi
 use crate::app::action::UiAction;
 use crate::app::model::AppModel;
 use crate::app::permissions::PermissionsAction;
-use crate::app::settings::{self, Draft, Scope, Section, SettingsAction as A, lookup};
+use crate::app::settings::{
+    self, ALLOW_SETS, Draft, Os, Scope, Section, SettingsAction as A, lookup, sets_with,
+};
 use crate::words;
 use low_types::{Op, PermissionMode, SandboxState};
 use serde_json::Value;
@@ -69,6 +71,18 @@ fn own(m: &AppModel, t: &TerminalState, slot: &str) -> Option<Vec<Item>> {
             None => text(slot, words::NO_SESSION),
         }]),
         "sandbox.status" => Some(sandbox(m, t)),
+        "sandbox.allow_sets" => Some(allow_sets(m)),
+        "sandbox.allow_domains" => {
+            let row = super::row(slot)?;
+            let mut out = vec![Item {
+                id: format!("{slot}#label"),
+                kind: Kind::Text,
+                label: row.label.into(),
+                ..Item::default()
+            }];
+            out.extend(rows::row_items(m, t, row));
+            Some(out)
+        }
         "+rules-help" => Some(vec![text(slot, settings::RULES_HELP)]),
         "permissions.allow" | "permissions.ask" | "permissions.deny" => {
             Some(rule_list(m, slot, true))
@@ -103,13 +117,13 @@ fn own(m: &AppModel, t: &TerminalState, slot: &str) -> Option<Vec<Item>> {
 
 /// The sandbox's status in a line: its state with a glyph, what it is and when it was
 /// checked, and why when it is not verified.
-fn sandbox_line(m: &AppModel) -> (String, Vec<String>) {
+fn sandbox_line(m: &AppModel, os: Os) -> (String, Vec<String>) {
     let s = &m.settings;
     if s.checking_sandbox {
         return (format!("{BUSY} {}", words::SANDBOX_CHECKING), Vec::new());
     }
     let Some(st) = &s.facts.sandbox else {
-        return (words::SANDBOX_NOT_CHECKED.into(), Vec::new());
+        return (words::SANDBOX_NOT_CHECKED.into(), s.sandbox_lines(os));
     };
     let (glyph, state) = match st.state {
         SandboxState::Off => ("", words::SANDBOX_OFF),
@@ -133,7 +147,7 @@ fn sandbox_line(m: &AppModel) -> (String, Vec<String>) {
     {
         parts.push(words::fill(words::CHECKED_WHEN, &[("when", c)]));
     }
-    let lines = if st.state == SandboxState::Off {
+    let mut lines: Vec<String> = if st.state == SandboxState::Off {
         Vec::new()
     } else {
         [&st.reason, &st.remedy]
@@ -142,12 +156,46 @@ fn sandbox_line(m: &AppModel) -> (String, Vec<String>) {
             .cloned()
             .collect()
     };
+    lines.extend(s.sandbox_lines(os));
     (parts.join(" · "), lines)
+}
+
+/// The allowlist's sets (`[sandbox] allow_sets`): the row's line, then a switch a set
+/// with its domains (plan-windows-shell 2.5).
+fn allow_sets(m: &AppModel) -> Vec<Item> {
+    let s = &m.settings;
+    let Some(row) = super::row("sandbox.allow_sets") else {
+        return Vec::new();
+    };
+    let disabled = rows::disabled(m, row);
+    let on = ALLOW_SETS
+        .iter()
+        .filter(|set| s.set_is_on(set.name))
+        .count();
+    let mut out = vec![Item {
+        id: row.id.into(),
+        kind: Kind::Fact,
+        label: row.label.into(),
+        value: on.to_string(),
+        disabled: disabled.clone(),
+        ..Item::default()
+    }];
+    out.extend(ALLOW_SETS.iter().map(|set| Item {
+        id: format!("{}#{}", row.id, set.name),
+        kind: Kind::Toggle(s.set_is_on(set.name)),
+        value: if s.set_is_on(set.name) { "on" } else { "off" }.into(),
+        depth: 1,
+        label: set.label.into(),
+        lines: vec![set.line()],
+        disabled: disabled.clone(),
+        ..Item::default()
+    }));
+    out
 }
 
 fn sandbox(m: &AppModel, t: &TerminalState) -> Vec<Item> {
     let s = &m.settings;
-    let (value, lines) = sandbox_line(m);
+    let (value, lines) = sandbox_line(m, t.os);
     let probes = s.facts.sandbox.as_ref().map(|st| &st.probes);
     let mut out = vec![Item {
         id: "sandbox.status".into(),
@@ -388,6 +436,19 @@ pub(crate) fn detail(m: &AppModel, _t: &TerminalState, item: &Item) -> Detail {
         }
         return d;
     }
+    if let Some(set) = item
+        .id
+        .strip_prefix("sandbox.allow_sets#")
+        .and_then(|n| ALLOW_SETS.iter().find(|s| s.name == n))
+    {
+        let mut d = item
+            .row()
+            .map(|row| rows::row_detail(m, row, item))
+            .unwrap_or_default();
+        d.title = set.label.into();
+        d.help = format!("{} {}", set.line(), d.help);
+        return d;
+    }
     if let Some(row) = item.row().filter(|r| r.key().is_some()) {
         return rows::row_detail(m, row, item);
     }
@@ -457,6 +518,18 @@ pub(crate) fn input(m: &AppModel, t: &mut TerminalState, item: &Item, input: Inp
             Step::Nothing
         }
         ("sandbox.status", Input::Enter) => act_popup(item),
+        (id, Input::Enter | Input::Space) if id.starts_with("sandbox.allow_sets#") => {
+            if let Some(why) = &item.disabled {
+                return Step::Say(why.clone());
+            }
+            let name = &id["sandbox.allow_sets#".len()..];
+            let on = m.settings.set_is_on(name);
+            let list = m.settings.list("sandbox.allow_sets");
+            Step::settings(A::Set {
+                key: "sandbox.allow_sets".into(),
+                value: Value::from(sets_with(&list, name, !on)),
+            })
+        }
         ("sandbox.status#check", Input::Enter) => match &item.disabled {
             Some(_) => Step::Nothing,
             None => Step::settings(A::CheckSandbox),

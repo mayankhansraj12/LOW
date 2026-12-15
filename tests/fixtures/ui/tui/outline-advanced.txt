@@ -31,6 +31,14 @@ text-field Time limit per turn
 text-field Most cost per turn
 text Tools
   button Add a tool…
+heading Commands
+text-field A command's time limit
+text-field The longest a command may ask for
+text-field Background commands at once
+menu-button Shell on Windows
+text-field Where the shell is
+heading Rewind
+toggle Rewind covers commands
 heading Diagnostics
 button View
 button Copy diagnostics

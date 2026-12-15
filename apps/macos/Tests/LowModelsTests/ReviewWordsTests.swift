@@ -79,6 +79,29 @@ struct ReviewWordsTests {
         var reviewMode: [Mode]
     }
 
+    /// `review-labels.json`'s parts of plan-windows-shell 2.4.
+    struct Commands: Decodable {
+        struct File: Decodable {
+            var edits: Int
+            var commands: Int
+            var unkept: Int?
+            var created: Bool?
+            var deleted: Bool?
+            var binary: Bool?
+            var tag: String?
+            var words: String
+            var line: String?
+            var canRevert: Bool
+        }
+        struct Notes: Decodable {
+            var notes: [String]
+            var files: Bool
+            var shown: [String]
+        }
+        var commands: [File]
+        var rewindNotes: [Notes]
+    }
+
     @Test("the short summary and fractions are the fixture's")
     func short() throws {
         let doc = try Self.fixture("review-message.json", as: Message.self)
@@ -130,6 +153,25 @@ struct ReviewWordsTests {
             #expect(ReviewLayout.split(at: m.width, .auto) == m.split)
         }
         #expect(ReviewLayout.digits(999) == 3 && ReviewLayout.digits(1000) == 4)
+    }
+
+    @Test("what commands changed: the tags, the unkept line and the rewind notes")
+    func commands() throws {
+        let doc = try Self.fixture("review-labels.json", as: Commands.self)
+        #expect(!doc.commands.isEmpty && !doc.rewindNotes.isEmpty)
+        for c in doc.commands {
+            let f = ChangedFile(
+                path: "a", created: c.created ?? false, added: 0, removed: 0, edits: c.edits,
+                deleted: c.deleted ?? false, binary: c.binary ?? false, commands: c.commands,
+                unkept: c.unkept)
+            #expect(ReviewWords.commandTag(edits: c.edits, commands: c.commands) == c.tag)
+            #expect(ReviewWords.kindWords(f) == c.words)
+            #expect(ReviewWords.unkeptLine(c.unkept) == c.line)
+            #expect(ReviewWords.canRevert(f) == c.canRevert)
+        }
+        for n in doc.rewindNotes {
+            #expect(ReviewWords.rewindNotes(n.notes, files: n.files) == n.shown)
+        }
     }
 
     @Test("the view prefs decode with their defaults")

@@ -2664,6 +2664,48 @@ sub-agents working, …".
 **Approvals** (5.21) queue in the order asked, each naming its sub-agent; "for this session"
 answers the other sub-agents' matching requests at once.
 
+**Background commands** (plan-windows-shell 2.3) share the Agents place. The words are
+`low_view::procs` and `low_view::words` (the Mac app's `ProcessWords`);
+`tests/fixtures/ui/agents.json` holds the rows for both apps. A command is "background
+command" in every sentence; its id (`b1`) is the one the model uses.
+
+- **The section** is the first thing in the Agents tab and the terminal's Agents screen,
+  above the turns: a row "Background commands · 2 running" ("Background commands" when
+  none runs), open by default, then a row per command in the order they started, on the
+  tree's trunk. The tab (6.1.6) is there in a session that has had a sub-agent or a
+  background command.
+- **A command's row**: its glyph; its label in `ui`, or the command's first line when it has
+  none (a script of several lines shows its first and "…"); with a label, the command
+  under it in `small` `quiet`; at the right in `micro`, tabular, its state and its id.
+  States (`procs::state_words`): "running · 3:12 · 42 lines", "exited 0 · 1:12", "exit code
+  1 · 0:07", "stopped", "stopped when the session closed". Glyphs: running `ring_dot`
+  `accent`, exited `check` `success_quiet`, a failing exit `cross` `error_quiet`, stopped
+  `dash` `text_muted`. Spoken: the title, then the state with commas ("running, 3:12, 42
+  lines").
+- **The detail** of a selected command: its glyph and title; "Command", the whole command
+  in `code_small`; the facts ("Status", "Output" with its lines and size); after **Show
+  output**, its last lines (at most 64 KB, read from its log, again only when its counters
+  changed). **The foot**: **Stop** (soft, at the left, while it runs; no confirmation), then
+  **Show output**, **Show in chat** (when its `bash` call is in the transcript), **Copy
+  command** and **Open log** (ghost, at the right; "Open log"'s menu has "Reveal in Finder"
+  and "Copy path"). The section's own foot: **Stop all**, when two or more run.
+- **Keys**, with a command selected: `S` stops it, `O` shows its output, `C` shows it in
+  the chat, `L` opens its log (`Y` copies the command in the LOW app and the terminal); `S`
+  on the section's row stops all, when two or more run. The terminal's own keys are in
+  [tui.md](../tui.md#background-commands).
+- **The `bash` step** that started one: details "started · b1" ("background · b2" for a call
+  moved there); its card "Started in the background · b1" with **Show output**, which opens
+  the Agents tab on that command. A `bash` call running in the foreground offers **Keep
+  running in the background** (`Op::BackgroundCall`); its approval card adds "Runs in the
+  background until you stop it or the session closes."
+- **The status line**: "1 background command running", "3 background commands running"
+  (`procs::status_words`).
+- **Quitting** the terminal while one runs: "This session has 2 background commands
+  running. Closing it stops them." with "Close and stop" and "Cancel". The notice once they
+  stopped: "Stopped 2 background commands."
+- **Motion.** A running command's time turns once a second only while its row is on
+  screen; a quiet command sends nothing and draws nothing.
+
 ## 6. Screens
 
 Each screen lists its layout, its content, its states and what the user can do. Mockups:
@@ -3664,6 +3706,15 @@ A secondary button: "Open the model manager".
 - "Default mode": three radio cards (Plan, Ask, Accept edits) with the descriptions of the
   mode picker (5.17). Under them: "Auto mode is offered when the sandbox is on and its
   check passes; otherwise only when LOW is started with `--dangerously-auto`." Stored as `permissions.default_mode`.
+- "Sandbox" (`[sandbox]`; a change applies to sessions opened afterwards):
+
+  | Row | Control | Stored as |
+  |---|---|---|
+  | Run commands in the OS sandbox | Toggle. Help: "Commands can write only to the project, LOW's session and temporary folders and the folders below." | `sandbox.enabled` |
+  | Network for sandboxed commands | Picker: Off, On, Allowlist. Help: "Off: none. On: any address. Allowlist: only the domains chosen below, through LOW's proxy; a program that does not use the proxy cannot connect." Allowlist cannot be chosen where the sandbox cannot hold commands to the proxy, and says why: "The allowlist needs bubblewrap." (Landlock), "The allowlist is not available on Windows yet: this sandbox cannot hold commands to the proxy." | `sandbox.network` (`false`, `true`, `"allowlist"`) |
+  | Sites commands may reach | A switch per set, each with its domains: Rust, npm, Python, Go, Maven, RubyGems, NuGet, GitHub ("GitHub can also receive data"); all off. | `sandbox.allow_sets` |
+  | Other domains | Rows of domains with a remove button, and "Add a domain…". | `sandbox.allow_domains` |
+  | Sandbox status | A fact: the state, then lines for the allowlist ("network allowlist (2 sets, 3 domains)"), the readers ("Attached-file readers: appcontainer + job"), and on Windows "LOW has no OS sandbox on Windows yet. For full isolation, run LOW inside WSL 2."; "Check again" and "Details" (the probes). | n/a |
 - "Rules": three cards, "Allow", "Ask first", "Deny". Each lists its rules as rows 32
   high, the rule in `code_small`, a small `trash` icon button at the right; the last row
   is a field (mono, placeholder `bash(cargo test*)`) and an "Add" button. A rule that does
@@ -3710,6 +3761,12 @@ the `alert` icon and a "Locate…" button. Below: "Add a project…".
 | Files | Rows with an "Open" button: config.toml, the themes folder, sessions and logs. The credentials file is named but never opened or shown. |
 | Engine | "Running", and a button "Restart the engine". |
 | Fall back to another Claude model after a refusal | Toggle (`anthropic.fallbacks`). |
+| Commands: A command's time limit | Number, s, 1 to 3600, default 120. Help: "How long a command may run when the model sets no limit. Anything longer belongs in the background." (`shell.timeout_secs`) |
+| Commands: The longest a command may ask for | Number, s, 1 to 3600, default 600. Help: "The most a command may ask for, up to an hour." (`shell.max_timeout_secs`) |
+| Commands: Background commands at once | Number, default 8. Help: "The most that run at once in a session; another is refused until one stops." (`shell.background_max`) Under the three: "A change applies at once, also in an open session." |
+| Commands: Shell on Windows | Windows only. Picker: Automatic, Git Bash, PowerShell 7, Windows PowerShell 5.1, cmd. Help: "Automatic takes Git Bash, then PowerShell 7, then Windows PowerShell 5.1; cmd only when chosen. It applies to new conversations, and to an open one from its next context." (`shell.windows`) |
+| Commands: Where the shell is | Windows only. Text, placeholder "Found by LOW". Help: "Only when LOW cannot find the chosen shell: its program, such as C:\Program Files\Git\bin\bash.exe." (`shell.path`) |
+| Rewind: Rewind covers commands | Toggle, on. Help: "Rewind and Review also undo what commands change in the project. Your own ! commands, background commands and changes outside the project are never tracked." Under it, the bounds in effect: "Not tracked in a project with more than 20,000 files that are not ignored, or for a command whose scan takes over 1.5 s. A file over 2 MB is noted as changed but not kept. Set in config.toml's [rewind]." (`rewind.commands`) |
 | Diagnostics | "Copy diagnostics": what `low doctor` prints. |
 | Setup | "Run setup again": opens onboarding. |
 
@@ -4083,6 +4140,14 @@ src/old.rs? It goes back to its content before this session." with "Restore".
 a dialog listing the files and what happens to each ("restored", "deleted"), with "Cancel" (default) and a solid danger "Revert 2
 files". It sends one `Op::RevertFile` per file.
 
+**What commands changed** (plan-windows-shell 2.4). With `[rewind] commands` on, a file a
+`bash` command changed is a row like an edited one: its diff, Keep, Revert and comments
+work the same. Its index row and file header add a quiet tag in `small` `text_muted`
+(`review::command_tag`): "by a command", "by 3 commands" when only commands changed it, "2
+edits · 1 command" when edits did too; spoken with commas. A file a command changed while
+it was too large to keep (`unkept`) shows, in place of its lines, "Changed by a command; too
+large to keep (14 MB), so it cannot be reverted." and offers no Revert.
+
 There is no staging and no commit; they are listed in 13.
 
 ### 6.10 Rewind
@@ -4118,6 +4183,13 @@ Going back to an earlier message, undoing what came after.
   happens to each. While it is on its way, after 150 ms: three skeleton rows. None: "No
   files change." With "Conversation only" the list is `text_disabled` and headed "Files
   stay as they are".
+- Under the files, the preview's notes (`RewindPreview.notes`), each a line in `small`
+  `text_muted`: "Also undoes what 2 commands changed (5 files).", "Stops 1 background
+  command started after this message.", "Cannot be put back: data.bin (too large to keep,
+  14 MB).", "Not undone: build output and other ignored files.", "A command in this range
+  made a commit or changed the branch. Rewind puts the files back but does not change git
+  history." With "Conversation only" only the background commands' line stays
+  (`review::rewind_notes`).
 - The main button is a solid danger "Rewind" when files change, a primary "Rewind" when
   they do not. "Cancel" is the default.
 - During a turn the main button is disabled, with "Stop the turn first" and a ghost "Stop
@@ -4126,7 +4198,10 @@ Going back to an earlier message, undoing what came after.
 **Afterwards.** The transcript ends before that message; a divider "rewound" follows; the
 message's text is put in the composer, unless a draft is there (then a toast offers
 "Insert the old message"); a toast reads "Rewound · 2 files restored"; the Review tab
-shows the new list.
+shows the new list. The engine's notice says what it kept: "restored 5 files. What they
+held is kept with this session." A file it could not put back stays in the list, named
+with its reason ("could not restore app.db: in use by another program"), so the same
+rewind can be run again.
 
 ### 6.11 When things go wrong
 

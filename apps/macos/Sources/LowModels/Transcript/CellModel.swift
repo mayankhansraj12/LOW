@@ -44,6 +44,9 @@ import Observation
     public private(set) var search: WebSearch?
     /// Assistant cells: the pages the answer cited, for its "Sources" row.
     public private(set) var sources: [WebSource]?
+    /// Tool cells: the tool call's id, for "Keep running in the background"
+    /// (`Op.backgroundCall`); `nil` for other cells and from older hosts.
+    public private(set) var call: String?
 
     /// Bumped whenever the views should draw the cell again.
     public private(set) var displayVersion = 0
@@ -108,6 +111,7 @@ import Observation
         steered = cell.steered
         search = cell.search
         sources = cell.sources
+        call = cell.call
         if cell.streaming { startedAt = now }
         recountWords()
         shownWords = words
@@ -120,7 +124,7 @@ import Observation
             textLen: textLen, blocks: blocks, streaming: streaming, item: item, summary: summary,
             elapsedMs: elapsedMs, attachments: attachments, lines: lines, label: label,
             handle: handle, images: images, steered: steered, search: search, sources: sources,
-            files: files)
+            files: files, call: call)
     }
 
     /// What the transcript's steps read of the cell (5.20): an assistant message gives only
@@ -182,6 +186,7 @@ import Observation
         set(\.steered, cell.steered)
         set(\.search, cell.search)
         set(\.sources, cell.sources)
+        set(\.call, cell.call)
         if fullText != nil {
             fullText = nil
             fullTextState = .none

@@ -13,8 +13,13 @@ import SwiftUI
 ///   "Stop this sub-agent" at the left while it is live; "Open transcript" (a sub-agent's
 ///   row: the sub-agent sheet, ui-spec 6.18), "Show in chat" and "Open log" at the right.
 ///
-/// Without a sub-agent, the empty state. Times change once a second only while one is
-/// live and the turn runs; otherwise nothing here asks for a frame.
+/// Above the turns, the "Background commands" section (plan-windows-shell 2.3,
+/// `ProcessesSection`): a selected command's detail and foot take the place of a
+/// sub-agent's.
+///
+/// Without a sub-agent or a background command, the empty state. Times change once a
+/// second only while one is live and the turn runs, or a background command runs; otherwise
+/// nothing here asks for a frame.
 struct AgentsPanel: View {
     let model: AgentsModel
     @State private var treeHeight: CGFloat = 0
@@ -44,11 +49,14 @@ struct AgentsPanel: View {
             EmptyState.descriptor(words.title, message: words.line), grouping: .contain)
     }
 
-    /// The tree's clock runs: a turn runs and one of its sub-agents is live.
-    static func ticks(_ model: AgentsModel) -> Bool { model.busy && model.isLive }
+    /// The tree's clock runs: a turn runs and one of its sub-agents is live, or a
+    /// background command runs. A quiet panel asks for no frame.
+    static func ticks(_ model: AgentsModel) -> Bool {
+        (model.busy && model.isLive) || model.runningProcesses > 0
+    }
 
     var body: some View {
-        if !model.hasAgents {
+        if !model.hasRows {
             AgentsPanel.empty(model)
         } else if AgentsPanel.ticks(model) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -62,11 +70,33 @@ struct AgentsPanel: View {
     private func content(nowMs: Int) -> some View {
         let rows = model.rows(nowMs: nowMs)
         let detail = model.detail(nowMs: nowMs)
+        let process = model.processDetail(nowMs: nowMs)
+        let section = model.sectionActions
+        let below = detail != nil || process != nil || !section.isEmpty
         return GeometryReader { geo in
             VStack(spacing: 0) {
                 AgentsHead(
-                    title: model.title, summary: model.headSummary, live: model.busy)
-                tree(rows, cap: detail == nil ? nil : treeCap(geo.size.height))
+                    title: model.title,
+                    summary: model.hasAgents ? model.headSummary : (model.processStatus ?? ""),
+                    live: model.busy)
+                tree(rows, cap: below ? treeCap(geo.size.height) : nil)
+                if let process {
+                    VStack(spacing: 0) {
+                        ScrollView(.vertical) {
+                            ProcessDetailView(model: model, detail: process)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(maxHeight: .infinity)
+                        .overlay(alignment: .top) { Hairline() }
+                        ProcessFoot(model: model, detail: process)
+                    }
+                    .id(model.selected)
+                    .transition(.opacity)
+                    .accessibility(A11yDescriptor(.group, process.title), grouping: .contain)
+                } else if !section.isEmpty {
+                    Spacer(minLength: 0)
+                    ProcessSectionFoot(model: model)
+                }
                 if let detail {
                     VStack(spacing: 0) {
                         ScrollView(.vertical) {
@@ -85,6 +115,9 @@ struct AgentsPanel: View {
             .animation(look.animation(.fast), value: model.selected)
         }
         .accessibilityLabel(Text(A11y.agents))
+        .onChange(of: model.processStops) {
+            AccessibilityNotification.Announcement(ProcessWordsText.stoppedSaid).post()
+        }
     }
 
     /// The tree's most while a row is selected: half of what the head and foot leave.

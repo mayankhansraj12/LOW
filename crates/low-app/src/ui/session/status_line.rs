@@ -19,6 +19,12 @@
 //! While the turn's sub-agents are live the line says them ("3 sub-agents working · 2
 //! queued · 0:42", `Activity::Agents`), with the batch's time; the diamond in `warning`
 //! and no clock while one waits for the user.
+//!
+//! Background commands that run are counted (plan-windows-shell 2.3): first on an idle
+//! line ("1 background command running · Last turn …"), last while a turn runs. The count
+//! has no clock, so a quiet command schedules nothing. The line also sends the session's
+//! "Keep running in the background" asks of its running `bash` cards
+//! (`Op::BackgroundCall`).
 
 use super::meter::{self, MeterAction, MeterProps};
 use crate::OpSink;
@@ -69,7 +75,52 @@ pub enum StatusAction {
 /// `secs` after the phase began.
 pub fn line_at(props: &StatusProps<'_>, secs: f64) -> StatusLine {
     let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
-    allow_all(props, activity, format::status_line(activity, secs))
+    let l = background(props, activity, format::status_line(activity, secs));
+    allow_all(props, activity, l)
+}
+
+/// The running background commands, counted: before an idle line's words, after a busy
+/// one's.
+fn background(props: &StatusProps<'_>, activity: Activity<'_>, mut l: StatusLine) -> StatusLine {
+    let Some(said) = low_view::procs::status_words(props.state.running_processes()) else {
+        return l;
+    };
+    if matches!(activity, Activity::Fresh | Activity::Done(_)) {
+        let rest = format!("{}{}", l.text, l.detail);
+        let rest = rest.trim_start_matches(" · ").trim();
+        l.text = said;
+        l.detail = if rest.is_empty() {
+            String::new()
+        } else {
+            format!(" · {rest}")
+        };
+    } else {
+        l.detail = format!("{} · {said}", l.detail);
+    }
+    l
+}
+
+/// Send `Op::BackgroundCall` for the "Keep running in the background" asks of this
+/// session's running `bash` calls (`super::tool::BACKGROUND_ASKS`), and name those calls
+/// (`super::tool::mark_foreground`).
+fn send_background_asks(ctx: &egui::Context, state: &AppState, sink: &dyn OpSink) {
+    let mine = |call: &str| {
+        state
+            .cells
+            .iter()
+            .any(|c| c.call.as_deref() == Some(call) && low_view::procs::can_background(c))
+    };
+    for call in super::tool::take_asks(ctx, super::tool::BACKGROUND_ASKS, mine) {
+        sink.send(low_types::Op::BackgroundCall { call });
+    }
+    // Its own running calls: their cards offer to keep them running.
+    let calls = state
+        .cells
+        .iter()
+        .filter(|c| low_view::procs::can_background(c))
+        .filter_map(|c| c.call.clone())
+        .collect();
+    super::tool::mark_foreground(ctx, &state.session.id.0, calls);
 }
 
 /// The line's left side now.
@@ -152,6 +203,7 @@ pub fn status_line(
     let t = look.tokens();
     let c = look.colors();
     let ctx = ui.ctx().clone();
+    send_background_asks(&ctx, props.state, sink);
     let w = ui.available_width();
     let h = look.size.status_line;
     let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());

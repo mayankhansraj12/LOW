@@ -99,7 +99,7 @@ struct RowCase: Sendable, CustomTestStringConvertible {
         // Permissions
         .set("permissions.default_mode", .choose("Accept edits"), "accept-edits"),
         .set("sandbox.enabled", .toggle(true), true),
-        .set("sandbox.network", .toggle(true), true),
+        .set("sandbox.network", .choose("Allowlist"), "allowlist"),
         .set(
             "permissions.allow",
             .act { model in
@@ -189,6 +189,22 @@ struct RowCase: Sendable, CustomTestStringConvertible {
         .set(
             "agents.tools", .act { await $0.addName("ls", to: "agents.tools") },
             ["bash", "fetch", "glob", "grep", "read", "ls"]),
+        // plan-windows-shell: the allowlist's lists, a command's limits, the shell (listed
+        // for Windows, never drawn on the Mac) and rewind of commands.
+        .set(
+            "sandbox.allow_sets", .act { await $0.setAllowSet("github", on: true) }, ["github"]),
+        .set(
+            "sandbox.allow_domains",
+            .act { await $0.addName("internal.example.com", to: "sandbox.allow_domains") },
+            ["internal.example.com"]),
+        .set("shell.timeout_secs", .value(300), 300),
+        .set("shell.max_timeout_secs", .value(1200), 1200),
+        .set("shell.background_max", .value(4), 4),
+        .set("shell.windows", .choose("PowerShell 7"), "pwsh"),
+        .set(
+            "shell.path", .act { await $0.setText(#"C:\Git\bin\bash.exe"#, for: "shell.path") },
+            #"C:\Git\bin\bash.exe"#),
+        .set("rewind.commands", .toggle(false), false),
         .set(
             "app.editor", .act { await $0.setText(" code -g {path}:{line} ", for: "app.editor") },
             "code -g {path}:{line}"),

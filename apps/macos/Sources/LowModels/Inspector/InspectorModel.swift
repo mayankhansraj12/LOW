@@ -185,7 +185,7 @@ public enum DiffLoad: Equatable, Sendable {
     /// A rewind took the conversation back before a message: its text, for the composer
     /// (6.10, "Afterwards").
     @ObservationIgnored public var onRewound: (@MainActor (String) -> Void)?
-    /// Set by the app: a toast after a revert or a rewind ("Rewound · 2 files restored").
+    /// Set by the app: a toast after a revert or a rewind ("Rewound · restored 2 files. …").
     @ObservationIgnored public var onToast: (@MainActor (String) -> Void)?
     /// Set by the app: a saved comment was deleted, so a toast offers to undo it.
     @ObservationIgnored public var onCommentDropped: (@MainActor (ReviewComment) -> Void)?
@@ -516,14 +516,17 @@ public enum DiffLoad: Equatable, Sendable {
     /// Ask before reverting one file (its row's or the header's `undo`).
     public func askRevert(_ path: String) {
         guard connected else { return }
-        guard let file = changes.first(where: { $0.path == path }) else { return }
+        guard let file = changes.first(where: { $0.path == path }), ReviewWords.canRevert(file)
+        else { return }
         revertScope = .file(file)
     }
 
     /// "Revert all…": ask before reverting every file.
     public func askRevertAll() {
-        guard connected, !changes.isEmpty else { return }
-        revertScope = .all(changes)
+        // A file too large to keep has no revert (plan-windows-shell 2.4).
+        let files = changes.filter(ReviewWords.canRevert)
+        guard connected, !files.isEmpty else { return }
+        revertScope = .all(files)
     }
 
     public func cancelRevert() {
@@ -560,13 +563,14 @@ public enum DiffLoad: Equatable, Sendable {
         }
     }
 
-    /// The toast after a rewind (6.10): "Rewound · 2 files restored", or "Rewound" when no
-    /// file was put back.
+    /// The toast after a rewind (6.10), in the engine's notice's words
+    /// (`low_view::words::REWOUND_RESTORED_*`): "Rewound · restored 2 files. What they held
+    /// is kept with this session.", or "Rewound" when no file was put back.
     public nonisolated static func rewoundToast(files: Int) -> String {
         switch files {
         case 0: "Rewound"
-        case 1: "Rewound · 1 file restored"
-        default: "Rewound · \(files) files restored"
+        case 1: "Rewound · restored 1 file. What it held is kept with this session."
+        default: "Rewound · restored \(files) files. What they held is kept with this session."
         }
     }
 
@@ -687,6 +691,7 @@ public enum DiffLoad: Equatable, Sendable {
         if !wasBusy, !busy, !queuedHunks.isEmpty { queuedHunks = [] }
         if let preview = update.rewindPreview, rewind?.to == preview.to {
             rewind?.files = preview.files
+            rewind?.notes = preview.notes ?? []
             rewind?.previewFailed = false
         }
     }

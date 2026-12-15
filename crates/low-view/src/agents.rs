@@ -592,6 +592,11 @@ pub enum RowKind {
     Step,
     /// "Show 9 earlier steps".
     Earlier,
+    /// The "Background commands" section's title row ([`crate::procs::rows`]), before the
+    /// turns.
+    Section,
+    /// A background command's row (`proc/b1`).
+    Process,
 }
 
 /// One row of the Agents tab's tree, as both apps and the terminal draw it.
@@ -622,6 +627,8 @@ pub struct TreeRow {
     /// The accessible name: "Turn 6", "Sub-agent: Check the lexer tests", a step's
     /// "{verb} {argument}".
     pub name: String,
+    /// The background command's id (`b1`), on its row.
+    pub proc: Option<String>,
 }
 
 /// The rows the user opened or closed, by key. A row not in it has its default: the
@@ -676,6 +683,7 @@ pub fn tree(tree: &AgentTree, open: &Open, now_ms: u64) -> Vec<TreeRow> {
             call: None,
             step: None,
             name: title,
+            proc: None,
         });
         if !is_open {
             continue;
@@ -700,6 +708,7 @@ pub fn tree(tree: &AgentTree, open: &Open, now_ms: u64) -> Vec<TreeRow> {
                 rails: Vec::new(),
                 call: Some(call.clone()),
                 step: None,
+                proc: None,
             });
             if agent_open != Some(true) {
                 continue;
@@ -730,6 +739,7 @@ pub fn tree(tree: &AgentTree, open: &Open, now_ms: u64) -> Vec<TreeRow> {
                     call: Some(call.clone()),
                     step: None,
                     name: title,
+                    proc: None,
                 });
             }
             let steps = &e.steps[hidden..];
@@ -748,11 +758,30 @@ pub fn tree(tree: &AgentTree, open: &Open, now_ms: u64) -> Vec<TreeRow> {
                     call: Some(call.clone()),
                     step: Some(step.id.clone()),
                     name: step.title.clone(),
+                    proc: None,
                 });
             }
         }
     }
     rows
+}
+
+/// The Agents tab's rows at `now_ms`: the "Background commands" section first, when the
+/// session has had one ([`crate::procs::rows`], plan-windows-shell 2.3), then [`tree`].
+pub fn all_rows(
+    processes: &[low_types::ProcessNode],
+    tree_: &AgentTree,
+    open: &Open,
+    now_ms: u64,
+) -> Vec<TreeRow> {
+    let mut rows = crate::procs::rows(processes, open, !tree_.is_empty(), now_ms);
+    rows.extend(tree(tree_, open, now_ms));
+    rows
+}
+
+/// The Agents tab has something to show: a sub-agent or a background command.
+pub fn has_rows(state: &AppState) -> bool {
+    !state.agents.is_empty() || !state.processes.is_empty()
 }
 
 /// A sub-agent row opens once it has a step to show: steps it took live or read from its
@@ -1325,6 +1354,8 @@ mod tests {
             RowKind::Agent => "agent",
             RowKind::Step => "step",
             RowKind::Earlier => "earlier",
+            RowKind::Section => "section",
+            RowKind::Process => "process",
         }
     }
 

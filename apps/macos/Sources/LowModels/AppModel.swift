@@ -201,6 +201,9 @@ public struct HeaderInfo: Hashable, Sendable {
 /// project).
 public enum Confirmation: Hashable, Sendable, Identifiable {
     case archiveWorking(SessionID)
+    /// Archiving (closing) an idle session whose background commands run: closing stops
+    /// them (plan-windows-shell 2.3).
+    case archiveWithProcesses(SessionID, running: Int)
     case removeProject(ProjectID, name: String)
     /// Stopping a local model (its id in config.toml) that open sessions use.
     case stopModel(String, sessions: Int)
@@ -210,6 +213,7 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
     public var id: String {
         switch self {
         case .archiveWorking(let s): "archive:" + s.rawValue
+        case .archiveWithProcesses(let s, _): "archive-processes:" + s.rawValue
         case .removeProject(let p, _): "remove:" + p.rawValue
         case .stopModel(let m, _): "stop:" + m
         case .removeModel(let m, _): "remove-model:" + m
@@ -219,6 +223,7 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
     public var title: String {
         switch self {
         case .archiveWorking: AppModel.stillWorking(1)
+        case .archiveWithProcesses(_, let n): ProcessWordsText.close(n)
         case .removeProject(_, let name): "Remove \(name) from LOW?"
         case .stopModel(_, let n):
             n == 1 ? "1 session uses this model." : "\(n) sessions use this model."
@@ -229,6 +234,7 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
     public var message: String {
         switch self {
         case .archiveWorking: "It stops now and can be resumed later."
+        case .archiveWithProcesses: ""
         case .removeProject: "The folder and its files are not touched."
         case .stopModel(_, let n):
             n == 1
@@ -245,6 +251,7 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
     public var actionLabel: String {
         switch self {
         case .archiveWorking: "Archive"
+        case .archiveWithProcesses: ProcessWordsText.closeAndStop
         case .removeProject, .removeModel: "Remove"
         case .stopModel: "Stop"
         }
@@ -505,6 +512,13 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.agents.onOpenTranscript = { [weak self, id = model.id] call in
                 self?.openAgentSheet(call, in: id)
             }
+            // A running `bash` cell's call, for "Keep running in the background"
+            // (`low_view::procs::can_background`).
+            model.agents.callOfCell = { [weak transcript = model.transcript] index in
+                guard let cell = transcript?.cell(at: index), cell.kind == .tool, cell.streaming
+                else { return nil }
+                return cell.call
+            }
             model.inspector.onCommentDropped = { [weak self, id = model.id] comment in
                 self?.toast(
                     Toast(
@@ -526,6 +540,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                         id: 0, kind: .info, title: "Your draft was kept",
                         message: RewindState.firstLine(text), action: .insertMessage(id, text)))
             }
+        }
+        // An idle row's second line: "1 background command running".
+        sidebar.runningProcesses = { [weak self] id in
+            self?.sessions.model(for: id)?.agents.runningProcesses ?? 0
         }
         sessions.willLeave = { model in
             window.setDraft(model.composer.draft, for: model.id)
@@ -977,8 +995,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     /// "Archive" (and Backspace on a row): a working session asks first (7.8).
     public func requestArchive(_ id: SessionID) async {
+        let running = sessions.model(for: id)?.agents.runningProcesses ?? 0
         if sidebar.row(id)?.status.isActive == true {
             confirmation = .archiveWorking(id)
+        } else if running > 0 {
+            confirmation = .archiveWithProcesses(id, running: running)
         } else {
             await archive(id)
         }
@@ -997,6 +1018,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         switch confirmation {
         case .archiveWorking(let id):
             try? await client.closeSession(id)
+            await archive(id)
+        case .archiveWithProcesses(let id, let n):
+            // Closing the session stops its commands: "Stopped 2 background commands."
+            try? await client.closeSession(id)
+            toast(Toast(id: 0, kind: .info, title: ProcessWordsText.stoppedN(n)))
             await archive(id)
         case .stopModel(let local, _):
             await stopModel(local)
@@ -1452,6 +1478,12 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     /// Sessions with a turn at work, for the question before quitting (7.8).
     public var workingCount: Int { sidebar.workingCount }
+
+    /// The background commands that run in the sessions open in the app: quitting stops
+    /// them, so it asks first (plan-windows-shell 2.3).
+    public var runningProcesses: Int {
+        sessions.models.values.reduce(0) { $0 + $1.agents.runningProcesses }
+    }
 
     /// A composer holds text that was not sent: an update waits for "Restart now" then.
     public var hasUnsentText: Bool {

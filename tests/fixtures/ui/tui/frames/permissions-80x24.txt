@@ -13,11 +13,11 @@
   Context           │
   Projects          │ Sandbox
   Desktop app       │   Run commands in the OS sandbox                 [ ] off
-  Advanced          │   Let sandboxed commands use the network         [ ] off
-  About             │   Sandbox status                         Not checked yet
- ────────────────── │     Sandbox status                       ( Check again )
-  Model manager     │
-  Usage             │   ↓ 20 more
+  Advanced          │   Network for sandboxed commands                   Off ▾
+  About             │   Sites commands may reach                             0
+ ────────────────── │     Rust                                         [ ] off
+  Model manager     │       crates.io, static.crates.io, index.crates.io, stat…
+  Usage             │   ↓ 39 more
 ────────────────────┴───────────────────────────────────────────────────────────
  Auto mode is offered when the sandbox is on and its check passes; oth… i more
  Default None · config.toml [permissions] default_mode · new sessions

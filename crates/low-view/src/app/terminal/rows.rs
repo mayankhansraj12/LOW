@@ -21,12 +21,13 @@ const fn number(unit: &'static str, min: i64, max: i64) -> Control {
     Control::Number { unit, min, max }
 }
 
-/// The 20 rows the terminal round added for keys no interface had a control for, in the
+/// The rows the terminal round added for keys no interface had a control for, in the
 /// order of the terminal's pages. Their help and choices are the terminal's new words
-/// (4.4). Since owner decision Q2 the apps draw 17 of them too (`Shows::All`, and
-/// `app.editor` as an app row); `ui.frontend`, `ui.mouse` and `ui.intro` stay the
-/// terminal's own (`Shows::Terminal`). They stay out of `settings::ROWS`, so
-/// settings-rows.json does not list them.
+/// (4.4). Since owner decision Q2 the apps draw them too (`Shows::All`, and `app.editor`
+/// as an app row); `ui.frontend`, `ui.mouse`, `ui.intro` and `ui.bell` stay the
+/// terminal's own (`Shows::Terminal`). The rows of `[shell]`, `[rewind]` and the
+/// allowlist's lists (plan-windows-shell) joined them. They stay out of `settings::ROWS`,
+/// so settings-rows.json does not list them.
 pub static ROWS_TERMINAL: &[Row] = &[
     // General › This terminal
     terminal_only(applies(
@@ -95,6 +96,33 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::THIS_TERMINAL,
         ),
         Applies::Restart,
+    )),
+    // The bell (plan-windows-shell 2.6): the terminal's own, as only a terminal rings.
+    terminal_only(applies(
+        in_group(
+            with_default(
+                with_detail(
+                    row(
+                        "ui.bell",
+                        S::General,
+                        words::BELL_ROW,
+                        Control::Segmented(&[
+                            c(V::Str("unfocused"), "When not in front"),
+                            c(V::Str("always"), "Always"),
+                            c(V::Str("notify"), "Notification"),
+                            c(V::Str("off"), "Off"),
+                        ]),
+                        Store::Config("ui.bell"),
+                    ),
+                    "When a turn that took over 5 s ends, or an approval or a question \
+                     waits. Notification sends a desktop notification through the terminal \
+                     instead of the bell. The terminal only: the apps notify on their own.",
+                ),
+                V::Str("unfocused"),
+            ),
+            words::THIS_TERMINAL,
+        ),
+        Applies::Now,
     )),
     // General › Attached files
     applies(
@@ -471,6 +499,162 @@ pub static ROWS_TERMINAL: &[Row] = &[
         ),
         Applies::Now,
     ),
+    // Permissions › Sandbox: the allowlist's domains (plan-windows-shell 2.5). The pages
+    // draw the sets as a switch each (`settings::ALLOW_SETS`).
+    in_group(
+        with_detail(
+            row(
+                "sandbox.allow_sets",
+                S::Permissions,
+                words::ALLOW_SETS_ROW,
+                Control::Names,
+                Store::Config("sandbox.allow_sets"),
+            ),
+            "With the Allowlist: LOW's sets of domains for package registries, all off \
+             until you choose. Each domain covers its subdomains.",
+        ),
+        "Sandbox",
+    ),
+    in_group(
+        with_detail(
+            row(
+                "sandbox.allow_domains",
+                S::Permissions,
+                words::OTHER_DOMAINS_ROW,
+                Control::Names,
+                Store::Config("sandbox.allow_domains"),
+            ),
+            "With the Allowlist: more domains commands may reach, such as \
+             internal.example.com or 10.1.2.3:8443. Each covers its subdomains; an address \
+             needs its own entry.",
+        ),
+        "Sandbox",
+    ),
+    // Advanced › Commands (plan-windows-shell 2.1 and 2.3).
+    applies(
+        in_group(
+            with_default(
+                with_detail(
+                    row(
+                        "shell.timeout_secs",
+                        S::Advanced,
+                        words::COMMAND_TIME_LIMIT,
+                        number("s", 1, 3600),
+                        Store::Config("shell.timeout_secs"),
+                    ),
+                    "How long a command may run when the model sets no limit. Anything \
+                     longer belongs in the background.",
+                ),
+                V::Int(120),
+            ),
+            words::COMMANDS_GROUP,
+        ),
+        Applies::Now,
+    ),
+    applies(
+        in_group(
+            with_default(
+                with_detail(
+                    row(
+                        "shell.max_timeout_secs",
+                        S::Advanced,
+                        words::COMMAND_LONGEST,
+                        number("s", 1, 3600),
+                        Store::Config("shell.max_timeout_secs"),
+                    ),
+                    "The most a command may ask for, up to an hour.",
+                ),
+                V::Int(600),
+            ),
+            words::COMMANDS_GROUP,
+        ),
+        Applies::Now,
+    ),
+    applies(
+        in_group(
+            with_default(
+                with_detail(
+                    row(
+                        "shell.background_max",
+                        S::Advanced,
+                        words::BACKGROUND_MAX_ROW,
+                        number("", 1, 64),
+                        Store::Config("shell.background_max"),
+                    ),
+                    "The most that run at once in a session; another is refused until one \
+                     stops.",
+                ),
+                V::Int(8),
+            ),
+            words::COMMANDS_GROUP,
+        ),
+        Applies::Now,
+    ),
+    applies(
+        in_group(
+            with_default(
+                with_detail(
+                    row(
+                        "shell.windows",
+                        S::Advanced,
+                        words::SHELL_WINDOWS_ROW,
+                        Control::Picker(&[
+                            c(V::Str("auto"), words::AUTOMATIC),
+                            c(V::Str("git-bash"), "Git Bash"),
+                            c(V::Str("pwsh"), "PowerShell 7"),
+                            c(V::Str("powershell"), "Windows PowerShell 5.1"),
+                            c(V::Str("cmd"), "cmd"),
+                        ]),
+                        Store::Config("shell.windows"),
+                    ),
+                    "Automatic takes Git Bash, then PowerShell 7, then Windows PowerShell \
+                     5.1; cmd only when chosen. It applies to new conversations, and to an \
+                     open one from its next context.",
+                ),
+                V::Str("auto"),
+            ),
+            words::COMMANDS_GROUP,
+        ),
+        Applies::NextContext,
+    ),
+    applies(
+        in_group(
+            with_detail(
+                row(
+                    "shell.path",
+                    S::Advanced,
+                    words::SHELL_PATH_ROW,
+                    Control::Text {
+                        placeholder: "Found by LOW",
+                    },
+                    Store::Config("shell.path"),
+                ),
+                "Only when LOW cannot find the chosen shell: its program, such as \
+                 C:\\Program Files\\Git\\bin\\bash.exe.",
+            ),
+            words::COMMANDS_GROUP,
+        ),
+        Applies::NextContext,
+    ),
+    // Advanced › Rewind (plan-windows-shell 2.4); the bounds are config.toml's own.
+    in_group(
+        with_default(
+            with_detail(
+                row(
+                    "rewind.commands",
+                    S::Advanced,
+                    words::REWIND_COMMANDS_ROW,
+                    BOOL,
+                    Store::Config("rewind.commands"),
+                ),
+                "Rewind and Review also undo what commands change in the project. Your own \
+                 ! commands, background commands and changes outside the project are never \
+                 tracked.",
+            ),
+            V::Bool(true),
+        ),
+        words::REWIND_GROUP,
+    ),
     // Desktop app › Review
     apps_only(in_group(
         with_detail(
@@ -762,6 +946,10 @@ pub fn row_items(m: &AppModel, _t: &TerminalState, row: &Row) -> Vec<Item> {
         disabled,
         ..Item::default()
     };
+    let base = Item {
+        lines: extra_lines(m, row),
+        ..base
+    };
     match row.control {
         Control::Toggle { on, .. } => vec![Item {
             kind: Kind::Toggle(sh.value.as_ref() == Some(&on.json())),
@@ -845,6 +1033,14 @@ pub fn row_items(m: &AppModel, _t: &TerminalState, row: &Row) -> Vec<Item> {
     }
 }
 
+/// Lines a row shows under it that come from the configuration: `[rewind]`'s bounds.
+fn extra_lines(m: &AppModel, row: &Row) -> Vec<String> {
+    match row.id {
+        "rewind.commands" => vec![m.settings.rewind_bounds()],
+        _ => Vec::new(),
+    }
+}
+
 fn pending_key(m: &AppModel, key: &str) -> bool {
     m.settings.pending_on(key)
 }
@@ -856,6 +1052,7 @@ fn add_label(row: &Row) -> &'static str {
         Control::Folders => words::ADD_FOLDER,
         _ => match row.id {
             "memory.files" => "Add a file name…",
+            "sandbox.allow_domains" => "Add a domain…",
             "agents.tools" => "Add a tool…",
             _ => "Add…",
         },
@@ -884,7 +1081,9 @@ pub(crate) fn page(
         for slot in g.slots {
             if let Some(items) = own(slot) {
                 out.extend(items);
-            } else if let Some(r) = super::row(slot) {
+            } else if let Some(r) = super::row(slot)
+                && settings::shown_on(r, t.os)
+            {
                 out.extend(row_items(m, t, r));
             }
         }
@@ -1084,10 +1283,11 @@ pub(crate) fn row_input(m: &AppModel, row: &Row, item: &Item, input: super::Inpu
                     .iter()
                     .map(|c| {
                         let is_default = c.value.json() == default.clone().unwrap_or(Value::Null);
-                        (
-                            c.label.to_string(),
-                            is_default.then(|| words::DEFAULT.to_lowercase()),
-                        )
+                        let tag = match s.choice_reason(row, c) {
+                            Some(_) => Some(words::NOT_HERE.to_string()),
+                            None => is_default.then(|| words::DEFAULT.to_lowercase()),
+                        };
+                        (c.label.to_string(), tag)
                     })
                     .collect(),
                 at: choice_of(cs, sh.value.as_ref()).unwrap_or(0),
@@ -1096,7 +1296,10 @@ pub(crate) fn row_input(m: &AppModel, row: &Row, item: &Item, input: super::Inpu
         }
         (Control::Segmented(cs) | Control::Picker(cs) | Control::RadioCards(cs), I::Pick(i)) => {
             match cs.get(i) {
-                Some(c) => set(key, c.value.json()),
+                Some(c) => match s.choice_reason(row, c) {
+                    Some(why) => Step::Say(why),
+                    None => set(key, c.value.json()),
+                },
                 None => Step::Nothing,
             }
         }

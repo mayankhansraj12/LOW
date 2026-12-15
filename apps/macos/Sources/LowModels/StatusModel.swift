@@ -149,6 +149,24 @@ public struct ChatStatusLine: Hashable, Sendable {
     /// The line as one string, as it reads.
     public var spoken: String { text + detail }
 
+    /// The running background commands, counted ("1 background command running",
+    /// `AgentsModel.processStatus`): before an idle line's words, after a busy one's. As
+    /// the egui app's status line.
+    public func withBackground(_ said: String?, idle: Bool) -> ChatStatusLine {
+        guard let said else { return self }
+        var l = self
+        if idle {
+            var rest = (text + detail).trimmingCharacters(in: .whitespaces)
+            while rest.hasPrefix("· ") { rest = String(rest.dropFirst(2)) }
+            rest = rest.trimmingCharacters(in: .whitespaces)
+            l.text = said
+            l.detail = rest.isEmpty ? "" : " · " + rest
+        } else {
+            l.detail = detail + " · " + said
+        }
+        return l
+    }
+
     /// An idle session in Allow everything says so first (plan-frontier 3.1.3): "Allow
     /// everything · sandbox on" (or off; left out while the host has not said), then what
     /// the line said. As the egui app's status line.
@@ -515,6 +533,12 @@ public struct ContextSummary: Hashable, Sendable {
         var line = ChatStatusLine.of(activity, elapsed: now.timeIntervalSince(since))
         // Esc stops a turn only while one runs.
         line.stops = line.stops && busy
+        let idle: Bool
+        switch activity {
+        case .fresh, .done: idle = true
+        default: idle = false
+        }
+        line = line.withBackground(link.agents?.processStatus, idle: idle)
         switch activity {
         case .fresh, .done:
             if status?.mode == .allowAll {

@@ -186,6 +186,9 @@ pub struct SessionFacts {
     /// When the running turn's first sub-agent started (Unix ms), for the chip's tooltip
     /// ("0:42"); `None` when no turn runs or none of its sub-agents started.
     pub agents_since_ms: Option<u64>,
+    /// Its background commands that run now (plan-windows-shell 2.3): an idle row's second
+    /// line says "1 background command running".
+    pub processes: usize,
 }
 
 impl SessionFacts {
@@ -225,6 +228,7 @@ impl SessionFacts {
                         .min()
                 })
                 .flatten(),
+            processes: state.running_processes(),
         }
     }
 
@@ -281,6 +285,17 @@ impl SessionEntry {
     /// The second line of its row (ui-spec.md 5.13).
     pub fn line2(&self) -> String {
         rows::second_line(self.state, self.detail.as_deref(), &self.model, self.turns)
+    }
+
+    /// The second line of its row with what the open session's own state adds: an idle
+    /// one whose background commands run says "1 background command running".
+    pub fn line2_with(&self, facts: Option<&SessionFacts>) -> String {
+        if self.state == RowState::Idle
+            && let Some(said) = crate::procs::status_words(facts.map_or(0, |f| f.processes))
+        {
+            return said;
+        }
+        self.line2()
     }
 
     /// When it was last active, as the row says it: "now", "2m", "12 Nov".

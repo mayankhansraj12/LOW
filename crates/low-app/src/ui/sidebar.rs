@@ -682,7 +682,7 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                         Item::Session(p, s) => {
                             let entries = session_menu(s.archived);
                             let mut pick = None;
-                            let line2 = s.line2();
+                            let line2 = s.line2_with(model.facts.get(&s.id));
                             let time = s.time(model.clock);
                             let resp = row.add(
                                 SessionRow::new(s.title.as_str(), state(s.state), line2, time)

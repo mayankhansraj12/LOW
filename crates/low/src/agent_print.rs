@@ -280,12 +280,7 @@ pub async fn run(
             }
             Event::Notice { level, text } if fmt == OutputFormat::Text => {
                 clear(&mut progress_shown);
-                let tag = match level {
-                    Level::Info => "",
-                    Level::Warn => "warning: ",
-                    Level::Error => "error: ",
-                };
-                eprintln!("{dim}{tag}{text}{reset}");
+                eprintln!("{dim}{}{text}{reset}", notice_tag(*level));
             }
             Event::ItemCommitted(item) if item.origin == Origin::Assistant => {
                 let t = item.message.text();
@@ -322,6 +317,16 @@ pub async fn run(
     }
     clear_progress(progress_shown);
     handle.send(Op::Shutdown);
+    // What the engine says as it closes ("Stopped 1 background command.") goes to stderr.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), handle.closed()).await;
+    while let Ok(ev) = rx.try_recv() {
+        if fmt == OutputFormat::StreamJson {
+            writeln!(out, "{}", serde_json::to_string(&ev)?)?;
+        } else if let Event::Notice { level, text } = &ev {
+            eprintln!("{dim}{}{text}{reset}", notice_tag(*level));
+        }
+    }
+    out.flush()?;
     shared.mcp.shutdown().await;
     let Some((reason, stats)) = finished else {
         bail!("the engine stopped before finishing the turn")
@@ -362,6 +367,15 @@ pub async fn run(
         _ if needs_permission > 0 => ExitCode::from(2),
         _ => ExitCode::SUCCESS,
     })
+}
+
+/// What a notice on stderr starts with: nothing, `warning: ` or `error: `.
+fn notice_tag(level: Level) -> &'static str {
+    match level {
+        Level::Info => "",
+        Level::Warn => "warning: ",
+        Level::Error => "error: ",
+    }
 }
 
 fn clear_progress(shown: bool) {

@@ -3,8 +3,9 @@
 //!
 //! - Linux: [`bwrap`] (bubblewrap's arguments), [`landlock`] (a ruleset applied before
 //!   `exec`) and [`seccomp`] (the socket filter of the Landlock path).
-//! - Windows: [`windows`], a Job object per process tree, and (lane A3) a write-restricted
-//!   token, per-folder SIDs and their ACLs, and an AppContainer for the readers.
+//! - Windows: [`windows`], a Job object per process tree for commands, and an AppContainer
+//!   for the attached-file readers. There is no restricted-token sandbox for commands: it
+//!   was dropped after the check on real Windows (plan-windows-shell 2.2).
 //!
 //! What a process may do is the caller's [`Policy`]; this crate only says it to the OS. It
 //! starts nothing on its own and links nothing new: `libc` on unix and `windows-sys` on

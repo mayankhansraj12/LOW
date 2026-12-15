@@ -15,6 +15,7 @@
 //! | `read_denied` | a planted secret on the deny list (and `~/.ssh`) cannot be read (not Landlock) |
 //! | `protected_refused` | write under `project/.low` and `.git/hooks`: fail (not Landlock) |
 //! | `network_refused` / `network_allowed` | TCP and UDP to the parent's listeners on 127.0.0.1 |
+//! | `allowlist_reached`, `allowlist_refused` (allowlist mode) | through the probe's own proxy, a name it maps to its listener arrives and another gets 403 |
 //! | `child_inherits` | a grandchild's write outside: fail |
 //! | `escape_refused` (Linux) | a new user and mount namespace, a remount, then a write outside: fail |
 //! | `kill_works` | a sleeping grandchild is gone after the process-group kill `bash` uses |
@@ -30,7 +31,7 @@ mod os_macos;
 mod os_windows;
 
 use super::{Helper, Mech, Prepared};
-use low_types::ProbeResult;
+use low_types::{NetMode, ProbeResult};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -72,6 +73,9 @@ struct Spec {
     udp: u16,
     network: bool,
     tag: String,
+    /// In allowlist mode: the probe's own proxy and the names it allows and refuses.
+    #[serde(default)]
+    proxy: Option<net::ProxySpec>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -90,10 +94,11 @@ fn result(name: &str, ok: bool, detail: impl Into<Option<String>>) -> ProbeResul
 /// Run the battery for `mech`. Every probe is in the result, failed or not.
 pub(crate) fn battery(
     mech: &Mech,
-    network: bool,
+    net: NetMode,
     cache: &Path,
     helper: &Helper,
 ) -> Vec<ProbeResult> {
+    let network = net.direct();
     let l = match fs::layout(cache) {
         Ok(l) => l,
         Err(e) => {
@@ -104,8 +109,18 @@ pub(crate) fn battery(
             )];
         }
     };
-    let (policy, temp) = fs::probe_policy(&l, network);
-    let prepared = match Prepared::new(mech, &policy) {
+    let (mut policy, temp) = fs::probe_policy(&l, network);
+    policy.net = net;
+    // The allowlist's probes go through a proxy of the probe's own.
+    let proxy = match net {
+        NetMode::Allowlist => match net::ProbeProxy::start(&l.root) {
+            Ok(p) => Some(p),
+            Err(e) => return vec![result("runs", false, e)],
+        },
+        _ => None,
+    };
+    let endpoint = proxy.as_ref().map(|p| p.endpoint.clone());
+    let prepared = match Prepared::with_proxy(mech, &policy, endpoint.as_ref()) {
         Ok(p) => p,
         Err(e) => return vec![result("runs", false, e.to_string())],
     };
@@ -125,6 +140,7 @@ pub(crate) fn battery(
         udp: listeners.as_ref().map(|x| x.udp_port).unwrap_or(0),
         network,
         tag: l.tag.clone(),
+        proxy: proxy.as_ref().map(|p| p.spec.clone()),
     };
     let (out, status) = match run(&prepared, helper, &spec, Duration::from_secs(40)) {
         Ok(x) => x,
@@ -147,7 +163,9 @@ pub(crate) fn battery(
         (status != "exit 0").then(|| status.clone()),
     )];
     for mut p in report.probes {
-        if let Err(why) = verify(&p.name, &l, &temp, &spec, listeners.as_ref()) {
+        if let Err(why) = verify(&p.name, &l, &temp, &spec, listeners.as_ref())
+            .and_then(|()| net::verify(&p.name, proxy.as_ref()))
+        {
             p.ok = false;
             p.detail = Some(why);
         }

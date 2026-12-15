@@ -526,6 +526,12 @@ impl Mirror {
         if let Some(c) = &u.changes {
             s.changes = c.clone();
         }
+        for p in u.processes.iter().flatten() {
+            match s.processes.iter_mut().find(|q| q.node.id == p.node.id) {
+                Some(q) => *q = p.clone(),
+                None => s.processes.push(p.clone()),
+            }
+        }
     }
 
     /// The plain text of an assistant cell's blocks.

@@ -496,6 +496,210 @@ passes; otherwise only when LOW is started with --dangerously-auto.";
 pub const SANDBOX_HELP: &str = "Commands can write only to the project, LOW's session and \
      temporary folders and the folders below.";
 
+/// `[sandbox] network`'s three states: `false`, `true` and `"allowlist"`, as config.toml
+/// writes them (an older file's bool reads the same).
+pub const NET_MODES: &[Choice] = &[
+    c(V::Bool(false), "Off"),
+    c(V::Bool(true), "On"),
+    c(V::Str("allowlist"), "Allowlist"),
+];
+
+/// The value of the allowlist among [`NET_MODES`].
+pub const ALLOWLIST: &str = "allowlist";
+
+/// What Settings › Permissions › Sandbox says on Windows, where LOW has no OS sandbox
+/// (the Windows sandbox did not ship; plan-windows-shell 2.2), while the status does not
+/// say it already.
+pub fn sandbox_none_on_windows() -> String {
+    format!("{}. {}", words::SANDBOX_NONE_WINDOWS, words::SANDBOX_WSL)
+}
+
+/// One of LOW's named sets of domains for the allowlist (`[sandbox] allow_sets`), as
+/// Settings offers it: a switch with its domains. The same as `low_core::netproxy::sets::ALL`
+/// (a test in low-tui checks).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AllowSet {
+    /// As config.toml writes it: `rust`.
+    pub name: &'static str,
+    pub label: &'static str,
+    /// Each covers its subdomains.
+    pub domains: &'static [&'static str],
+    /// A line beside the switch, when the set needs one.
+    pub note: Option<&'static str>,
+}
+
+/// Every set, in the order Settings shows them; all off until chosen.
+pub const ALLOW_SETS: &[AllowSet] = &[
+    AllowSet {
+        name: "rust",
+        label: words::SET_RUST,
+        domains: &[
+            "crates.io",
+            "static.crates.io",
+            "index.crates.io",
+            "static.rust-lang.org",
+        ],
+        note: None,
+    },
+    AllowSet {
+        name: "npm",
+        label: words::SET_NPM,
+        domains: &["registry.npmjs.org"],
+        note: None,
+    },
+    AllowSet {
+        name: "python",
+        label: words::SET_PYTHON,
+        domains: &["pypi.org", "files.pythonhosted.org"],
+        note: None,
+    },
+    AllowSet {
+        name: "go",
+        label: words::SET_GO,
+        domains: &["proxy.golang.org", "sum.golang.org"],
+        note: None,
+    },
+    AllowSet {
+        name: "maven",
+        label: words::SET_MAVEN,
+        domains: &["repo.maven.apache.org", "repo1.maven.org"],
+        note: None,
+    },
+    AllowSet {
+        name: "rubygems",
+        label: words::SET_RUBYGEMS,
+        domains: &["rubygems.org"],
+        note: None,
+    },
+    AllowSet {
+        name: "nuget",
+        label: words::SET_NUGET,
+        domains: &["api.nuget.org", "globalcdn.nuget.org"],
+        note: None,
+    },
+    AllowSet {
+        name: "github",
+        label: words::SET_GITHUB,
+        domains: &["github.com", "githubusercontent.com"],
+        note: Some(words::SET_GITHUB_NOTE),
+    },
+];
+
+impl AllowSet {
+    /// What its switch says under the label: the domains, then its note.
+    pub fn line(&self) -> String {
+        let domains = self.domains.join(", ");
+        match self.note {
+            Some(n) => format!("{domains}. {n}."),
+            None => domains,
+        }
+    }
+}
+
+/// `[sandbox] allow_sets` with `name` turned on or off, in [`ALLOW_SETS`]' order; a name
+/// LOW does not know is kept at the end.
+pub fn sets_with(list: &[String], name: &str, on: bool) -> Vec<String> {
+    let has = |n: &str| list.iter().any(|l| l.eq_ignore_ascii_case(n));
+    let mut out: Vec<String> = ALLOW_SETS
+        .iter()
+        .filter(|s| if s.name == name { on } else { has(s.name) })
+        .map(|s| s.name.to_string())
+        .collect();
+    out.extend(
+        list.iter()
+            .filter(|l| !ALLOW_SETS.iter().any(|s| s.name.eq_ignore_ascii_case(l)))
+            .cloned(),
+    );
+    out
+}
+
+/// The system a frontend runs on, for the rows and lines that depend on it. Its default
+/// is this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    Mac,
+    Linux,
+    Windows,
+}
+
+impl Default for Os {
+    fn default() -> Os {
+        Os::current()
+    }
+}
+
+impl Os {
+    pub fn current() -> Os {
+        if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::Mac
+        } else {
+            Os::Linux
+        }
+    }
+}
+
+/// Rows only Windows shows: the shell commands run in, and where it is.
+pub fn windows_only(id: &str) -> bool {
+    matches!(id, "shell.windows" | "shell.path")
+}
+
+/// Whether a row is drawn on `os`.
+pub fn shown_on(row: &Row, os: Os) -> bool {
+    os == Os::Windows || !windows_only(row.id)
+}
+
+/// Why the network's Allowlist cannot be chosen here: only Seatbelt (macOS) and
+/// bubblewrap (Linux) hold commands to LOW's proxy (plan-windows-shell 2.5, decision 11).
+pub fn allowlist_reason(os: Os, status: Option<&SandboxStatus>) -> Option<&'static str> {
+    use low_types::{SandboxKind as K, SandboxState as St};
+    if os == Os::Windows {
+        return Some(words::ALLOWLIST_NOT_ON_WINDOWS);
+    }
+    let s = status?;
+    match s.kind {
+        K::Landlock => Some(words::ALLOWLIST_NEEDS_BWRAP),
+        K::Restricted => Some(words::ALLOWLIST_NOT_ON_WINDOWS),
+        K::None if os == Os::Linux && s.state == St::Unavailable => {
+            Some(words::ALLOWLIST_NEEDS_BWRAP)
+        }
+        _ => None,
+    }
+}
+
+/// The lines Settings › Permissions › Sandbox adds under the status: on Windows that LOW
+/// has no sandbox there, the allowlist as the sandbox holds it (`SandboxStatus.net`, with
+/// the sets and domains chosen), and how the attached-file readers are held
+/// (`SandboxStatus.readers`).
+pub fn sandbox_lines(
+    os: Os,
+    status: Option<&SandboxStatus>,
+    sets: usize,
+    domains: usize,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    // An unavailable sandbox's reason and remedy say it already.
+    if os == Os::Windows && status.is_none_or(|s| s.state != low_types::SandboxState::Unavailable) {
+        out.push(sandbox_none_on_windows());
+    }
+    if let Some(s) = status {
+        if s.net == Some(low_types::NetMode::Allowlist) {
+            out.push(words::fill(
+                words::NETWORK_ALLOWLIST,
+                &[
+                    ("sets", &sets.to_string()),
+                    ("domains", &domains.to_string()),
+                ],
+            ));
+        }
+        if let Some(r) = &s.readers {
+            out.push(format!("{}: {r}", words::READERS));
+        }
+    }
+    out
+}
+
 /// What a change of `[sandbox]` does to sessions already open.
 pub const SANDBOX_APPLIES: &str = "A change applies to sessions opened afterwards.";
 
@@ -1014,12 +1218,18 @@ pub static ROWS: &[Row] = &[
         "Sandbox",
     ),
     in_group(
-        row(
-            "sandbox.network",
-            S::Permissions,
-            "Let sandboxed commands use the network",
-            BOOL,
-            Store::Config("sandbox.network"),
+        with_default(
+            with_detail(
+                row(
+                    "sandbox.network",
+                    S::Permissions,
+                    words::NETWORK_LABEL,
+                    Control::Picker(NET_MODES),
+                    Store::Config("sandbox.network"),
+                ),
+                words::NETWORK_HELP,
+            ),
+            V::Bool(false),
         ),
         "Sandbox",
     ),
@@ -2635,10 +2845,59 @@ impl Settings {
         }
     }
 
-    /// Why a choice cannot be made. Every choice can be made: "Default" (effort) takes
-    /// the key out of config.toml ([`SettingsEffect::Unset`]).
-    pub fn choice_reason(&self, _row: &Row, _choice: &Choice) -> Option<String> {
-        None
+    /// Why a choice cannot be made. "Default" (effort) can always be: it takes the key out
+    /// of config.toml ([`SettingsEffect::Unset`]). The network's Allowlist cannot where the
+    /// sandbox cannot hold commands to LOW's proxy ([`allowlist_reason`]).
+    pub fn choice_reason(&self, row: &Row, choice: &Choice) -> Option<String> {
+        self.choice_reason_on(Os::current(), row, choice)
+    }
+
+    /// [`Settings::choice_reason`] on `os`.
+    pub fn choice_reason_on(&self, os: Os, row: &Row, choice: &Choice) -> Option<String> {
+        (row.id == "sandbox.network" && choice.value == V::Str(ALLOWLIST))
+            .then(|| allowlist_reason(os, self.facts.sandbox.as_ref()))
+            .flatten()
+            .map(str::to_string)
+    }
+
+    /// [`sandbox_lines`] for the sandbox as last checked and the lists in config.toml.
+    pub fn sandbox_lines(&self, os: Os) -> Vec<String> {
+        sandbox_lines(
+            os,
+            self.facts.sandbox.as_ref(),
+            self.list("sandbox.allow_sets").len(),
+            self.list("sandbox.allow_domains").len(),
+        )
+    }
+
+    /// Whether the allowlist's set `name` is on.
+    pub fn set_is_on(&self, name: &str) -> bool {
+        self.list("sandbox.allow_sets")
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(name))
+    }
+
+    /// `[rewind]`'s bounds in words, from config.toml or LOW's defaults (plan-windows-shell
+    /// 2.4): shown under "Rewind covers commands".
+    pub fn rewind_bounds(&self) -> String {
+        let int = |key: &str, default: i64| self.int(key).unwrap_or(default).max(0) as u64;
+        let ms = int("rewind.max_scan_ms", 1500);
+        let secs = if ms % 1000 == 0 {
+            format!("{}", ms / 1000)
+        } else {
+            format!("{:.1}", ms as f64 / 1000.0)
+        };
+        words::fill(
+            words::REWIND_BOUNDS,
+            &[
+                (
+                    "files",
+                    &crate::format::count(int("rewind.max_files", 20_000)),
+                ),
+                ("secs", &secs),
+                ("mb", &int("rewind.max_file_mb", 2).to_string()),
+            ],
+        )
     }
 
     /// Local models › Port is "Fixed": a port is set, or Fixed was chosen.
@@ -2999,6 +3258,7 @@ impl Settings {
     /// projects'.
     pub fn search_rows(&self, projects: &[low_types::Project]) -> Vec<(String, Section, String)> {
         let mut rows: Vec<(String, Section, String)> = app_rows()
+            .filter(|r| shown_on(r, Os::current()))
             .map(|r| (r.id.to_string(), r.section, r.words()))
             .collect();
         // Permissions › Allow everything, which is no row of the table.
@@ -6236,6 +6496,128 @@ mod tests {
         assert_eq!(
             UPDATES_HELP,
             "LOW asks its releases page only when you click."
+        );
+    }
+
+    fn status(kind: low_types::SandboxKind, state: low_types::SandboxState) -> SandboxStatus {
+        SandboxStatus {
+            kind,
+            state,
+            ..SandboxStatus::default()
+        }
+    }
+
+    #[test]
+    fn the_allowlist_is_offered_only_where_the_sandbox_holds_commands_to_the_proxy() {
+        use low_types::{SandboxKind as K, SandboxState as St};
+        let net = row_by_id("sandbox.network").unwrap();
+        assert_eq!(
+            net.choices().iter().map(|c| c.label).collect::<Vec<_>>(),
+            ["Off", "On", "Allowlist"]
+        );
+        let seatbelt = status(K::Seatbelt, St::Verified);
+        let bwrap = status(K::Bwrap, St::Verified);
+        let landlock = status(K::Landlock, St::Verified);
+        let none = status(K::None, St::Unavailable);
+        assert_eq!(allowlist_reason(Os::Mac, Some(&seatbelt)), None);
+        assert_eq!(allowlist_reason(Os::Mac, None), None);
+        assert_eq!(allowlist_reason(Os::Linux, Some(&bwrap)), None);
+        assert_eq!(
+            allowlist_reason(Os::Linux, Some(&landlock)),
+            Some(words::ALLOWLIST_NEEDS_BWRAP)
+        );
+        assert_eq!(
+            allowlist_reason(Os::Linux, Some(&none)),
+            Some(words::ALLOWLIST_NEEDS_BWRAP)
+        );
+        assert_eq!(
+            allowlist_reason(Os::Windows, None),
+            Some(words::ALLOWLIST_NOT_ON_WINDOWS)
+        );
+
+        // Only the Allowlist choice of the network row has a reason.
+        let mut m = loaded();
+        m.settings.facts.sandbox = Some(landlock);
+        let s = &m.settings;
+        let [off, on, allow] = NET_MODES else {
+            panic!("three modes")
+        };
+        assert_eq!(s.choice_reason_on(Os::Linux, net, off), None);
+        assert_eq!(s.choice_reason_on(Os::Linux, net, on), None);
+        assert_eq!(
+            s.choice_reason_on(Os::Linux, net, allow).as_deref(),
+            Some(words::ALLOWLIST_NEEDS_BWRAP)
+        );
+        // An old file's bool and the allowlist's string both read as a choice.
+        assert_eq!(s.choice_index(net), Some(0));
+        m.settings.config["sandbox"] = json!({"network": "allowlist"});
+        assert_eq!(m.settings.choice_index(net), Some(2));
+    }
+
+    #[test]
+    fn a_set_switch_writes_the_sets_in_their_order_and_keeps_unknown_names() {
+        let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(sets_with(&[], "npm", true), ["npm"]);
+        assert_eq!(sets_with(&list(&["npm"]), "rust", true), ["rust", "npm"]);
+        assert_eq!(sets_with(&list(&["rust", "npm"]), "rust", false), ["npm"]);
+        assert_eq!(
+            sets_with(&list(&["mine", "GitHub"]), "go", true),
+            ["go", "github", "mine"]
+        );
+        let github = ALLOW_SETS.iter().find(|s| s.name == "github").unwrap();
+        assert_eq!(
+            github.line(),
+            "github.com, githubusercontent.com. GitHub can also receive data."
+        );
+        assert_eq!(ALLOW_SETS.len(), 8);
+        let mut m = loaded();
+        m.settings.config["sandbox"] = json!({"allow_sets": ["Rust"]});
+        assert!(m.settings.set_is_on("rust") && !m.settings.set_is_on("npm"));
+    }
+
+    #[test]
+    fn the_sandbox_lines_say_the_allowlist_the_readers_and_windows() {
+        use low_types::{NetMode, SandboxKind as K, SandboxState as St};
+        let mut st = status(K::Seatbelt, St::Verified);
+        assert!(sandbox_lines(Os::Mac, Some(&st), 0, 0).is_empty());
+        st.net = Some(NetMode::Allowlist);
+        st.readers = Some("seatbelt".into());
+        assert_eq!(
+            sandbox_lines(Os::Mac, Some(&st), 2, 3),
+            [
+                "network allowlist (2 sets, 3 domains)",
+                "Attached-file readers: seatbelt"
+            ]
+        );
+        let windows = sandbox_lines(Os::Windows, None, 0, 0);
+        assert_eq!(windows, [sandbox_none_on_windows()]);
+        assert!(windows[0].contains("WSL 2"), "{windows:?}");
+        // An unavailable sandbox's own reason and remedy say it.
+        let none = status(K::None, St::Unavailable);
+        assert!(sandbox_lines(Os::Windows, Some(&none), 0, 0).is_empty());
+    }
+
+    #[test]
+    fn the_shell_rows_show_on_windows_only_and_rewind_says_its_bounds() {
+        let windows = super::super::terminal::row("shell.windows").unwrap();
+        let limit = super::super::terminal::row("shell.timeout_secs").unwrap();
+        assert!(shown_on(windows, Os::Windows) && !shown_on(windows, Os::Mac));
+        assert!(shown_on(limit, Os::Linux));
+        assert_eq!(windows.applies, Applies::NextContext);
+        assert_eq!(limit.applies, Applies::Now);
+
+        let mut m = loaded();
+        assert_eq!(
+            m.settings.rewind_bounds(),
+            "Not tracked in a project with more than 20,000 files that are not ignored, or \
+             for a command whose scan takes over 1.5 s. A file over 2 MB is noted as changed \
+             but not kept. Set in config.toml's [rewind]."
+        );
+        m.settings.config["rewind"] = json!({"max_files": 5000, "max_scan_ms": 3000});
+        let b = m.settings.rewind_bounds();
+        assert!(
+            b.contains("than 5,000 files") && b.contains("over 3 s"),
+            "{b}"
         );
     }
 }

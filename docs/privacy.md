@@ -218,6 +218,15 @@ OS sandbox, when on, runs `bash` and `!` commands without network unless you tur
 with `[sandbox] network = true` ([sandbox.md](sandbox.md)). Hooks and MCP servers are
 not sandboxed.
 
+With `[sandbox] network = "allowlist"`, sandboxed commands reach only the domains you
+allow, through a proxy inside LOW on `127.0.0.1`
+([sandbox.md](sandbox.md#the-network-allowlist)). The proxy connects only to the domains on
+the list, or to one you allow when asked, and to no other place of its own: it looks the
+name up and connects, nothing more. It does not decrypt or record what passes through. It
+connects directly, not through your own proxy settings. A domain you allow "for this
+session" is kept in the session's log, so a resumed session allows it again. On Windows
+there is no OS sandbox for commands yet, so the allowlist is not offered there.
+
 ## Install scripts
 
 `install.sh` and `install.ps1` are downloaded from `raw.githubusercontent.com`. They ask
@@ -240,7 +249,10 @@ These stay on `127.0.0.1` or inside your computer:
 - the app's socket (`app.sock`, or a named pipe on Windows), through which `low app` and
   `/app` reach a running app;
 - the sandbox check, which tests that a sandboxed command cannot reach a listener LOW
-  opened on `127.0.0.1`.
+  opened on `127.0.0.1` (and, in allowlist mode, that it reaches one through a proxy of
+  its own and is refused another name);
+- in allowlist mode, the session's proxy on `127.0.0.1` (and, on Linux, a Unix socket in
+  LOW's cache folder), from the first sandboxed command until the session ends.
 
 ## What stays on your computer
 
@@ -280,7 +292,7 @@ stored or sent, unless you set `[attachments] strip_metadata = false`.
 | `fetch` | asks for each page unless a rule allows it; `deny = ["fetch"]` turns it off |
 | Web search | the provider's; `[tools] web_search = false` or `deny = ["web_search"]` turns it off |
 | MCP tools | ask unless a rule allows them; servers run outside the sandbox |
-| Commands (`bash`, `!`) | the permission mode and rules; with the OS sandbox on, no network unless `[sandbox] network = true` |
+| Commands (`bash`, `!`) | the permission mode and rules; with the OS sandbox on, no network unless `[sandbox] network = true`, or only the allowed domains with `network = "allowlist"` |
 | Reading attached files | on macOS, the readers run in the OS sandbox with no network ([sandbox.md](sandbox.md#the-reader-child)) |
 | LOW itself | not sandboxed; it connects only as this page lists |
 

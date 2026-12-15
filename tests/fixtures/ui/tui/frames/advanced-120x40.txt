@@ -24,17 +24,17 @@
                         │   Tools                                                  │
                         │     + Add a tool…                                        │
                         │                                                          │
+                        │ Commands                                                 │
+                        │   A command's time limit                          120 s  │
+                        │   The longest a command may ask for               600 s  │
+                        │   Background commands at once                         8  │
+                        │                                                          │
+                        │ Rewind                                                   │
+                        │   Rewind covers commands                         [x] on  │
+                        │     Not tracked in a project with more than 20,000 file… │
+                        │                                                          │
                         │ Diagnostics                                              │
-                        │   Diagnostics                                  ( View )  │
-                        │   Diagnostics                      ( Copy diagnostics )  │
-                        │                                                          │
-                        │ Setup                                                    │
-                        │   Setup                             ( Run setup again )  │
-                        │                                                          │
-                        │                                                          │
-                        │                                                          │
-                        │                                                          │
-                        │                                                          │
+                        │   ↓ 5 more                                               │
 ────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
 
  ↑↓ move  Enter open in your editor  e Edit  o Show in the file manager  c Copy  / search  ? keys  Esc back

@@ -389,6 +389,154 @@ words! { SHARED:
     UPDATE_NOT_FINISHED_PLAIN = "LOW could not finish updating: {reason}";
     /// The terminal, after `low` quit with an update ready and put it in place.
     UPDATE_INSTALLED = "LOW {version} is installed.";
+    // The shell, background commands, command rewind and the sandboxes
+    // (plan-windows-shell 2): every interface says these. `{n}`, `{id}`, `{time}`,
+    // `{lines}`, `{code}`, `{size}`, `{file}`, `{domain}`, `{why}` and the rest are filled;
+    // a count has its own one-word form (`BG_RUNNING_ONE`) where English needs it.
+    // The shell (2.1). `{shell}` is `low_types::ShellKind::name` and its version.
+    SHELL_LINE = "{shell} · {path}";
+    // The classifier's new risk words (2.1), beside the ones it has ("runs as
+    // administrator", "deletes broadly", "erases a disk").
+    RISK_REGISTRY = "changes the registry";
+    RISK_WINDOWS_SETTINGS = "changes Windows settings";
+    RISK_TASK_OR_SERVICE = "adds a scheduled task or service";
+    RISK_ENCODED_SCRIPT = "runs an encoded script";
+    RISK_BACKUPS = "deletes backups or shadow copies";
+    RISK_BOOT = "changes how Windows starts";
+    RISK_SHUTDOWN = "shuts the computer down";
+    /// `{store}`: whose ("Chrome's saved passwords").
+    RISK_CREDENTIAL_STORE = "reads a credential store ({store})";
+    RISK_SAVED_PASSWORDS = "reads saved passwords";
+    // The Windows sandbox and the readers (2.2).
+    /// The sandbox's status on Windows: why there is none. The restricted-token sandbox
+    /// did not hold (the Windows spike), so Windows commands run in a Job object only.
+    SANDBOX_NONE_WINDOWS = "LOW has no OS sandbox on Windows yet";
+    /// What the status says to do when there is no sandbox.
+    SANDBOX_UNSANDBOXED = "Commands run unsandboxed; auto mode needs --dangerously-auto.";
+    /// After [`SANDBOX_UNSANDBOXED`] on Windows.
+    SANDBOX_WSL = "For full isolation, run LOW inside WSL 2.";
+    /// Settings › Permissions › Sandbox › Details; `SandboxStatus.readers` beside it.
+    READERS = "Attached-file readers";
+    READERS_UNSANDBOXED = "no sandbox (the process boundary only): {why}";
+    // Background commands (2.3).
+    BG_SECTION = "Background commands";
+    BG_SECTION_RUNNING = "Background commands · {n} running";
+    /// The status line and the sidebar's second line.
+    BG_RUNNING_ONE = "1 background command running";
+    BG_RUNNING_MANY = "{n} background commands running";
+    /// A row's state: `{time}` is how long it ran (`3:12`), `{lines}` `LINES_N` or
+    /// `LINES_ONE`.
+    PROC_RUNNING = "running · {time} · {lines}";
+    PROC_EXITED = "exited 0 · {time}";
+    PROC_FAILED = "exit code {code} · {time}";
+    PROC_STOPPED = "stopped";
+    PROC_STOPPED_CLOSED = "stopped when the session closed";
+    LINES_N = "{n} lines";
+    LINES_ONE = "1 line";
+    /// The `bash` row that started one: its detail, and its card.
+    PROC_STARTED = "started · {id}";
+    /// The `bash` row of a call the user moved to the background.
+    PROC_MOVED = "background · {id}";
+    STARTED_IN_BACKGROUND = "Started in the background · {id}";
+    SHOW_OUTPUT = "Show output";
+    COPY_COMMAND = "Copy command";
+    STOP_ALL = "Stop all";
+    /// The detail's heads and its output.
+    PROC_COMMAND = "Command";
+    PROC_FACT_OUTPUT = "Output";
+    HIDE_OUTPUT = "Hide output";
+    NO_OUTPUT_YET = "No output yet.";
+    /// `{reason}`: why the log could not be read.
+    OUTPUT_UNREADABLE = "Could not read the output: {reason}";
+    /// Under the output's tail when there was more before it.
+    EARLIER_OUTPUT_IN_LOG = "Earlier output is in the log.";
+    /// Said after Copy command (`y` in the terminal).
+    COPIED_COMMAND = "Copied the command.";
+    /// Said after Stop and Stop all.
+    PROC_STOPPED_SAID = "Stopped";
+    /// A running command's card ([`low_types::Op::BackgroundCall`]).
+    KEEP_RUNNING_IN_BACKGROUND = "Keep running in the background";
+    /// The approval card's line for `bash` with `background`.
+    BG_APPROVAL_LINE = "Runs in the background until you stop it or the session closes.";
+    /// Closing a session, or quitting, while some run.
+    CLOSE_WITH_BG_ONE = "This session has 1 background command running. Closing it stops it.";
+    CLOSE_WITH_BG_MANY = "This session has {n} background commands running. Closing it stops them.";
+    CLOSE_AND_STOP = "Close and stop";
+    STOPPED_BG_ONE = "Stopped 1 background command.";
+    STOPPED_BG_MANY = "Stopped {n} background commands.";
+    /// Settings › Advanced.
+    COMMAND_TIME_LIMIT = "A command's time limit";
+    COMMAND_LONGEST = "The longest a command may ask for";
+    // Rewind that covers commands (2.4).
+    PREPARING_REWIND = "preparing rewind…";
+    /// `{n}`: `[rewind] max_files`, written with a thousands separator (`20,000`).
+    COMMANDS_NOT_TRACKED = "Changes made by commands are not tracked in this project: it has more than {n} files that are not ignored. Rewind and Review cover edits only.";
+    /// `{time}`: `[rewind] max_scan_ms` in seconds (`1.5 s`).
+    COMMANDS_NOT_TRACKED_SLOW = "Changes made by commands are not tracked in this project: looking through its files takes longer than {time}. Rewind and Review cover edits only.";
+    BY_A_COMMAND = "by a command";
+    /// A file only commands changed, more than one.
+    BY_N_COMMANDS = "by {n} commands";
+    EDITS_N = "{n} edits";
+    EDITS_ONE = "1 edit";
+    COMMANDS_N = "{n} commands";
+    COMMANDS_ONE = "1 command";
+    FILES_N = "{n} files";
+    FILES_ONE = "1 file";
+    TOO_LARGE_TO_KEEP = "Changed by a command; too large to keep ({size}), so it cannot be reverted.";
+    /// The rewind dialog's lines: `{commands}` is `COMMANDS_N` or `COMMANDS_ONE`, `{files}`
+    /// `FILES_N` or `FILES_ONE`.
+    REWIND_ALSO_UNDOES = "Also undoes what {commands} changed ({files}).";
+    REWIND_STOPS_ONE = "Stops 1 background command started after this message.";
+    REWIND_STOPS_MANY = "Stops {n} background commands started after this message.";
+    REWIND_CANNOT_PUT_BACK = "Cannot be put back: {file} (too large to keep, {size}).";
+    /// `{error}`: why it could not be put back.
+    REWIND_CANNOT_PUT_BACK_ERROR = "Cannot be put back: {file} ({error}).";
+    REWIND_NOT_IGNORED = "Not undone: build output and other ignored files.";
+    REWIND_GIT_MOVED = "A command in this range made a commit or changed the branch. Rewind puts the files back but does not change git history.";
+    REWOUND_RESTORED_ONE = "restored 1 file. What it held is kept with this session.";
+    REWOUND_RESTORED_MANY = "restored {n} files. What they held is kept with this session.";
+    COULD_NOT_RESTORE_IN_USE = "could not restore {file} (in use by another program)";
+    // The network allowlist (2.5).
+    ALLOW_DOMAIN_QUESTION = "Let sandboxed commands reach {domain}?";
+    ALLOW_ONCE = "Allow once";
+    FOR_THIS_SESSION = "For this session";
+    DENY = "Deny";
+    ALLOWED_DOMAIN = "Allowed {domain} for this session. To always allow it: Settings › Permissions › Sandbox.";
+    ALLOWLIST_NEEDS_BWRAP = "The allowlist needs bubblewrap.";
+    ALLOWLIST_NOT_ON_WINDOWS = "The allowlist is not available on Windows yet: this sandbox cannot hold commands to the proxy.";
+    /// `low doctor` and the Sandbox page's status.
+    NETWORK_ALLOWLIST = "network allowlist ({sets} sets, {domains} domains)";
+    /// The registry sets, as Settings offers them; GitHub with its line.
+    SET_RUST = "Rust";
+    SET_NPM = "npm";
+    SET_PYTHON = "Python";
+    SET_GO = "Go";
+    SET_MAVEN = "Maven";
+    SET_RUBYGEMS = "RubyGems";
+    SET_NUGET = "NuGet";
+    SET_GITHUB = "GitHub";
+    SET_GITHUB_NOTE = "GitHub can also receive data";
+    // Settings for the shell, the sandbox's network and rewind (2.1, 2.4, 2.5).
+    /// `[sandbox] network`'s label and detail: off, on or the allowlist.
+    NETWORK_LABEL = "Network for sandboxed commands";
+    NETWORK_HELP = "Off: none. On: any address. Allowlist: only the domains chosen below, through LOW's proxy; a program that does not use the proxy cannot connect.";
+    /// The tag of a choice that cannot be made here, in the terminal's list of choices.
+    NOT_HERE = "not available here";
+    /// The rows of the allowlist, `[shell]` and `[rewind]`.
+    ALLOW_SETS_ROW = "Sites commands may reach";
+    OTHER_DOMAINS_ROW = "Other domains";
+    BACKGROUND_MAX_ROW = "Background commands at once";
+    SHELL_WINDOWS_ROW = "Shell on Windows";
+    SHELL_PATH_ROW = "Where the shell is";
+    REWIND_COMMANDS_ROW = "Rewind covers commands";
+    /// The groups of Settings › Advanced for `[shell]` and `[rewind]`.
+    COMMANDS_GROUP = "Commands";
+    REWIND_GROUP = "Rewind";
+    /// `[rewind]`'s bounds: `{files}` `max_files` (`20,000`), `{secs}` `max_scan_ms` in
+    /// seconds, `{mb}` `max_file_mb`.
+    REWIND_BOUNDS = "Not tracked in a project with more than {files} files that are not ignored, or for a command whose scan takes over {secs} s. A file over {mb} MB is noted as changed but not kept. Set in config.toml's [rewind].";
+    // The bell (2.6): Settings › General in the terminal.
+    BELL_ROW = "Ring when a turn ends or waits";
 }
 
 // ---------------------------------------------------------------------------------------
@@ -702,6 +850,27 @@ mod tests {
     fn the_working_words_are_low_types_own() {
         assert_eq!(AGENTS_WORKING_ONE, low_types::AGENTS_WORKING_ONE);
         assert_eq!(AGENTS_WORKING_MANY, low_types::AGENTS_WORKING_MANY);
+    }
+
+    /// The rewind dialog's line, filled as the engine's notes say it
+    /// (`low_types::Event::RewindPreview`).
+    #[test]
+    fn the_rewind_lines_fill_to_the_plans_words() {
+        let line = fill(
+            REWIND_ALSO_UNDOES,
+            &[
+                ("commands", &fill(COMMANDS_N, &[("n", "2")])),
+                ("files", &fill(FILES_N, &[("n", "5")])),
+            ],
+        );
+        assert_eq!(line, "Also undoes what 2 commands changed (5 files).");
+        assert_eq!(
+            fill(
+                PROC_RUNNING,
+                &[("time", "3:12"), ("lines", &fill(LINES_N, &[("n", "42")]))]
+            ),
+            "running · 3:12 · 42 lines"
+        );
     }
 
     #[test]
