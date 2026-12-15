@@ -324,7 +324,8 @@ mod tests {
             assert_eq!(s.dialect(), Dialect::Posix);
         }
         assert_eq!(line.text(), "echo hi");
-        assert_eq!(s.note(), "");
+        // Only a Windows shell is named to the model.
+        assert_eq!(s.note().is_empty(), !cfg!(windows), "{}", s.note());
         assert_eq!(s.info().path, s.program.display().to_string());
     }
 }

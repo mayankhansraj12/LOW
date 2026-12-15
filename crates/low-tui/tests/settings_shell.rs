@@ -49,6 +49,8 @@ fn the_bell_is_on_general_and_applies_now() {
 fn a_set_is_a_switch_and_the_network_has_three_states() {
     let host = FakeHost::new();
     let mut s = screen(&host, Page::Section(Section::Permissions));
+    // On a Mac, where the allowlist can be chosen (Windows offers it greyed out).
+    s.set_os(Os::Mac);
     let f = frame(&mut s, 120, 60);
     assert!(f.contains("Network for sandboxed commands"), "{f}");
     assert!(f.contains("Sites commands may reach"), "{f}");

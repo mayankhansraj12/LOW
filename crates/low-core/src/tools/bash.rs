@@ -811,8 +811,14 @@ mod windows_tests {
     #[tokio::test]
     async fn cmd_runs_the_command_as_written_and_reports_its_exit_code() {
         let d = tempdir("bash-cmd");
+        // cmd by choice: `auto` takes Git Bash first where it is installed.
+        let mut c = cx(&d);
+        c.shell = std::sync::Arc::new(crate::shell::ShellSpec::new(
+            low_types::ShellKind::Cmd,
+            "cmd.exe",
+        ));
         let out = Bash
-            .run(json!({"command": "echo \"a  b\" & exit 3"}), &cx(&d))
+            .run(json!({"command": "echo \"a  b\" & exit 3"}), &c)
             .await
             .unwrap();
         assert!(out.text.contains("\"a  b\""), "{}", out.text);
