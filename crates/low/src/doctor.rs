@@ -1,5 +1,6 @@
 //! `low doctor`: what LOW can see on this machine ([`low_core::diagnostics::report`], the
-//! same text the apps' "Copy diagnostics" copies), then the OS sandbox, checked again
+//! same text the apps' "Copy diagnostics" copies, with the shell and the readers), then
+//! the OS sandbox, checked again
 //! (its probe battery runs every time), the last prompt-cache misses nothing explains, and
 //! the MCP servers.
 
@@ -11,7 +12,6 @@ use std::process::ExitCode;
 
 pub async fn run(paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
     print!("{}", low_core::diagnostics::report(paths, cfg).await);
-    print!("{}", shell(cfg));
     print!("{}", sandbox(paths, cfg).await);
     print!("{}", usage(paths, cfg));
     print!(
@@ -33,32 +33,6 @@ pub async fn run(paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `shell: Git Bash 2.47.1 · C:\Program Files\Git\bin\bash.exe`, and the shell
-/// `[shell] windows` chose when it was not found.
-fn shell(cfg: &Config) -> String {
-    let spec = low_core::shell::ShellSpec::resolve(&cfg.shell);
-    shell_line(&spec, spec.version().as_deref())
-}
-
-fn shell_line(spec: &low_core::shell::ShellSpec, version: Option<&str>) -> String {
-    let info = spec.info();
-    let mut out = format!("shell: {}", spec.name());
-    if let Some(v) = version {
-        out.push_str(&format!(" {v}"));
-    }
-    out.push_str(&format!(" · {}\n", info.path));
-    if let Some(m) = spec.missing {
-        let chosen = serde_json::to_value(m)
-            .ok()
-            .and_then(|v| v.as_str().map(String::from))
-            .unwrap_or_default();
-        out.push_str(&format!(
-            "  [shell] windows = \"{chosen}\" was not found; set [shell] path to where it is\n"
-        ));
-    }
-    out
-}
-
 /// `sandbox: seatbelt · verified (14 probes) · network off`, each failing probe, and what
 /// to do.
 async fn sandbox(paths: &Paths, cfg: &Config) -> String {
@@ -74,8 +48,6 @@ async fn sandbox(paths: &Paths, cfg: &Config) -> String {
         out.push_str(" · off in config.toml ([sandbox] enabled = false)");
     }
     out.push('\n');
-    // How the attached-file readers are held (checks once: at most one short process).
-    out.push_str(&format!("readers: {}\n", low_attach::jail::describe()));
     if let Some(d) = &s.detail {
         out.push_str(&format!("  {d}\n"));
     }
@@ -344,6 +316,7 @@ mod tests {
     #[test]
     fn the_shell_line_names_the_shell_its_version_and_a_choice_not_found() {
         use low_core::config::ShellConfig;
+        use low_core::diagnostics::shell_line;
         use low_core::shell::{ShellSpec, detect::FakeEnv};
         use low_types::ShellChoice;
         let mac =
