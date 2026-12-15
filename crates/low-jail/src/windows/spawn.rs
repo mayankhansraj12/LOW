@@ -196,7 +196,11 @@ pub fn spawn(o: &Options<'_>) -> std::io::Result<Child> {
         )
     };
     let started = if ok == 0 {
-        Err(std::io::Error::last_os_error())
+        let e = std::io::Error::last_os_error();
+        Err(std::io::Error::new(
+            e.kind(),
+            format!("CreateProcessW: {e}"),
+        ))
     } else {
         Ok(())
     };
@@ -223,6 +227,7 @@ pub fn spawn(o: &Options<'_>) -> std::io::Result<Child> {
     // SAFETY: the suspended main thread's handle.
     if unsafe { ResumeThread(thread.as_raw_handle() as HANDLE) } == u32::MAX {
         let e = std::io::Error::last_os_error();
+        let e = std::io::Error::new(e.kind(), format!("ResumeThread: {e}"));
         let _ = process.kill(1);
         return Err(e);
     }

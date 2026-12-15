@@ -205,8 +205,11 @@ pub fn spawn(container: &Container, r: &Request<'_>) -> std::io::Result<Jailed> 
         acl::grant(r.work, &container.sid, Access::Modify)
             .map_err(|e| context("granting the reader its folder", r.work, e))?,
     ];
-    let job = Job::new()?;
-    limit(&job)?;
+    let named = |what: &'static str| {
+        move |e: std::io::Error| std::io::Error::new(e.kind(), format!("{what}: {e}"))
+    };
+    let job = Job::new().map_err(named("making its job"))?;
+    limit(&job).map_err(named("limiting its job"))?;
     let child = spawn::spawn(&spawn::Options {
         exe: r.exe,
         args: r.args,
@@ -215,7 +218,8 @@ pub fn spawn(container: &Container, r: &Request<'_>) -> std::io::Result<Jailed> 
         container: Some(&container.sid),
         no_children: true,
         job: Some(&job),
-    })?;
+    })
+    .map_err(named("starting it"))?;
     Ok(Jailed {
         process: child.process,
         pipes: Some(child.pipes),

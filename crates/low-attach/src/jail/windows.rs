@@ -116,7 +116,21 @@ pub(super) async fn talk(
         (super::LOCK_ENV.into(), PART.into()),
     ];
     // What the OS needs to start a process (names are one variable whatever their case).
-    for keep in ["SystemRoot", "windir"] {
+    // Starting one in an AppContainer also builds the container's own folders from the
+    // profile's paths, and fails ("could not find the environment option", 203) without
+    // them; they are paths only, and the container cannot use them to reach the profile.
+    for keep in [
+        "SystemRoot",
+        "windir",
+        "SystemDrive",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "ProgramData",
+        "ALLUSERSPROFILE",
+        "TEMP",
+        "TMP",
+    ] {
         if let Some(v) = std::env::var_os(keep) {
             env.push((keep.into(), v));
         }
