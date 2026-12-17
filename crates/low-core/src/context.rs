@@ -576,9 +576,7 @@ impl ContextEngine {
                 }
             };
             let path = self.spill_dir.join(format!("{seq:04}-{tool}.txt"));
-            let saved = std::fs::create_dir_all(&self.spill_dir)
-                .and_then(|_| std::fs::write(&path, &out.text))
-                .is_ok();
+            let saved = write_spill(&self.spill_dir, &path, &out.text).is_ok();
             let budget = (cap as f32 * ratio) as usize;
             let (head_share, tail_share) = if tool == "bash" {
                 (0.4, 0.6)
@@ -880,6 +878,30 @@ impl ContextEngine {
     }
 }
 
+/// Write a spill file as a new file. The session's folder may be written by commands (on
+/// Linux, or with the sandbox off), and LOW writes here outside the sandbox: a link a
+/// command put at the file's path is removed, never written through, and a spill folder
+/// that is a link is refused.
+fn write_spill(dir: &std::path::Path, path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir)?;
+    if std::fs::symlink_metadata(dir)?.file_type().is_symlink() {
+        return Err(std::io::Error::other("the spill folder is a symbolic link"));
+    }
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW);
+    }
+    o.open(path)?.write_all(text.as_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -996,6 +1018,56 @@ mod tests {
         // What comes after the batch takes the next number.
         let d = e.admit("bash", "c9", &ToolOutput::ok(big));
         assert_eq!(name(&d.spilled).as_deref(), Some("0004-bash.txt"));
+    }
+
+    /// A link a command put where a spill file goes is replaced, never written through;
+    /// a spill folder that is a link gets nothing, and the result says it was not saved.
+    #[cfg(unix)]
+    #[test]
+    fn a_spill_never_writes_through_a_link() {
+        let d = std::env::temp_dir().join(format!(
+            "low-ctx-spill-link-{}-{}",
+            std::process::id(),
+            fastrand::u32(..)
+        ));
+        let spill = d.join("session/spill");
+        std::fs::create_dir_all(&spill).unwrap();
+        let outside = d.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let target = outside.join("victim.txt");
+        std::fs::write(&target, "keep\n").unwrap();
+        std::os::unix::fs::symlink(&target, spill.join("0001-bash.txt")).unwrap();
+        let policy =
+            ContextPolicy::new(true, 65_536, 8192, 118.0, &ContextConfig::default(), false);
+        let mut e = ContextEngine::new(
+            policy,
+            "You are low.",
+            Vec::new(),
+            Default::default(),
+            spill.clone(),
+        );
+        let big: String = (0..5000).map(|i| format!("output line {i}\n")).collect();
+        let a = e.admit("bash", "c1", &ToolOutput::ok(big.clone()));
+        let path = a.spilled.expect("spilled");
+        assert_eq!(path, spill.join("0001-bash.txt"));
+        assert!(!std::fs::symlink_metadata(&path).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), big);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep\n");
+
+        // The spill folder itself swapped for a link to the folder outside.
+        std::fs::remove_dir_all(&spill).unwrap();
+        std::os::unix::fs::symlink(&outside, &spill).unwrap();
+        let b = e.admit("bash", "c2", &ToolOutput::ok(big));
+        assert_eq!(b.spilled, None);
+        let ContentBlock::ToolResult { content, .. } = &b.block else {
+            panic!()
+        };
+        let ResultPart::Text { text } = &content[0] else {
+            panic!()
+        };
+        assert!(text.contains("could not be saved"), "{text}");
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
