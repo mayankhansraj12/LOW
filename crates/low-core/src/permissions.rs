@@ -172,6 +172,9 @@ pub const AUTO_NEEDS: &str =
 /// Why Allow everything cannot be chosen.
 pub const ALLOW_ALL_NEEDS: &str = "Allow everything needs its confirmation in this project first (the mode picker asks), or --dangerously-allow-all";
 
+/// Why a chat whose default mode is Allow everything starts in Ask.
+pub const ALLOW_ALL_DEFAULT_UNCONFIRMED: &str = "Allow everything is your default mode, but it was not confirmed in this folder: this chat starts in Ask. Choose Allow everything in the mode picker to confirm it here.";
+
 /// Why a headless run cannot start in Allow everything.
 pub const ALLOW_ALL_HEADLESS: &str =
     "a run without a person to confirm Allow everything needs --dangerously-allow-all";

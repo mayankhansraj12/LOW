@@ -851,9 +851,8 @@ impl Default for ContextConfig {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PermissionsConfig {
-    /// Never `allow-all`: Allow everything is chosen per session, after its confirmation
-    /// in the project (plan 3.1.3), so a config that names it does not read.
-    #[serde(deserialize_with = "default_mode")]
+    /// `allow-all` applies only in a folder where Allow everything was confirmed (the
+    /// mode picker asks, once per folder); elsewhere a chat starts in Ask, and says why.
     pub default_mode: PermissionMode,
     pub allow: Vec<String>,
     pub ask: Vec<String>,
@@ -862,10 +861,6 @@ pub struct PermissionsConfig {
     pub add_dirs: Vec<PathBuf>,
 }
 
-/// Why `permissions.default_mode = "allow-all"` is refused.
-pub const ALLOW_ALL_NOT_DEFAULT: &str = "`allow-all` cannot be the default mode: Allow everything is chosen in a session, after its confirmation in the project, and lasts only for that session";
-
-/// `permissions.default_mode`: any mode but `allow-all`.
 /// `[providers.<id>]`, a built-in id's `type` taken from its id when it is left out.
 fn providers<'de, D: Deserializer<'de>>(
     d: D,
@@ -888,14 +883,6 @@ fn providers<'de, D: Deserializer<'de>>(
             Ok((id, p))
         })
         .collect()
-}
-
-fn default_mode<'de, D: Deserializer<'de>>(d: D) -> Result<PermissionMode, D::Error> {
-    let mode = PermissionMode::deserialize(d)?;
-    if mode == PermissionMode::AllowAll {
-        return Err(serde::de::Error::custom(ALLOW_ALL_NOT_DEFAULT));
-    }
-    Ok(mode)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1404,11 +1391,12 @@ top_k = 20
         assert_eq!(c.permissions.default_mode, PermissionMode::Ask);
     }
 
+    /// `allow-all` reads; where it applies is the session's choice (`wiring`).
     #[test]
-    fn allow_all_is_never_a_default_mode() {
+    fn allow_all_can_be_the_default_mode() {
         let text = "[permissions]\ndefault_mode = \"allow-all\"\n";
-        let err = toml::from_str::<Config>(text).unwrap_err().to_string();
-        assert!(err.contains("cannot be the default mode"), "{err}");
+        let c: Config = toml::from_str(text).unwrap();
+        assert_eq!(c.permissions.default_mode, PermissionMode::AllowAll);
         let c: Config = toml::from_str("[permissions]\ndefault_mode = \"auto\"\n").unwrap();
         assert_eq!(c.permissions.default_mode, PermissionMode::Auto);
     }

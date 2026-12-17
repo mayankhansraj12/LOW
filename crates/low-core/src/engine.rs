@@ -599,6 +599,9 @@ struct Engine {
     _lock: Option<crate::session::lock::SessionLock>,
     /// Another process has this session open, so nothing here is saved.
     lock_notice: Option<String>,
+    /// Why the chat is not in its default mode, Allow everything: told to the first
+    /// window that attaches.
+    mode_notice: Option<String>,
     logged_changes: usize,
     /// (user item, number of file changes before it) for rewind.
     checkpoints: Vec<(low_types::ItemId, usize)>,
@@ -1053,6 +1056,16 @@ impl Engine {
         );
         perms.sandboxed = matches!(sandbox, crate::sandbox::Session::Wrapped(_));
         perms.always_ask_to_leave = cfg.config.sandbox.always_ask_to_leave;
+        let default_mode = cfg
+            .profile
+            .info
+            .default_mode
+            .unwrap_or(cfg.config.permissions.default_mode);
+        let mode_notice = (extras.child.is_none()
+            && default_mode == PermissionMode::AllowAll
+            && cfg.mode != PermissionMode::AllowAll
+            && !cfg.allow_all_acked.get())
+        .then(|| crate::permissions::ALLOW_ALL_DEFAULT_UNCONFIRMED.to_string());
         let proxy = sandbox.proxy();
         // A sub-agent's commands are checkpointed with its parent's session.
         let checkpoint = match extras.child.as_ref().and_then(|c| c.checkpoint.clone()) {
@@ -1218,6 +1231,7 @@ impl Engine {
             draft,
             _lock: lock,
             lock_notice,
+            mode_notice,
             logged_changes: 0,
             checkpoints: Vec::new(),
             title_logged: false,
@@ -1816,6 +1830,13 @@ impl Engine {
             let _ = etx.send(Event::Notice {
                 level: Level::Warn,
                 text: text.clone(),
+            });
+        }
+        // The first window is told why the default Allow everything did not apply.
+        if let Some(text) = self.mode_notice.take() {
+            let _ = etx.send(Event::Notice {
+                level: Level::Info,
+                text,
             });
         }
         if tx.send((self.snapshot(), erx)).is_ok() {

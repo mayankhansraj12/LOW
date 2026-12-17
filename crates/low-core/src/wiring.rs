@@ -623,7 +623,7 @@ pub fn engine_config(
     // command line or by the app wins over both.
     let resumed = resume.as_ref().and_then(|r| r.profile.as_deref());
     let profile = session_profile(opts.profile.as_deref(), resumed, &config, paths);
-    let mode = opts
+    let mut mode = opts
         .mode
         .or(profile.info.default_mode)
         .unwrap_or(config.permissions.default_mode);
@@ -639,6 +639,14 @@ pub fn engine_config(
             .clone()
             .unwrap_or_else(|| crate::acks::Acked::of(paths, &opts.cwd))
     };
+    // A default of Allow everything holds only where it was confirmed (and a headless
+    // run has the flag); elsewhere the chat starts in Ask, and the engine says why.
+    if opts.mode.is_none()
+        && mode == PermissionMode::AllowAll
+        && (!allow_all_acked.get() || (opts.headless && !opts.allow_all))
+    {
+        mode = PermissionMode::Ask;
+    }
     if mode == PermissionMode::AllowAll {
         if opts.headless && !opts.allow_all {
             bail!("{}", crate::permissions::ALLOW_ALL_HEADLESS);
@@ -917,6 +925,54 @@ mod tests {
         let ec = engine_config(&hosted, &cfg, &paths, &mock_target(), None).unwrap();
         shared.set(false);
         assert!(!ec.allow_all_acked.get(), "one flag");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// `default_mode = "allow-all"` holds in a folder where Allow everything was
+    /// confirmed, and for a headless run only with the flag; elsewhere the chat starts in
+    /// Ask. A resumed chat follows the same rule.
+    #[test]
+    fn a_default_of_allow_everything_holds_only_where_it_was_confirmed() {
+        let home = std::env::temp_dir().join(format!("low-wiring-default-{}", fastrand::u32(..)));
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::from_env(
+            |k| (k == "LOW_HOME").then(|| home.join("low")),
+            Some(home.clone()),
+        );
+        let mut cfg = Config::default();
+        cfg.permissions.default_mode = PermissionMode::AllowAll;
+        let opts = SessionOptions::new(dir.clone());
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::Ask, "not confirmed here");
+        crate::acks::Acks::load(&paths).ack(&dir).unwrap();
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::AllowAll, "confirmed here");
+        let headless = SessionOptions {
+            headless: true,
+            ..opts.clone()
+        };
+        let ec = engine_config(&headless, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::Ask, "headless without the flag");
+        // Another folder of the same config is not confirmed.
+        let other = home.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let ec = engine_config(
+            &SessionOptions::new(other),
+            &cfg,
+            &paths,
+            &mock_target(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(ec.mode, PermissionMode::Ask);
+        // A mode asked for on the command line is not a default: it still needs it.
+        crate::acks::Acks::load(&paths).forget_all().unwrap();
+        let asked = SessionOptions {
+            mode: Some(PermissionMode::AllowAll),
+            ..opts
+        };
+        assert!(engine_config(&asked, &cfg, &paths, &mock_target(), None).is_err());
         let _ = std::fs::remove_dir_all(&home);
     }
 

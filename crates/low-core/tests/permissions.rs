@@ -1736,6 +1736,43 @@ async fn a_resumed_session_is_in_the_default_mode() {
     )
     .unwrap();
     assert_eq!(ec.mode, PermissionMode::Ask);
+    // With Allow everything as the default mode, the resumed chat is in it where it was
+    // confirmed, and in Ask elsewhere.
+    let mut all = Config::default();
+    all.permissions.default_mode = PermissionMode::AllowAll;
+    let loaded = low_core::session::load(&log).unwrap();
+    let ec =
+        low_core::wiring::engine_config(&opts, &all, &paths, &mock_target(), Some(loaded)).unwrap();
+    assert_eq!(ec.mode, PermissionMode::AllowAll);
+    low_core::acks::Acks::load(&paths).forget_all().unwrap();
+    let loaded = low_core::session::load(&log).unwrap();
+    let ec =
+        low_core::wiring::engine_config(&opts, &all, &paths, &mock_target(), Some(loaded)).unwrap();
+    assert_eq!(ec.mode, PermissionMode::Ask);
+}
+
+/// A chat whose default mode, Allow everything, was not confirmed in its folder starts in
+/// Ask and says why, once, to the first window.
+#[tokio::test]
+async fn a_default_of_allow_everything_not_confirmed_here_says_why() {
+    let dir = tmp("default-all");
+    let mock = Arc::new(MockProvider::new([MockReply::text("hi")]));
+    let mut cfg = config(mock, &dir, PermissionMode::Ask);
+    cfg.config.permissions.default_mode = PermissionMode::AllowAll;
+    let handle = engine::spawn(cfg);
+    let (snap, mut rx) = handle.attach().await.unwrap();
+    assert_eq!(snap.mode, PermissionMode::Ask);
+    let first = rx.recv().await.unwrap();
+    assert!(
+        matches!(&first, Event::Notice { text, .. }
+            if text == low_core::permissions::ALLOW_ALL_DEFAULT_UNCONFIRMED),
+        "{first:?}"
+    );
+    // The next window is not told again.
+    let (_snap, mut rx2) = handle.attach().await.unwrap();
+    let events = turn(&handle, &mut rx2, "hello", |r| panic!("asked: {r:?}")).await;
+    assert!(notices(&events).is_empty(), "{events:?}");
+    handle.send(Op::Shutdown);
 }
 
 #[tokio::test]
