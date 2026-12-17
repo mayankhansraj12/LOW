@@ -27,6 +27,17 @@ project inside an `add_dirs` folder): a folder moved away could be replaced by a
 a forged `procs.json` or hook in it. Files and folders inside them are created, renamed
 and deleted as usual. On Linux this differs ([below](#linux-bubblewrap-then-landlock)).
 
+What LOW itself writes or reads there, outside the sandbox, never goes through a link a
+command put in place:
+
+- a long output's spill file is written as a new file: what is at its path is removed
+  first, and a `spill/` that is a link gets nothing;
+- a background command's log is read for "Show output" only as a plain file in the
+  session's folder, reached through no link;
+- a rewind or a revert puts nothing back through a folder that a command replaced with a
+  symbolic link (in the project or an `add_dirs` folder): the file is not restored, and
+  the rewind dialog and the notice say "a folder on its way is a symbolic link now".
+
 It cannot read:
 
 - `~/.ssh`, `~/.aws`, `~/.azure`, `~/.gnupg`, `~/.config/gcloud`, `~/.config/gh`,
@@ -112,7 +123,8 @@ Settings has now. The LOW app, the Mac app and the terminal say it in the same w
   app hides the chip in a window narrower than 640; the Mac window is never that narrow.
 - **The Allow everything confirmation**: with the sandbox on, "Sandbox on: commands start
   inside it and can write only inside this project and cannot use the network. One the
-  sandbox stops may run again outside it without asking." (with the allowlist: "and reach
+  sandbox stops may run again outside it without asking, unless it reads credentials, runs
+  as administrator or runs what LOW cannot read." (with the allowlist: "and reach
   only the allowed domains"; with `always_ask_to_leave`: "Leaving the sandbox still
   asks."). Otherwise a warning: "Sandbox off: commands can change anything you can", "No
   sandbox on this computer: …", or "Sandbox check failed: commands are refused until it

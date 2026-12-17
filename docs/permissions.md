@@ -455,7 +455,9 @@ it is answered at once.
 `low settings set permissions.default_mode allow-all`) makes new and resumed chats start in
 it, but only in a folder where Allow everything was confirmed. A project's
 `.low/settings.toml` or `.low/settings.local.toml` cannot set it: the file is refused with a
-message naming it ([trust.md](trust.md)). The confirmation is still per folder. Elsewhere a chat starts in Ask, and says so once: "Allow everything is your default
+message naming it ([trust.md](trust.md)), and the terminal's Settings, with a project's
+file in scope, marks the Allow everything card "not available here". The confirmation is
+still per folder. Elsewhere a chat starts in Ask, and says so once: "Allow everything is your default
 mode, but it was not confirmed in this folder: this chat starts in Ask." A headless run
 starts in it only with `--dangerously-allow-all`.
 
