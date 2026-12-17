@@ -1,6 +1,8 @@
 #!/bin/bash
 # Build LOW.app and check it the way CI does: Info.plist parses, the signature verifies,
-# and the app's self-test passes in a real window (it opens one for a few seconds).
+# and the app's self-test passes in a real window (it opens one for a few seconds). The
+# window opens only with LOW_UI_TESTS=1 or on CI (where CI is set); otherwise the
+# self-test is skipped and the script says so.
 #
 #   scripts/smoke-mac.sh                  cargo xtask bundle-mac, then test dist/LOW.app
 #   scripts/smoke-mac.sh --release        other flags go to bundle-mac (--universal, --sign ID, ...)
@@ -24,7 +26,7 @@ while [ $# -gt 0 ]; do
         --app) app="${2:?--app needs a path}"; shift 2 ;;
         --dmg) dmg="${2:?--dmg needs a path}"; shift 2 ;;
         --host) host=1; shift ;;
-        -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) bundle_args+=("$1"); shift ;;
     esac
 done
@@ -74,6 +76,11 @@ run_self_test() {
     fi
 }
 
+if [ "${LOW_UI_TESTS:-}" != 1 ] && [ -z "${CI:-}" ]; then
+    echo "smoke: skipped the self-test: it opens a window on this screen (LOW_UI_TESTS=1 runs it)"
+    echo "smoke: passed"
+    exit 0
+fi
 run_self_test --self-test --demo
 if [ "$host" = 1 ]; then
     run_self_test --self-test
