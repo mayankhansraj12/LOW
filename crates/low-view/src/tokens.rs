@@ -1725,7 +1725,7 @@ mod tests {
         let p = Palette::resolve(&theme::high_contrast());
         let json = serde_json::to_value(&p).unwrap();
         assert_eq!(json["base"]["text_muted"], "#d2d2d2");
-        assert_eq!(json["user_bubble"], "#2d2d0e");
+        assert_eq!(json["user_bubble"], "#22242d");
         assert_eq!(json["hover"]["color"], "#ffffff");
         assert_eq!(json["hover"]["alpha"], 0.12);
         assert_eq!(json["high_contrast"], true);

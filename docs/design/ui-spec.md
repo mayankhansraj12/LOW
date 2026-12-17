@@ -171,19 +171,19 @@ Values of the built-in themes:
 | `text` | `#e4e4ec` | `#15151f` | `#ffffff` | `#ffffff` |
 | `text_muted` | `#9c9cb0` | `#5c5c70` | `#d2d2d2` | `#a0a0a0` |
 | `accent` | `#8f9dff` | `#3340c2` | `#00e5ff` | `#ffffff` |
-| `user` | `#a9b4ff` | `#3340c2` | `#ffff00` | `#ffffff` |
+| `user` | `#a9b4ff` | `#3340c2` | `#a9b4ff` | `#ffffff` |
 | `assistant` | `#e4e4ec` | `#15151f` | `#ffffff` | `#ffffff` |
 | `thinking` | `#8d8da1` | `#6a6a7e` | `#bdbdbd` | `#a0a0a0` |
-| `tool` | `#a8a8bc` | `#55556a` | `#ffb000` | `#ffffff` |
+| `tool` | `#a8a8bc` | `#55556a` | `#d4c6ff` | `#ffffff` |
 | `success` | `#7cc39a` | `#1f7a4a` | `#00ff6a` | `#ffffff` |
-| `warning` | `#d6b06c` | `#8a5a0a` | `#ffd000` | `#ffffff` |
+| `warning` | `#e6b48c` | `#8a5826` | `#ffb866` | `#ffffff` |
 | `error` | `#e58f95` | `#b83a44` | `#ff9090` | `#ffffff` |
 | `selection` | `#2a2d4a` | `#dfe3ff` | `#303060` | `#404040` |
 | `code` | `#c3c6d8` | `#33384d` | `#e0e0ff` | `#ffffff` |
 | `diff_add` | `#7cc39a` | `#1f7a4a` | `#00ff6a` | `#ffffff` |
 | `diff_del` | `#e58f95` | `#b83a44` | `#ff9090` | `#a0a0a0` |
 | `meter_ok` | `#8f9dff` | `#3340c2` | `#00e5ff` | `#ffffff` |
-| `meter_warn` | `#d6b06c` | `#8a5a0a` | `#ffd000` | `#ffffff` |
+| `meter_warn` | `#e6b48c` | `#8a5826` | `#ffb866` | `#ffffff` |
 | `meter_crit` | `#e58f95` | `#b83a44` | `#ff9090` | `#ffffff` |
 
 **Ink, paper and one light.** `low-dark` and `low-light` come from the brand's ink
@@ -250,7 +250,7 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 |---|---|---|---|---|
 | `sidebar` | `#0e0e13` | `#f6f6f6` | `#000000` | `#000000` |
 | `overlay` | `#262630` | `#ffffff` | `#1e1e1e` | `#1f1f1f` |
-| `user_bubble` | `#2b2c3e` | `#e1e2f2` | `#2d2d0e` | `#2e2e2e` |
+| `user_bubble` | `#2b2c3e` | `#e1e2f2` | `#22242d` | `#2e2e2e` |
 | `border_subtle` | `#21212c` | `#ececf1` | `#ffffff` | `#404040` |
 | `border_strong` | `#6a6a76` | `#85858e` | `#ffffff` | `#a9a9a9` |
 | `text_strong` | `#f4f4f7` | `#08080c` | `#ffffff` | `#ffffff` |
@@ -261,7 +261,7 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 | `on_error` | `#201415` | `#ffffff` | `#241414` | `#242424` |
 | `quiet` | `#858596` | `#6c6c7e` | `#d2d2d2` | `#858585` |
 | `error_quiet` | `#c196a3` | `#8a4b5a` | `#ff9090` | `#d0d0d0` |
-| `warning_quiet` | `#b9a68e` | `#735b3d` | `#ffd000` | `#d0d0d0` |
+| `warning_quiet` | `#c1a89e` | `#735a4b` | `#ffb866` | `#d0d0d0` |
 | `success_quiet` | `#8cb0a5` | `#3e6b5d` | `#00ff6a` | `#d0d0d0` |
 | `diff_add_quiet` | `#8ab1a4` | `#3a6d5b` | `#00ff6a` | `#d4d4d4` |
 | `diff_del_quiet` | `#c495a1` | `#8f4958` | `#ff9090` | `#a0a0a0` |
@@ -344,16 +344,16 @@ Unknown keys in `[app]` are an error naming the key, as for `[colors]`. Layers c
 overridden. `docs/themes.md` gains this table and the `high_contrast` flag (W0).
 
 **Syntax colours.** Highlighted code uses seven classes, each mapped to a base role in
-`[syntax]`: keyword `accent`, string `success`, number `warning`, type `tool`, function
+`[syntax]`: keyword `accent`, string `success`, number and type `tool`, function
 `user`, comment `thinking` (italic), punctuation `text_muted`; everything else `code`.
 
 **Chart colours.** Each built-in theme has its own five series colours and `other`, the
 series that gathers the rest (`[chart.themes.<name>]`): the lit ink first, then magenta,
-yellow, aqua and orange, never a status colour, checked with the dataviz palette validator
-for colour-blind and normal vision between neighbours (stacks only touch neighbours), the
-lightness band and chroma of their mode, and contrast; tokens.toml has the figures. On the
-light theme slots 2 to 5 are below 3:1 on white, so a chart is never the only place a
-number is (the tooltip names every series; the table has them). `mono` is one grey ramp,
+violet, aqua and orange, never a status colour and never yellow, checked with the dataviz
+palette validator for colour-blind and normal vision between neighbours (stacks only touch
+neighbours), the lightness band and chroma of their mode, and contrast; tokens.toml has the
+figures. On the light theme slots 2, 4 and 5 are below 3:1 on white, so a chart is never
+the only place a number is (the tooltip names every series; the table has them). `mono` is one grey ramp,
 told apart by the legend's order and the 2 pt gaps. A custom theme colours charts with the
 roles of `[chart] series` (`accent`, `success`, `warning`, `error`, `code`) and `other`
 (`border_strong`).
@@ -402,7 +402,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `thinking` #8d8da1 | 5.7 | 5.3 | 5.9 | 4.6 |
 | `tool` #a8a8bc | 8.0 | 7.4 | 8.2 | 6.4 |
 | `success` #7cc39a | 9.0 | 8.3 | 9.3 | 7.2 |
-| `warning` #d6b06c | 9.1 | 8.5 | 9.4 | 7.3 |
+| `warning` #e6b48c | 10.0 | 9.3 | 10.3 | 8.0 |
 | `error` #e58f95 | 7.7 | 7.1 | 8.0 | 6.2 |
 | `code` #c3c6d8 | 11.0 | 10.2 | 11.4 | 8.8 |
 
@@ -438,7 +438,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `border_strong` on `background` | 3.5 |
 | `border_strong` on `surface` | 3.2 |
 | `border` on `background` | 1.4 |
-| `warning` glyph on `sidebar` | 9.4 |
+| `warning` glyph on `sidebar` | 10.3 |
 | `error` glyph on `sidebar` | 8.0 |
 | `error_quiet` glyph on `background` | 7.2 |
 | `diff_add` marker on added line | 6.9 |
@@ -458,7 +458,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `thinking` #6a6a7e | 5.3 | 4.8 | 4.9 | 5.3 |
 | `tool` #55556a | 7.3 | 6.6 | 6.7 | 7.3 |
 | `success` #1f7a4a | 5.3 | 4.9 | 4.9 | 5.3 |
-| `warning` #8a5a0a | 5.9 | 5.4 | 5.5 | 5.9 |
+| `warning` #8a5826 | 6.0 | 5.5 | 5.5 | 6.0 |
 | `error` #b83a44 | 5.6 | 5.1 | 5.2 | 5.6 |
 | `code` #33384d | 11.6 | 10.5 | 10.7 | 11.6 |
 
@@ -510,17 +510,17 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `text_strong` #ffffff | 21.0 | 19.0 | 21.0 | 16.7 |
 | `text_muted` #d2d2d2 | 13.9 | 12.6 | 13.9 | 11.0 |
 | `accent` #00e5ff | 13.7 | 12.4 | 13.7 | 10.8 |
-| `user` #ffff00 | 19.6 | 17.7 | 19.6 | 15.5 |
+| `user` #a9b4ff | 10.7 | 9.7 | 10.7 | 8.5 |
 | `thinking` #bdbdbd | 11.2 | 10.1 | 11.2 | 8.9 |
-| `tool` #ffb000 | 11.5 | 10.4 | 11.5 | 9.1 |
+| `tool` #d4c6ff | 13.3 | 12.1 | 13.3 | 10.6 |
 | `success` #00ff6a | 15.5 | 14.1 | 15.5 | 12.3 |
-| `warning` #ffd000 | 14.3 | 12.9 | 14.3 | 11.3 |
+| `warning` #ffb866 | 12.3 | 11.1 | 12.3 | 9.8 |
 | `error` #ff9090 | 9.6 | 8.7 | 9.6 | 7.7 |
 | `code` #e0e0ff | 16.3 | 14.7 | 16.3 | 12.9 |
 
 | Pair | Ratio |
 |---|---|
-| `text` on `user_bubble` | 14.1 |
+| `text` on `user_bubble` | 15.5 |
 | `text` on selected sidebar row | 14.5 |
 | `text_muted` on selected sidebar row | 9.6 |
 | `text_muted` on hovered `overlay` row | 7.6 |
@@ -531,7 +531,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `on_primary` on `primary` | 21.0 |
 | `code` on added line (`surface`) | 8.2 |
 | `code` on removed line (`surface`) | 9.4 |
-| `text` on `warning_soft` (`surface`) | 10.6 |
+| `text` on `warning_soft` (`surface`) | 11.2 |
 | `text` on `error_soft` (`background`) | 14.4 |
 | `text` on `accent_soft` (`surface`) | 11.0 |
 | `text` on `selection` | 12.2 |
@@ -550,7 +550,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `border_strong` on `background` | 21.0 |
 | `border_strong` on `surface` | 19.0 |
 | `border` on `background` | 21.0 |
-| `warning` glyph on `sidebar` | 14.3 |
+| `warning` glyph on `sidebar` | 12.3 |
 | `error` glyph on `sidebar` | 9.6 |
 | `error_quiet` glyph on `background` | 9.6 |
 | `diff_add` marker on added line | 7.8 |
