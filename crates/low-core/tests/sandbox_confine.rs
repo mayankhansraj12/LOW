@@ -230,7 +230,7 @@ async fn tool_caches_go_to_the_project_s_cache_and_home_stays_closed() {
     else {
         return;
     };
-    let cache = low_types::fs::canonicalize(&sandbox::command_cache(&f.paths, &f.project)).unwrap();
+    let cache = low_types::fs::canonicalize(sandbox::command_cache(&f.paths, &f.project)).unwrap();
     let (_, out) = run(&f, "echo \"$CLANG_MODULE_CACHE_PATH|$GOCACHE\"").await;
     if std::env::var_os("CLANG_MODULE_CACHE_PATH").is_none() {
         assert!(
