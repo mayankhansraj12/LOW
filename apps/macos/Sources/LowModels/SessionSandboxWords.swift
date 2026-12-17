@@ -32,7 +32,8 @@ public enum SessionSandboxWords {
         "Commands are refused: the sandbox check failed. Turn the sandbox off in Settings › "
         + "Permissions, or see low doctor."
     public static let tipLeave =
-        "A command the sandbox stops may run again outside it without asking."
+        "A command the sandbox stops may run again outside it without asking, unless it reads "
+        + "credentials, runs as administrator or runs what LOW cannot read."
     public static let tipLeaveAsks = "A command that leaves the sandbox asks first."
     public static let tipNewSessions =
         "Settings have changed since this session opened; the change applies to new sessions."
@@ -43,7 +44,8 @@ public enum SessionSandboxWords {
     public static let allowAllNetOff = " and cannot use the network"
     public static let allowAllNetAllowlist = " and reach only the allowed domains"
     public static let allowAllLeave =
-        "One the sandbox stops may run again outside it without asking."
+        "One the sandbox stops may run again outside it without asking, unless it reads "
+        + "credentials, runs as administrator or runs what LOW cannot read."
     public static let allowAllLeaveAsks = "Leaving the sandbox still asks."
     public static let allowAllChecking =
         "Sandbox being checked: commands wait for the check, then start inside it."

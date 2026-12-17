@@ -106,7 +106,10 @@ struct SessionSandboxTests {
         #expect(W.tip(on(.on), mode: .ask, now: nil).hasSuffix("and may use the network."))
         #expect(
             W.tip(s, mode: .allowAll, now: nil)
-                .hasSuffix(" A command the sandbox stops may run again outside it without asking."))
+                .hasSuffix(
+                    " A command the sandbox stops may run again outside it without asking, unless "
+                        + "it reads credentials, runs as administrator or runs what LOW cannot "
+                        + "read."))
         var asks = s
         asks.alwaysAskToLeave = true
         #expect(
@@ -146,7 +149,8 @@ struct SessionSandboxTests {
                 == .shield(
                     "Sandbox on: commands start inside it and can write only inside this "
                         + "project and cannot use the network. One the sandbox stops may run "
-                        + "again outside it without asking."))
+                        + "again outside it without asking, unless it reads credentials, runs as "
+                        + "administrator or runs what LOW cannot read."))
         guard case .shield(let allow) = W.allowAllLine(on(.allowlist)) else {
             Issue.record("shield")
             return
