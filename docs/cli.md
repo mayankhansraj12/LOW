@@ -66,7 +66,7 @@ These go before the command, or with no command at all:
 | `--show-thinking` | | off | `-p` | Prints the model's reasoning to stderr in `text` format. |
 | `--no-tools` | | off | `-p` | Plain chat: one request, no tools, no session. |
 | `--system` | `TEXT` | | `low`, `-p` | Extra system prompt text. |
-| `--max-tokens` | `N` | `8192` | `low`, `-p` | The most output tokens per model request. |
+| `--max-tokens` | `N` | `32000` for a Claude model on Anthropic's API, else `8192` | `low`, `-p` | The most output tokens per model request. Anthropic's API is given at most the model's own limit; the ChatGPT plan's route sends none. |
 | `--max-steps` | `N` | `[agent] max_steps` (200) | `low`, `-p` | The most model requests for one message. At the limit the model is asked once more, without running tools, what is done and what is not. |
 | `-h`, `--help` | | | all | Prints help. |
 | `-V`, `--version` | | | all | Prints `low` and its version. |

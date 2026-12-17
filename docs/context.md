@@ -120,8 +120,11 @@ the provider reports the request.
 ## Compaction
 
 When the conversation reaches 90% of the window (80% for cloud models), LOW compacts it.
-The window here is the model's own less the room kept for its answer; a cloud model's is
-counted as at most 200,000 tokens (`cloud_max_tokens`), whatever the model allows.
+The window here is the model's own less the room kept for its answer: the output budget
+(32,000 tokens for a Claude model, 8,192 for other cloud models, `--max-tokens` when
+given), at most a fifth of the window; a local model keeps at most 8,192. A cloud model's
+window is counted as at most 200,000 tokens (`cloud_max_tokens`), whatever the model
+allows.
 
 1. The model writes a summary of the conversation so far.
 2. A new epoch starts with your pinned notes, the summary, the todo list and the list of
