@@ -191,10 +191,22 @@ tools are allowed too ([permissions.md](permissions.md)).
 
 ## Leaving the sandbox
 
-With a cloud model, `bash` has an `outside_sandbox` field. A call that sets it asks you
-every time, in every mode and before any allow rule:
+With a cloud model, `bash` has an `outside_sandbox` field. A call that sets it asks you,
+before any allow rule:
 
 > runs outside the sandbox: it can write wherever you can and use the network
+
+- **Allow everything** runs it without asking: you confirmed that mode for the folder. What
+  cannot be undone and your own `ask` rules still ask there.
+- **Ask, Accept edits and Auto** ask, and offer **this pattern, for this session**: one
+  `bash-outside(…)` rule per part of the command (`bash-outside(npm install*)`), and the
+  exact command line too when the command is flagged. Commands that match then leave the
+  sandbox without asking until the session ends. The grant is never saved to the project,
+  and an ordinary `bash(…)` rule, in a config file or granted, never lets a command leave
+  the sandbox.
+- **Asked every time**, with only "once": in Plan mode, for a command that runs as
+  administrator, cannot be read or cannot be undone, and in every mode, Allow everything
+  included, with `[sandbox] always_ask_to_leave = true` ([config.md](config.md#sandbox)).
 
 A headless run denies it. When the sandbox is not in use, the field means nothing.
 

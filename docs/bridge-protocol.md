@@ -1425,7 +1425,7 @@ as the `server` event does (section 7.5a).
 | `suggested_rule` | string? | The rule "always" would add, e.g. `bash(cargo test*)` or `mcp(tracker:create_issue)`: the first of `rules`, for older clients. Left out for a risky call. |
 | `scopes` | `[ApprovalScope]`, left out when empty | The choices the card offers, in its order: `once` (`allow_once`), `rule` (`allow_session`: the `rules` for this session), `tool` (`allow_tool`: every call of the tool this session), `project` (`allow_project`: the `rules`, saved to `.low/settings.toml`). A risky call offers `once` only; a call without a rule offers no `rule` or `project`. Left out by an older host, and for plan approvals: once, session and project as before. |
 | `rules` | `[string]`, left out when empty | The rules `rule` and `project` grant, one per part of a compound command. |
-| `why` | string? | Why only `once` is offered, for the line under the card's header: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time". |
+| `why` | string? | Why the choices are few, for the line under the card's header: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time" (only `once`), or "For this session at most: runs outside the sandbox" (`once` and `rule`). |
 | `agent` | string? | A sub-agent asks (the `task` tool): its task's description, shown as "From the sub-agent: …" above the title. Left out for the session's own calls. |
 | `call` | string? | A sub-agent asks: the parent's `task` call of that sub-agent, so the client marks that row (and that node) as waiting without matching names. Left out for the session's own calls (section 9.10). |
 

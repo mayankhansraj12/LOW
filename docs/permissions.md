@@ -9,7 +9,8 @@ and [trust.md](trust.md).
 
 You choose a session's mode with `--mode` on the command line, `/mode` and Shift+Tab in the
 terminal, or the mode picker in the apps. `[permissions] default_mode` sets the mode new
-sessions start in (`ask` unless you change it).
+sessions start in (`ask` unless you change it). It may be `allow-all`; that applies only in a
+folder where Allow everything was confirmed ([below](#allow-everything)).
 
 ## The order
 
@@ -19,8 +20,11 @@ sessions start in (`ask` unless you change it).
    credential store (SSH keys)"; the OS sandbox, when it is on, also keeps commands from
    reading them, except under Landlock ([sandbox.md](sandbox.md)).
 2. **Your `deny` rules** refuse the call.
-3. **Leaving the sandbox** (`bash` with `outside_sandbox`, when the OS sandbox is on) asks,
-   every time.
+3. **Leaving the sandbox** (`bash` with `outside_sandbox`, when the OS sandbox is on) asks
+   in every mode but Allow everything, whatever your `allow` rules say; its pattern can be
+   allowed for the session ([below](#what-an-approval-grants)). With
+   `[sandbox] always_ask_to_leave = true` it asks every time, in every mode, Allow
+   everything included.
 4. **Your `ask` rules** ask, every time, whatever was allowed before.
 5. **Your `allow` rules**, and what you allowed in this session, let the call through.
 6. Otherwise the **mode** decides.
@@ -79,8 +83,16 @@ they also match with the program's name in lower case (`GIT push`). Only the pro
 changes: `git PUSH` is not `git push`. A part whose program is itself computed
 (`$(echo git) push`, `$g push`), git's own options before its command (`git -C app push`)
 and shell functions or aliases are not seen through; a deny list is a tripwire, and the OS
-sandbox is what contains a command. `allow` rules match only the command as written, so
-`bash(cargo build*)` does not allow `nice cargo build`.
+sandbox is what contains a command.
+
+`allow` rules match the command as written, and the same command without its transparent
+wrappers: `timeout` and its duration, `nice`, `time`, `nohup`, `stdbuf`, `command` (not
+`command -v`) and `env NAME=value`. These run the same program with the same arguments and
+rights, so `bash(cargo test*)` allows `timeout 120 cargo test` and `nice cargo test -p x`.
+Nothing else widens an allow rule: quoting (`'cargo' build`), a full path
+(`/usr/bin/cargo build`), `sudo`, `doas`, `xargs`, `exec`, `env`'s own options (`env -i`,
+`env -S`) and a variable that changes which program runs (`env PATH=… cargo build`) keep
+`bash(cargo build*)` from allowing the command.
 
 ### Credential stores
 
@@ -144,15 +156,42 @@ request also offers:
   `.low/settings.toml`, and allowed for this session at once.
 
 When no rule fits the request (a URL LOW cannot read a host from, a command whose first
-word is not plain text), "this pattern" is not offered.
+word is not plain text), "this pattern" is not offered. A command behind a transparent
+wrapper offers the wrapped command's pattern: `timeout 120 cargo test` offers
+`bash(cargo test*)`.
+
+Some requests offer **once, and this pattern for the session at most**: never every call
+of the tool, never the project. The line under the card's header starts "For this session
+at most":
+
+- a flagged command that can be undone (`chmod -R`, `rm -rf *`, a path outside the
+  project): this pattern is the exact command line, `bash-exact(chmod -R u+w build)`, with
+  the call's `cwd` when it names one. The same line runs again without asking; any other
+  line asks;
+- a read outside the project: its folder, such as `read(/srv/data/**)`, or the file itself
+  when the folder is the disk's root or holds your home folder;
+- an `.env` file: the file itself, such as `read(/work/app/.env)`;
+- leaving the sandbox: one `bash-outside(…)` rule per part of the command, such as
+  `bash-outside(npm install*)`, and the exact line when the command is also flagged. Commands
+  that match then leave the sandbox without asking for the rest of the session. These
+  rules are kept apart from the others: `bash(npm install*)` never lets a command leave the
+  sandbox, and `bash-outside(…)` in a config file does nothing.
+
+"For this project" on such a request (from an older client) allows it for the session, with
+a notice; nothing is saved.
 
 Some requests are **asked every time** and offer only "once". The line under the card's
 header says why:
 
-- a flagged command: "Asked every time: runs as administrator";
-- a read outside the project, unless an `allow` rule covers it, or of an `.env` file,
-  unless an `allow` rule names it;
-- leaving the sandbox: "Asked every time: runs outside the sandbox";
+- a flagged command LOW cannot see into or that runs with more rights: "Asked every time:
+  runs as administrator". The same goes for piping a download into a shell, a program named
+  by a substitution or a variable, an encoded script, `Invoke-Expression`, starting a
+  program out of LOW's sight, a credential store or a program that reads saved passwords,
+  the registry, Windows settings, tasks and services, and a command LOW cannot parse or that
+  nests substitutions too deep;
+- what cannot be undone ([below](#flagged-commands));
+- leaving the sandbox in Plan mode, for what is asked every time anyway, or with
+  `[sandbox] always_ask_to_leave = true`: "Asked every time: runs outside the sandbox";
 - your own `ask` rule: "Your rule `bash(git push*)` asks every time".
 
 Nothing you allow for the session lets these through without asking. An older client that
@@ -168,14 +207,18 @@ checked against the rules as they are now, so a rule you granted since the sub-a
 started answers it without asking. When several sub-agents run at once, "for this
 session" (or "every call of the tool, this session", or "for this project") also answers
 the other sub-agents' matching requests that already wait: they leave the queue at once.
-A request asked every time is still asked for each sub-agent ([agents.md](agents.md#approvals)).
+Sub-agents that ask the same thing (the same tool with the same command or target) while one
+of them waits share one request: you are asked once, and your answer, "once" or "deny"
+included, goes to each of them. A sub-agent that asks the same after you answered "once" is
+asked again ([agents.md](agents.md#approvals)).
 
 An `edit` rule covers new files as well: `edit(src/a/**)` lets `write` create
 `src/a/new.rs`. A `write` rule covers only `write`.
 
 An `.env` file (`.env`, or a name that starts with `.env.`) is read without asking only
 with a rule whose pattern names it, such as `read(.env)` or `read(**/.env*)`. A bare `read`
-rule, or `read(**)`, is not enough. Allow everything reads it without asking.
+rule, or `read(**)`, is not enough. "This pattern" on its request allows that file for the
+session. Allow everything reads it without asking.
 
 ## How a command is read
 
@@ -203,10 +246,24 @@ PowerShell are [below](#cmd-and-powershell).
   and a few more): `PATH=./bin npm test` asks even with `bash(npm test*)` allowed.
 - **Read-only parts** (`ls`, `cat`, `grep`, `git status`, `git log` and the like, without
   a redirection that writes a file) need no rule either, so `ls && cargo test 2>&1 | tail`
-  needs only `bash(cargo test*)`.
+  needs only `bash(cargo test*)`. Also read-only: `ps`, `lsof`, `sw_vers`, `od`,
+  `hexdump`, `strings`, `readlink`, the checksums (`shasum`, `md5`, `sha256sum`, …),
+  `printenv`, a bare `env`, `mdls`; `sed` without `-i` or `-f` whose script only prints
+  (no `w`, `r`, `e`, `a`, `i` or `c` command, no `s///w` or `s///e`); `awk` with only `-F`
+  and `-v` whose program has no `system`, pipe or output redirection; `xxd` without `-r`
+  or an output file; `sysctl` without `-w` or `name=value`; `defaults read`;
+  `plutil -p`; `ffprobe` on files (no URL, `-o` or `-report`); `diskutil list` and
+  `info`, `fdisk -l` and `parted -l`; a well-known tool's version (`node --version`,
+  `python3 -V`, `go version`, `ffmpeg -version`); and git's listing forms: `git -C dir`,
+  `--no-pager` and `-P` before a read-only command, `stash list`, `tag` without a name to
+  make, `config --get` and `--list`, `reflog`, `worktree list`, `rev-list`, `cat-file`,
+  `ls-tree`, `for-each-ref` and the like. `git diff --output=…` and `git grep -O` are not
+  read-only, nor is `git -c …`.
 - **Prefixes.** `RUST_LOG=debug cargo test` is matched as `cargo test`. `sudo`, `doas`,
   `pkexec`, `env`, `nice`, `nohup`, `time`, `timeout`, `xargs`, `stdbuf`, `exec`,
-  `command` and `builtin` are looked through, so what they run is read too.
+  `command` and `builtin` are looked through, so what they run is read too. Behind the
+  transparent ones (`timeout`, `nice`, `time`, `nohup`, `stdbuf`, `command`,
+  `env NAME=value`) the pattern offered is the wrapped command's ([above](#rules)).
 - **Comments** (`# …` at the start of a word) are skipped.
 
 ### cmd and PowerShell
@@ -294,9 +351,13 @@ Plan refuses it:
 
 - `rm` of `/`, the home folder or a folder above it, or of everything (`*`) in one of
   them (`rm -rf ~`, `rm -rf /*`, `cd / && rm -rf *`), and `find` deleting from one of
-  them (`find ~ -delete`, `-exec`);
-- `mkfs` (and `mkfs.*`), `dd` to a device (`of=/dev/disk4`), `diskutil`, `fdisk`,
-  `parted`;
+  them: `-delete`, or `-exec`, `-execdir`, `-ok` or `-okdir` running anything but a
+  program that only reads (`find ~ -name '*.log' -exec rm {} +` is caught,
+  `find . -exec grep -l TODO {} +` in the home folder is not);
+- `mkfs` (and `mkfs.*`), `dd` to a device (`of=/dev/disk4`), `diskutil` with any verb but
+  `list`, `info`, `activity` and `listFilesystems` (so `eraseDisk`, `partitionDisk`,
+  `zeroDisk`, `apfs deleteContainer` and any verb LOW does not know), `fdisk` and `parted`
+  except `fdisk -l` and `parted -l`;
 - `shutdown`, `reboot`, `halt`, `poweroff`.
 
 On Windows:
@@ -332,9 +393,10 @@ tools and reads outside the project without asking. What still stops or asks:
 | Your `deny` rules | Refused |
 | Your `ask` rules | Still ask |
 | Edits outside the project | Refused |
-| The OS sandbox, when on | Commands still run inside it; leaving it still asks |
+| The OS sandbox, when on | Commands still run inside it; one that leaves it (`outside_sandbox`) runs without asking, unless `[sandbox] always_ask_to_leave = true`, which asks every time |
 | What cannot be undone (above) | Still asks |
 | Pre-tool hooks | Still run, and can block |
+| A new domain under `[sandbox] network = "allowlist"` | Still asks ([sandbox.md](sandbox.md)) |
 | Questions and plan approvals | Still shown: they are not permissions |
 
 **Choosing it.** It is the last item of the mode picker, in the palette and in
@@ -346,8 +408,15 @@ that changes it.
 
 **How long.** The session, in this run of LOW. The mode is never written to the session's
 log, so a resumed session starts in the default mode; a session that hibernates and wakes
-keeps it. It can never be the default: `permissions.default_mode = "allow-all"` is a
-config error. Sub-agents run in it too.
+keeps it. Sub-agents run in it too, and a sub-agent's request that waits when you switch to
+it is answered at once.
+
+**As the default mode.** `[permissions] default_mode = "allow-all"` (or
+`low settings set permissions.default_mode allow-all`) makes new and resumed chats start in
+it, but only in a folder where Allow everything was confirmed: the confirmation is still per
+folder. Elsewhere a chat starts in Ask, and says so once: "Allow everything is your default
+mode, but it was not confirmed in this folder: this chat starts in Ask." A headless run
+starts in it only with `--dangerously-allow-all`.
 
 **Headless.** `low -p` cannot show the dialog: `low -p --mode allow-all` needs
 `--dangerously-allow-all`, which also implies `--dangerously-auto`. What still asks is

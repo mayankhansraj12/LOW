@@ -230,6 +230,13 @@ running.
   call.
 - **Stop turn** stops every sub-agent and your turn.
 
+When several sub-agents ask the same thing (the same tool with the same command or target)
+while one of them waits, you are asked once: the card names the first sub-agent, and your
+answer goes to each of them, **Allow once** and **Deny** included. A sub-agent that asks
+the same after you allowed it once is asked again, unless what you chose allowed it for
+the session. A sub-agent started in Allow everything asks nothing that its parent would
+not ([permissions.md](permissions.md#allow-everything)).
+
 Requests from several sub-agents queue in the order asked, each named by its sub-agent.
 The card's "2 more waiting" badge is a button, **Next request**: it shows the next request
 without answering this one (`]` and `[` with focus on the card; Tab in the terminal). An
