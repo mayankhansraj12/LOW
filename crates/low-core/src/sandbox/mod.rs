@@ -253,10 +253,10 @@ fn candidates() -> Candidates {
     let mut mechs = Vec::new();
     let mut none = Vec::new();
     if cfg!(target_os = "macos") {
-        if wants("seatbelt") && Path::new(seatbelt::SANDBOX_EXEC).exists() {
-            mechs.push(Mech::Seatbelt);
-        } else {
+        if !Path::new(seatbelt::SANDBOX_EXEC).exists() {
             none.push(format!("{} not found", seatbelt::SANDBOX_EXEC));
+        } else if wants("seatbelt") {
+            mechs.push(Mech::Seatbelt);
         }
     } else if cfg!(target_os = "linux") {
         match bwrap::find() {
@@ -269,18 +269,25 @@ fn candidates() -> Candidates {
             None => none.push("bubblewrap not found".to_string()),
         }
         let abi = landlock::abi();
-        if abi >= 1 && wants("landlock") {
-            mechs.push(Mech::Landlock { abi });
-        } else {
+        if abi < 1 {
             none.push(format!("Landlock ABI {abi}"));
+        } else if wants("landlock") {
+            mechs.push(Mech::Landlock { abi });
         }
     } else {
         // The restricted-token sandbox did not hold (plan-windows-shell, the spike's
         // no-go): Windows commands run in a Job object only, and nothing is probed.
         none.push(low_view::words::SANDBOX_NONE_WINDOWS.into());
     }
-    if only.as_deref() == Some("none") {
-        mechs.clear();
+    // The variable chose: say so first, and alone when it asked for none.
+    if let Some(o) = only.as_deref() {
+        if o == "none" {
+            mechs.clear();
+            none.clear();
+        }
+        if mechs.is_empty() {
+            none.insert(0, format!("LOW_SANDBOX_MECHANISM is set to {o}"));
+        }
     }
     Candidates {
         mechs,
