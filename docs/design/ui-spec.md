@@ -4494,7 +4494,7 @@ within 0.001).
 
 | Phase | Time | What |
 |---|---|---|
-| Assemble | 0–1.10 s | 910 dots as circles. Pitch `min(w / 90, h / 40)`, so the mark is at most 520 pt wide. Each dot grows from 0.4 to 1.0 of its radius and fades in; colour `text_disabled` to `text_strong` |
+| Assemble | 0–1.10 s | 910 dots as circles, from the window's corners to the middle of the chat area: the room between the sidebar and the inspector at the widths they open to (not the window's middle, which lies under the sidebar's half). Pitch `min(w / 90, h / 40)` of the chat area, so the mark is at most 520 pt wide. Each dot grows from 0.4 to 1.0 of its radius and fades in; colour `text_disabled` to `text_strong` |
 | Lock | 1.10–1.35 s | Radii grow until the gaps close, and the matrix cross-fades to the solid vector mark over 200 ms; the hole gives one ring pulse in `accent` |
 | Dock | 1.35–1.85 s | Mark and wordmark move and scale on `gentle` to the sidebar's brand row; the interface fades in beneath over 300 ms |
 | Hand-off | 1.85–2.00 s | Landed exactly on the brand row's lockup, the overlay holds while the row draws its own beneath (30 ms, a frame or two), then the overlay's copy fades out over 120 ms; nothing jumps or flashes |
@@ -4503,8 +4503,8 @@ within 0.001).
   index load behind it. It never delays readiness by more than its length. A click or a
   key jumps to the docked state within 120 ms.
 - `[app] intro`: `"always"` (default: every cold launch, never on reopening a window),
-  `"once"`, `"never"`. Reduced tier: a 200 ms fade of the still mark. Low-memory mode:
-  nothing.
+  `"once"`, `"never"`. Reduced tier: a 200 ms fade of the still mark, in the middle of the
+  chat area too. Low-memory mode: nothing.
 - The dock lands on the brand row's laid-out frame, not on a guess of it. The path is the
   shared `gentle` spring (`low_view::motion`), which has not quite settled after 500 ms
   (about 0.6 % short): that rest is spread evenly along the way, so the lockup ends exactly
