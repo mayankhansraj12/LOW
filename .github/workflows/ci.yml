@@ -83,6 +83,10 @@ jobs:
     name: macOS app (SwiftUI)
     # The runner's default Xcode. scripts/swift.sh and xtask take it from DEVELOPER_DIR.
     runs-on: macos-26
+    # The UI tests order their windows in here, as on a Mac at its screen; a local run keeps
+    # them out (CONTRIBUTING.md).
+    env:
+      LOW_UI_TESTS: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
