@@ -334,6 +334,13 @@ app's socket and passes each request on), or start it ([app.md](app.md#low-app))
 handle), `low://project/<path>` and `low://open?project=<path>&session=<id>`; any other
 link brings LOW to the front.
 
+A link in a message that names a file (a relative path, which is the session's folder's,
+an absolute path, a `~/` path or a `file:` URL, with or without spaces) opens the file in
+its default application, and a folder in Finder. A file the session changed opens its diff
+in the inspector instead. A file no application opens, or a program or script that would
+run, is shown selected in Finder; a file that is not there is said in a toast ("Could not
+open out/clip.mp4: it is not there"). Web and mail links open in the browser and Mail.
+
 ## For contributors
 
 ### What you need
