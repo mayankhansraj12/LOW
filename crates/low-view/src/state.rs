@@ -704,12 +704,17 @@ impl AppState {
     /// start inside it: "outside the sandbox" ([`crate::sandbox::outside_mark`]). A call
     /// that was denied did not run, and has none.
     pub fn outside_mark(&self, cell: &Cell) -> Option<&'static str> {
+        crate::sandbox::outside_mark(self.sandbox.as_ref(), self.ran_outside(cell))
+    }
+
+    /// The `bash` call of `cell` asked to run outside the sandbox and was not denied,
+    /// whatever the session's sandbox (a frontend with its own state says the mark).
+    pub fn ran_outside(&self, cell: &Cell) -> bool {
         let denied = cell
             .summary
             .as_ref()
             .is_some_and(|s| s.detail.as_deref() == Some("denied"));
-        let outside = !denied && cell.call.as_ref().is_some_and(|c| self.outside.contains(c));
-        crate::sandbox::outside_mark(self.sandbox.as_ref(), outside)
+        !denied && cell.call.as_ref().is_some_and(|c| self.outside.contains(c))
     }
 
     /// Give every sub-agent its `task` cell, where it is now, and its prompt.
