@@ -210,11 +210,14 @@ public enum Tokens {
         public static let ambientFps: Int = 30
         public static let ambientFpsBalanced: Int = 15
         public static let ambientDutyPct: Int = 8
+        public static let ambientFloorFps: Int = 20
+        public static let ambientFpsUnfocused: Int = 12
         public static let spinnerFps: Int = 8
         public static let spinnerFpsReading: Int = 4
         public static let statusFpsBackground: Int = 4
         public static let shimmerMs: Int = 1400
         public static let workingMs: Int = 1600
+        public static let workingTrailMs: Int = 200
         public static let pulseMs: Int = 320
         public static let tooltipDelayMs: Int = 600
         public static let toastMs: Int = 5000
