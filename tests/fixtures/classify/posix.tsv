@@ -40,7 +40,12 @@ sed -n ':a w out.txt' in.txt	-	no	no	*
 sed -n 'b end w out.txt' in.txt	-	no	no	*
 awk '{print $1}' a.txt	-	no	yes	-
 awk -F: '$3 > 100 {print $1}' a.txt	-	no	yes	-
-awk '{ if ($2 > 3) print $1 }' a.txt	-	no	yes	-
+awk -F: '$3 > 5 {print $1}' f	-	no	yes	-
+awk '{ if ($2 > 3) print $1 }' a.txt	-	no	no	*
+awk '{ x = /[(]/; print "pwn" > "/tmp/awkpwn" }' in.txt	-	no	no	*
+awk 'BEGIN{while((getline l < "~/.ssh/id_rsa")>0) print l}'	reads a credential store (SSH keys)	no	no	*
+awk 'BEGIN{while((getline l < "/etc/passwd")>0) print l}'	touches paths outside	no	no	*
+awk 'BEGIN { ARGV[1] = "x"; ARGC = 2 } { print }'	-	no	no	*
 awk '/foo|bar/ {n++} END {print n}' a.txt	-	no	yes	-
 awk '{system("rm " $1)}' a.txt	-	no	no	*
 awk '{print > "out.txt"}' a.txt	-	no	no	*

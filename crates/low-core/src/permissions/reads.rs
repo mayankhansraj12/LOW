@@ -436,59 +436,55 @@ fn awk_source<'a>(args: &[&'a str]) -> Option<&'a str> {
     None
 }
 
-/// An awk program without `system`, `@` directives, pipes (`|`, `|&`; `||` is fine) or
-/// output redirection: a `>` counts only in a pattern (outside every `{…}`) or inside
-/// parentheses, where it compares. Strings, regular expressions and comments are skipped.
+/// An awk program that runs nothing, writes nothing and opens no file of its own. It is
+/// read as raw text, since a regex taken for a division (`x = /[(]/`) or the like would
+/// throw off any reading of strings and parentheses: no `system`, `getline`, `ARGV`,
+/// `ARGC` or `@` anywhere, no `|` but `||`, and no `>` after the first `{` (an action,
+/// where it may redirect; before it, in a pattern, `>` compares).
 fn awk_program(p: &str) -> bool {
-    if p.contains("system") || p.contains('@') {
+    if ["system", "getline", "ARGV", "ARGC", "@", "|&"]
+        .iter()
+        .any(|w| p.contains(w))
+    {
         return false;
     }
-    let c: Vec<char> = p.chars().collect();
-    let (mut braces, mut parens) = (0i32, 0i32);
-    // The last character that is not blank: a `/` after one of these starts a regex.
-    let mut last: Option<char> = None;
-    let mut i = 0;
-    while let Some(&x) = c.get(i) {
-        i += 1;
-        match x {
-            '"' => {
-                while let Some(&y) = c.get(i) {
-                    i += 1;
-                    if y == '\\' {
-                        i += 1;
-                    } else if y == '"' {
-                        break;
-                    }
-                }
-            }
-            '#' => {
-                while c.get(i).is_some_and(|y| *y != '\n') {
-                    i += 1;
-                }
-            }
-            '/' if last.is_none_or(|l| "(,~!{};&|\n".contains(l)) => {
-                if !delimited(&c, &mut i, '/') {
-                    return false;
-                }
-            }
-            '{' => braces += 1,
-            '}' => braces -= 1,
-            '(' => parens += 1,
-            ')' => parens -= 1,
-            '|' => {
-                if c.get(i) != Some(&'|') {
-                    return false;
-                }
-                i += 1;
-            }
-            '>' if braces > 0 && parens <= 0 => return false,
-            _ => {}
-        }
-        if x == '\n' || !x.is_whitespace() {
-            last = Some(x);
-        }
+    let action = p.find('{').unwrap_or(p.len());
+    let actions = &p[action..];
+    !actions.contains('>') && actions.split("||").all(|s| !s.contains('|'))
+}
+
+/// The string literals of an awk program that read as paths (`"/etc/x"`, `"~/.ssh/x"`):
+/// the classifier checks them as it checks the command's arguments.
+pub(super) fn awk_paths<'a>(prog: &str, args: &[&'a str]) -> Vec<&'a str> {
+    if !matches!(prog, "awk" | "gawk" | "mawk" | "nawk") {
+        return Vec::new();
     }
-    true
+    let Some(p) = awk_source(args) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut rest = p;
+    while let Some(open) = rest.find('"') {
+        let body = &rest[open + 1..];
+        let mut end = body.len();
+        let mut esc = false;
+        for (k, ch) in body.char_indices() {
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                end = k;
+                break;
+            }
+        }
+        let lit = &body[..end];
+        if lit.starts_with('/') || lit.starts_with('~') {
+            out.push(lit);
+        }
+        rest = body.get(end + 1..).unwrap_or("");
+    }
+    out
 }
 
 // ---- the others ----
@@ -859,12 +855,12 @@ mod tests {
         for p in [
             "{print $1}",
             "$3 > 100 {print $1}",
-            "{ if ($2 > 3) print $1 }",
+            "$3 > 5 && /x|y/ {print $1}",
             "/foo|bar/ {n++} END {print n}",
             "NR==1 || /x/",
-            "{ s = \"a > b | c\"; print s }",
-            "{ while ((getline line < \"f\") > 0) n++ }",
+            "{ if (a || b) print $1 }",
             "{ x = a / 2; print x }",
+            "$1 > 3\n$2 > 4",
         ] {
             assert!(awk_program(p), "{p}");
         }
@@ -877,6 +873,16 @@ mod tests {
             "{ print |& \"cmd\" }",
             "@load \"x\"",
             "{ x = a / 2; print x > \"f\" }",
+            "{ x = /[(]/; print \"pwn\" > \"/tmp/awkpwn\" }",
+            "{ x = /\"/; print \"pwn\" > \"/tmp/f\"; y = /\"/ }",
+            "{ if ($2 > 3) print $1 }",
+            "{ s = \"a > b | c\"; print s }",
+            "{ while ((getline line < \"f\") > 0) n++ }",
+            "BEGIN{while((getline l < \"/x/.ssh/id_rsa\")>0) print l}",
+            "(getline l < \"f\") > 0",
+            "BEGIN { ARGV[1] = \"/etc/passwd\"; ARGC = 2 } { print }",
+            "{ print ||| \"sh\" }",
+            "{ x = \"}\"; print > \"f\" }",
         ] {
             assert!(!awk_program(p), "{p}");
         }

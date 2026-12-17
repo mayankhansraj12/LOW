@@ -2348,21 +2348,22 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
             out.risk(cmd::store_risk(what));
         }
     }
-    // A read-only `sed` or `awk` script is code, not a path (`sed -n '/a/,/b/p'`).
+    // A read-only `sed` or `awk` script is code, not a path (`sed -n '/a/,/b/p'`); an awk
+    // program's strings that read as paths are checked as paths.
     let code = reads::scripts(prog, &args);
-    for a in args
+    let paths: Vec<&str> = args
         .iter()
+        .copied()
         .filter(|a| !a.starts_with('-') && !code.contains(a))
-    {
+        .chain(reads::awk_paths(prog, &args))
+        .collect();
+    for a in &paths {
         if let Some(what) = cx.store(a) {
             out.risk(cmd::store_risk(what));
         }
     }
-    for a in &args {
-        if !a.starts_with('-')
-            && !code.contains(a)
-            && (a.starts_with('/') || a.starts_with('~') || Path::new(a).is_absolute())
-            && cx.outside(a)
+    for a in &paths {
+        if (a.starts_with('/') || a.starts_with('~') || Path::new(a).is_absolute()) && cx.outside(a)
         {
             if !out
                 .risks
@@ -2478,6 +2479,12 @@ mod tests {
         risky("echo $(cat /etc/passwd)", "outside");
         risky("echo hi > /etc/hosts", "outside");
         risky("git push --force", "force");
+        // An awk program's strings that name a path are checked as paths.
+        let home = std::env::home_dir().unwrap().display().to_string();
+        risky(
+            &format!("awk 'BEGIN{{while((getline l < \"{home}/.ssh/id_rsa\")>0) print l}}'"),
+            "SSH keys",
+        );
         assert!(classify("cargo test 2>&1 | tail -5", &w).risks.is_empty());
         assert!(classify("ls > /dev/null", &w).read_only);
         assert_eq!(
