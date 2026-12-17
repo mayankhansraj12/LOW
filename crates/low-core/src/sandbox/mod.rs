@@ -63,10 +63,16 @@ pub fn session_policy(
     read_only.extend(CONTROL_FILES.iter().map(|f| session.join(f)));
     let deny_read = std::env::home_dir()
         .map(|home| {
-            crate::permissions::sensitive_dirs(&home, &|k| std::env::var_os(k))
-                .into_iter()
-                .map(|(dir, _)| canonical(&dir))
-                .collect()
+            let mut v: Vec<PathBuf> =
+                crate::permissions::sensitive_dirs(&home, &|k| std::env::var_os(k))
+                    .into_iter()
+                    .map(|(dir, _)| dir)
+                    .collect();
+            v.extend(TOKEN_FILES.iter().map(|f| home.join(f)));
+            if let Some(cargo) = std::env::var_os("CARGO_HOME").map(PathBuf::from) {
+                v.extend(["credentials.toml", "credentials"].map(|f| cargo.join(f)));
+            }
+            v.iter().map(|p| canonical(p)).collect()
         })
         .unwrap_or_default();
     let mut p = Policy {
@@ -90,6 +96,34 @@ pub const CONTROL_FILES: &[&str] = &[
     "manifest.json",
     "manifest.json.part",
 ];
+
+/// Token files that tools keep in the home folder, which sandboxed commands may not read,
+/// besides the folders of [`crate::permissions::SENSITIVE`]. Each tool still works for
+/// ordinary use without its file here (it reads it only to publish or sign in). Left
+/// out: `~/.npmrc` and `~/.m2/settings.xml`, which hold the settings npm and Maven read on
+/// every run besides tokens. npm without its file drops them without a word, its registry
+/// too, and would install from the public one.
+pub const TOKEN_FILES: &[&str] = &[
+    ".cargo/credentials.toml",
+    ".cargo/credentials",
+    ".pypirc",
+    ".gem/credentials",
+    ".config/hub",
+    ".terraform.d/credentials.tfrc.json",
+    ".vault-token",
+    ".pgpass",
+];
+
+/// LOW's own secrets, which sandboxed commands may not read: the file the keys and
+/// sign-ins are kept in when the keychain is not used (`credentials.toml`, and the name it
+/// is written under first), and the sign-in state in `<state>/auth`.
+pub fn own_secrets(paths: &Paths) -> Vec<PathBuf> {
+    vec![
+        paths.config.join("credentials.toml"),
+        paths.config.join("credentials.toml.tmp"),
+        paths.state.join("auth"),
+    ]
+}
 
 /// The canonical temporary folders: `$TMPDIR` (or the system's), and `/tmp`.
 fn temp_roots() -> Vec<PathBuf> {
@@ -903,9 +937,14 @@ pub fn for_session(
             }
         }
     }
+    let mut policy = session_policy(cwd, session_dir, user_roots, cfg.sandbox.net());
+    policy
+        .deny_read
+        .extend(own_secrets(paths).iter().map(|p| canonical(p)));
+    policy.tidy();
     Session::Wrapped(Arc::new(Sandbox {
         kind: c.mechs[0].kind(),
-        policy: session_policy(cwd, session_dir, user_roots, cfg.sandbox.net()),
+        policy,
         gate,
         input,
         prepared: Mutex::new(None),

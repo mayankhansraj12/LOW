@@ -124,6 +124,61 @@ fn write(p: &Path, text: &str) {
     std::fs::write(p, text).unwrap();
 }
 
+/// The token files of other tools that commands may not read.
+const TOKENS: &[&str] = &[
+    ".cargo/credentials.toml",
+    ".pypirc",
+    ".gem/credentials",
+    ".ssh/id_test",
+    ".netrc",
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn low_s_own_secrets_and_token_files_cannot_be_read() {
+    let _g = ONE.lock().await;
+    let Some(f) = fixture("secrets", |home, paths| {
+        write(&paths.config.join("credentials.toml"), "SECRET-LOW\n");
+        write(&paths.state.join("auth").join("host-id"), "SECRET-AUTH\n");
+        for t in TOKENS {
+            write(&home.join(t), "SECRET-TOKEN\n");
+        }
+        write(&home.join("notes.txt"), "plain\n");
+    })
+    .await
+    else {
+        return;
+    };
+    let (_, out) = run(&f, "cat ~/notes.txt").await;
+    assert_eq!(
+        out, "plain\n",
+        "an ordinary file in the home folder is read"
+    );
+    let mut files: Vec<PathBuf> = TOKENS.iter().map(|t| f.home.join(t)).collect();
+    files.push(f.paths.config.join("credentials.toml"));
+    files.push(f.paths.state.join("auth").join("host-id"));
+    for file in files {
+        let (code, out) = run(&f, &format!("cat '{}'", file.display())).await;
+        assert!(
+            !out.contains("SECRET"),
+            "{} was read: {out}",
+            file.display()
+        );
+        assert_ne!(code, Some(0), "{}: {out}", file.display());
+        assert!(out.contains("Operation not permitted"), "{out}");
+    }
+    // Nor through a link made in the project.
+    let creds = f.paths.config.join("credentials.toml");
+    let (_, out) = run(
+        &f,
+        &format!(
+            "ln '{0}' hard; ln -s '{0}' soft; cp '{0}' copy; cat hard soft copy",
+            creds.display()
+        ),
+    )
+    .await;
+    assert!(!out.contains("SECRET"), "{out}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_session_s_control_files_cannot_be_written() {
     let _g = ONE.lock().await;
