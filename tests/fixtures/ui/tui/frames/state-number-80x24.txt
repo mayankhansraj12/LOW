@@ -17,7 +17,7 @@
   About             │
  ────────────────── │ Memory files in this folder
   Model manager     │     ~/.config/low/LOW.md                      212 tokens
-  Usage             │   ↓ 7 more
+  Usage             │   ↓ 8 more
 ────────────────────┴───────────────────────────────────────────────────────────
  ✗ Type a whole number from 0 to 100.
  Default 70 % · config.toml [context] warn_pct · now

@@ -17,7 +17,7 @@
   About             │     + Add a file name…
  ────────────────── │   Memory budget, local                       2000 tokens
   Model manager     │   Memory budget, cloud                       8000 tokens
-  Usage             │   ↓ 10 more
+  Usage             │   ↓ 11 more
 ────────────────────┴───────────────────────────────────────────────────────────
  The context meter turns yellow at this fill.
  Default 70 % · config.toml [context] warn_pct · now

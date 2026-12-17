@@ -17,7 +17,7 @@
   About             │ Prompt cache └────────────────────────────────────┘
  ────────────────── │▌  Keep the instructions cached for              1 hour ▾
   Model manager     │   Keep the conversation cached for           5 minutes ▾
-  Usage             │   Remind the model to say what it is doing        [x] on
+  Usage             │   ↓ 2 more
 ────────────────────┴───────────────────────────────────────────────────────────
  How long the provider keeps the instructions and the conversation rea… i more
  Default 1 hour · config.toml [cache] stable_ttl · next context

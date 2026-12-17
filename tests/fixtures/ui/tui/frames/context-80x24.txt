@@ -17,7 +17,7 @@
   About             │
  ────────────────── │ Memory files in this folder
   Model manager     │     ~/.config/low/LOW.md                      212 tokens
-  Usage             │   ↓ 7 more
+  Usage             │   ↓ 8 more
 ────────────────────┴───────────────────────────────────────────────────────────
  The fill of the context window at which LOW compacts the conversation… i more
  Default 80 % · config.toml [context] compact_pct_cloud · now

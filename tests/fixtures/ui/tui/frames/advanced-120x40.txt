@@ -14,11 +14,12 @@
   Projects              │ Sub-agents                                               │ c          Copy
   Desktop app           │   Let the model start sub-agents                 [x] on  │
 ▌ Advanced              │   Also for local models                         [ ] off  │
-  About                 │   Run at once                                         4  │
- ────────────────────── │   Most steps                                         25  │
-  Model manager         │   Time limit                                      900 s  │
-  Usage                 │   Most input tokens                       300000 tokens  │
-                        │   Most input tokens per turn             1000000 tokens  │
+  About                 │   Run at once                                         8  │
+ ────────────────────── │   On this computer                 Off for local models  │
+  Model manager         │   Most steps                                         40  │
+  Usage                 │   Time limit                                      900 s  │
+                        │   Most input tokens                       300000 tokens  │
+                        │   Most input tokens per turn             3000000 tokens  │
                         │   Time limit per turn                            1800 s  │
                         │   Most cost per turn                           No limit  │
                         │   Tools                                                  │
@@ -33,8 +34,7 @@
                         │   Rewind covers commands                         [x] on  │
                         │     Not tracked in a project with more than 20,000 file… │
                         │                                                          │
-                        │ Diagnostics                                              │
-                        │   ↓ 5 more                                               │
+                        │   ↓ 6 more                                               │
 ────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
 
  ↑↓ move  Enter open in your editor  e Edit  o Show in the file manager  c Copy  / search  ? keys  Esc back

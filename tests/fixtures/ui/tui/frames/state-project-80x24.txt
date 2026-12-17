@@ -17,7 +17,7 @@
   About             │   Memory budget, local      not set · yours: 2000 tokens ●
  ────────────────── │   Memory budget, cloud      not set · yours: 8000 tokens ●
   Model manager     │
-  Usage             │   ↓ 9 more
+  Usage             │   ↓ 10 more
 ────────────────────┴───────────────────────────────────────────────────────────
  Output is cut to what the model reads in this time, between 600 and 4… i more
  ● Default 15 s · .low/settings.local.toml [context] max_read_secs_per_result ·…

@@ -29,7 +29,7 @@
                         │ · Keep the instructions cached for             1 hour ▾  │
                         │ · Keep the conversation cached for          5 minutes ▾  │
                         │ · Remind the model to say what it is doing       [x] on  │
-                        │                                                          │
+                        │ · Most steps for one message                        200  │
                         │                                                          │
                         │                                                          │
                         │                                                          │

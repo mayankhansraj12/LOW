@@ -17,7 +17,7 @@
   About             │
  ────────────────── │ Memory files in this folder
   Model manager     │     ~/.config/low/LOW.md                      212 tokens
-  Usage             │   ↓ 7 more
+  Usage             │   ↓ 8 more
 ────────────────────┴───────────────────────────────────────────────────────────
  ◆ The session is waiting for your approval: Run the parser tests?   E… i more
  ● Default 80 % · this project [context] compact_pct_cloud · now

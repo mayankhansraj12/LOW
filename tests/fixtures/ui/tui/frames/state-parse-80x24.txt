@@ -17,7 +17,7 @@
   About             │ ·   LOW.md
  ────────────────── │ ·   AGENTS.md
   Model manager     │ ·   + Add a file name…
-  Usage             │   ↓ 12 more
+  Usage             │   ↓ 13 more
 ────────────────────┴───────────────────────────────────────────────────────────
  Not available: Nothing can be changed here until it reads.
  ● Default 80 % · this project [context] compact_pct_cloud · now

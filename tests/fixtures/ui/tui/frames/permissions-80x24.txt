@@ -10,14 +10,14 @@
   Hooks             │     Edits and commands ask first.
   Skills            │   ( ) Accept edits
   Keybindings       │     Edits inside the project run. Commands still ask.
-  Context           │
-  Projects          │ Sandbox
-  Desktop app       │   Run commands in the OS sandbox                 [ ] off
-  Advanced          │   Network for sandboxed commands                   Off ▾
-  About             │   Sites commands may reach                             0
- ────────────────── │     Rust                                         [ ] off
-  Model manager     │       crates.io, static.crates.io, index.crates.io, stat…
-  Usage             │   ↓ 39 more
+  Context           │   ( ) Allow everything
+  Projects          │     Applies only in folders where it was confirmed.
+  Desktop app       │
+  Advanced          │ Sandbox
+  About             │   Run commands in the OS sandbox                 [ ] off
+ ────────────────── │   Network for sandboxed commands                   Off ▾
+  Model manager     │   Sites commands may reach                             0
+  Usage             │   ↓ 41 more
 ────────────────────┴───────────────────────────────────────────────────────────
  Auto mode is offered when the sandbox is on and its check passes; oth… i more
  Default None · config.toml [permissions] default_mode · new sessions

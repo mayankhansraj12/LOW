@@ -9,15 +9,17 @@
   MCP servers           │▌  ( ) Ask                                                │ Value
   Hooks                 │     Edits and commands ask first.                        │ Default    None
   Skills                │   ( ) Accept edits                                       │ Choices    Plan · Ask · Accept
-  Keybindings           │     Edits inside the project run. Commands still ask.    │            edits
-  Context               │                                                          │ Stored in  config.toml
-  Projects              │ Sandbox                                                  │            [permissions] default_m…
-  Desktop app           │   Run commands in the OS sandbox                [ ] off  │ Applies    to sessions opened
-  Advanced              │   Network for sandboxed commands                  Off ▾  │            afterwards
-  About                 │   Sites commands may reach                            0  │
- ────────────────────── │     Rust                                        [ ] off  │
-  Model manager         │       crates.io, static.crates.io, index.crates.io, sta… │
-  Usage                 │     npm                                         [ ] off  │
+  Keybindings           │     Edits inside the project run. Commands still ask.    │            edits · Allow everything
+  Context               │   ( ) Allow everything                                   │ Stored in  config.toml
+  Projects              │     Applies only in folders where it was confirmed.      │            [permissions] default_m…
+  Desktop app           │                                                          │ Applies    to sessions opened
+  Advanced              │ Sandbox                                                  │            afterwards
+  About                 │   Run commands in the OS sandbox                [ ] off  │
+ ────────────────────── │   Network for sandboxed commands                  Off ▾  │
+  Model manager         │   Sites commands may reach                            0  │
+  Usage                 │     Rust                                        [ ] off  │
+                        │       crates.io, static.crates.io, index.crates.io, sta… │
+                        │     npm                                         [ ] off  │
                         │       registry.npmjs.org                                 │
                         │     Python                                      [ ] off  │
                         │       pypi.org, files.pythonhosted.org                   │
@@ -32,9 +34,7 @@
                         │     GitHub                                      [ ] off  │
                         │       github.com, githubusercontent.com. GitHub can als… │
                         │   Other domains                                          │
-                        │     + Add a domain…                                      │
-                        │   Sandbox status                        Not checked yet  │
-                        │   ↓ 22 more                                              │
+                        │   ↓ 24 more                                              │
 ────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
 
  ↑↓ move  Enter choose  r reset  s scope  e open config.toml  / search  ? keys  Esc back

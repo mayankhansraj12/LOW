@@ -3,6 +3,7 @@ page context
 key enter
 key end
 key up
+key up
 key enter
 expect "Enter choose · Esc cancel"
 key esc
