@@ -605,6 +605,7 @@ fn trace_tool(
     waiting: bool,
     width: usize,
     pal: &Palette,
+    mark: Option<&str>,
     out: &mut Vec<Line<'static>>,
 ) {
     // A web search: one line, "⌕ searched the web · query · 5 results"; opened (Ctrl+O),
@@ -651,6 +652,9 @@ fn trace_tool(
         (None, ToolState::Running) => String::new(),
         (None, _) => group::tool_details(cell, state, 0.0),
     };
+    // A command that ran outside the sandbox, in a session whose commands start inside it.
+    let ran = !matches!(state, ToolState::Waiting | ToolState::Denied);
+    let details = low_view::sandbox::with_mark(details, mark.filter(|_| ran));
     let lead = format!("{RAIL}{glyph} ");
     let used = lead.width() + verb.width();
     let tail = if details.is_empty() {
@@ -745,13 +749,15 @@ fn trace_thinking(
     }
 }
 
-/// A cell's lines at `width`, drawn as its place among the steps says.
+/// A cell's lines at `width`, drawn as its place among the steps says; `mark` ends a
+/// command row's details ("outside the sandbox").
 pub fn cell_lines(
     cell: &Cell,
     width: u16,
     pal: &Palette,
     show_thinking: bool,
     place: &Place,
+    mark: Option<&str>,
 ) -> Vec<Line<'static>> {
     let w = width as usize;
     let mut out: Vec<Line<'static>> = Vec::new();
@@ -759,7 +765,7 @@ pub fn cell_lines(
         head_lines(head, w, pal, &mut out);
     }
     match &place.body {
-        Body::Own => out.extend(own_lines(cell, width, pal, show_thinking)),
+        Body::Own => out.extend(own_lines(cell, width, pal, show_thinking, mark)),
         Body::Agents { lines, ascii } => {
             for l in lines {
                 agent_line(l, *ascii, w, pal, &mut out);
@@ -776,7 +782,7 @@ pub fn cell_lines(
         Body::Trace { .. } if cell.kind == CellKind::Thinking => {
             trace_thinking(cell, w, pal, show_thinking, &mut out)
         }
-        Body::Trace { waiting } => trace_tool(cell, *waiting, w, pal, &mut out),
+        Body::Trace { waiting } => trace_tool(cell, *waiting, w, pal, mark, &mut out),
     }
     out
 }
@@ -853,7 +859,13 @@ fn report_lines(cell: &Cell, width: usize, pal: &Palette, out: &mut Vec<Line<'st
 }
 
 /// A cell drawn as itself, outside any step.
-fn own_lines(cell: &Cell, width: u16, pal: &Palette, show_thinking: bool) -> Vec<Line<'static>> {
+fn own_lines(
+    cell: &Cell,
+    width: u16,
+    pal: &Palette,
+    show_thinking: bool,
+    outside: Option<&str>,
+) -> Vec<Line<'static>> {
     let width = width as usize;
     let mut out: Vec<Line<'static>> = Vec::new();
     match cell.kind {
@@ -990,6 +1002,9 @@ fn own_lines(cell: &Cell, width: u16, pal: &Palette, show_thinking: bool) -> Vec
                 if sum.allowed_by_mode {
                     parts.push(low_view::format::ALLOWED_BY_MODE.into());
                 }
+                if let Some(m) = outside {
+                    parts.push(m.to_string());
+                }
                 let more = if !cell.text.is_empty() && !cell.expanded {
                     " · ctrl+o"
                 } else {
@@ -1107,6 +1122,8 @@ struct Wrapped {
     width: u16,
     show: bool,
     place: Place,
+    /// The row's "outside the sandbox", which the session's sandbox decides, not the cell.
+    mark: Option<&'static str>,
     lines: Vec<Line<'static>>,
 }
 
@@ -1152,7 +1169,8 @@ impl RenderCache {
     }
 
     /// Bring every cell up to date (only changed cells are wrapped again) and recount.
-    /// `places` says where each cell sits among the steps (`Place::OWN` past its end).
+    /// `places` says where each cell sits among the steps (`Place::OWN` past its end);
+    /// `mark` a command row's "outside the sandbox" (`AppState::outside_mark`).
     pub fn sync(
         &mut self,
         cells: &[Cell],
@@ -1160,6 +1178,7 @@ impl RenderCache {
         width: u16,
         pal: &Palette,
         show: bool,
+        mark: &dyn Fn(&Cell) -> Option<&'static str>,
     ) {
         self.cells.truncate(cells.len());
         self.cells.resize_with(cells.len(), || None);
@@ -1167,8 +1186,13 @@ impl RenderCache {
         let mut at = 0;
         for (i, (slot, cell)) in self.cells.iter_mut().zip(cells).enumerate() {
             let place = places.get(i).unwrap_or(&Place::OWN);
+            let mark = mark(cell);
             let fresh = slot.as_ref().is_some_and(|w| {
-                w.version == cell.version && w.width == width && w.show == show && w.place == *place
+                w.version == cell.version
+                    && w.width == width
+                    && w.show == show
+                    && w.place == *place
+                    && w.mark == mark
             });
             if !fresh {
                 *slot = Some(Wrapped {
@@ -1176,7 +1200,8 @@ impl RenderCache {
                     width,
                     show,
                     place: place.clone(),
-                    lines: cell_lines(cell, width, pal, show, place),
+                    mark,
+                    lines: cell_lines(cell, width, pal, show, place, mark),
                 });
             }
             self.starts.push(at);
@@ -3043,7 +3068,7 @@ mod tests {
         };
         let mut out = Vec::new();
         for s in [&found, &failed] {
-            trace_tool(&low_view::search::cell(s), false, 100, &pal, &mut out);
+            trace_tool(&low_view::search::cell(s), false, 100, &pal, None, &mut out);
         }
         assert_eq!(
             text(&out),
@@ -3063,10 +3088,10 @@ mod tests {
             },
         });
         let mut out = Vec::new();
-        trace_tool(&running, false, 100, &pal, &mut out);
+        trace_tool(&running, false, 100, &pal, None, &mut out);
         assert_eq!(text(&out), ["  │ ⌕ searching the web · rust 2027 gen…"]);
         assert_eq!(
-            text(&own_lines(&running, 100, &pal, false)),
+            text(&own_lines(&running, 100, &pal, false, None)),
             ["  ⌕ searching the web · rust 2027 gen…"]
         );
         let mut answer = Cell::new(CellKind::Assistant, "Rust 2027 is out.");
@@ -3075,7 +3100,7 @@ mod tests {
             WebSource::new("https://www.lwn.net/b", "B"),
             WebSource::new("https://blog.rust-lang.org/c", "C"),
         ];
-        let lines = text(&own_lines(&answer, 100, &pal, false));
+        let lines = text(&own_lines(&answer, 100, &pal, false, None));
         assert_eq!(
             lines.last().map(String::as_str),
             Some("  Sources · blog.rust-lang.org · lwn.net")
@@ -3127,7 +3152,7 @@ mod tests {
         });
         let cell = st.cells.last().unwrap().clone();
         let pal = Palette::new(low_view::theme::low_dark());
-        let t = text(&cell_lines(&cell, 64, &pal, false, &Place::OWN));
+        let t = text(&cell_lines(&cell, 64, &pal, false, &Place::OWN, None));
         // A blank line, the title, then one line for each of the report's.
         assert_eq!(t.len(), 2 + 4);
         assert_eq!(t[1], "  Usage");

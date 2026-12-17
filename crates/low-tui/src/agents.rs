@@ -499,8 +499,14 @@ impl Page {
             );
             self.places = (Some(key), places);
         }
-        self.cache
-            .sync(&st.cells, &self.places.1, self.width, pal, st.show_thinking);
+        self.cache.sync(
+            &st.cells,
+            &self.places.1,
+            self.width,
+            pal,
+            st.show_thinking,
+            &|c| st.outside_mark(c),
+        );
     }
 
     /// Move the window by `delta` lines (negative: toward older lines); reaching the end
