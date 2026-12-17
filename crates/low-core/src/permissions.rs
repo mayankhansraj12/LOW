@@ -763,15 +763,22 @@ impl Permissions {
         }
         // Leaving the sandbox is asked whatever the allow rules, except in Allow
         // everything (the user's own, confirmed choice), where the command is judged as
-        // any other. "This pattern" lets the same pattern leave for the rest of the
-        // session ([`OUTSIDE_RULE`]); in Plan mode, for what cannot be undone and with
-        // `[sandbox] always_ask_to_leave` (which asks in every mode) it is asked every time.
+        // any other, unless it carries a risk no grant allows ([`once_only`]: administrator,
+        // credential stores and saved passwords, a download piped into a shell, what LOW
+        // cannot see): the sandbox keeps those out, so leaving it is asked once. "This
+        // pattern" lets the same pattern leave for the rest of the session
+        // ([`OUTSIDE_RULE`]); in Plan mode, for what cannot be undone and with `[sandbox]
+        // always_ask_to_leave` (which asks in every mode) it is asked every time.
         let leaving = kind == ToolKind::Execute
             && self.sandboxed
             && input.get("outside_sandbox").and_then(Value::as_bool) == Some(true);
-        if leaving && (!all || self.always_ask_to_leave) {
+        let guarded = all
+            && class
+                .as_ref()
+                .is_some_and(|c| c.risks.iter().any(|r| once_only(r)));
+        if leaving && (!all || self.always_ask_to_leave || guarded) {
             let c = class.as_ref().expect("a command is classified");
-            let strict = self.always_ask_to_leave || mode == PermissionMode::Plan;
+            let strict = self.always_ask_to_leave || mode == PermissionMode::Plan || guarded;
             let granted = !strict
                 && c.irreversible.is_empty()
                 && c.segments
