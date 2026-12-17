@@ -340,7 +340,10 @@ mod tests {
         std::os::unix::fs::symlink(&secret, &path).unwrap();
         assert_eq!(l.take().text, "mine\n");
         assert_eq!(l.all(1024), "mine\n");
-        assert!(Log::reopen(&path, LOG_CAP, 0).is_err(), "reopened through a link");
+        assert!(
+            Log::reopen(&path, LOG_CAP, 0).is_err(),
+            "reopened through a link"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
