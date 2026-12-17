@@ -320,7 +320,7 @@ async fn every_input_form_reaches_the_terminal_interface() {
     follow(&mut c, &mut g, |g| !g.shows("┌ Help")).await;
     // Shift+Tab changes the mode, through the engine.
     key(&mut c, &id, json!({"code": "back_tab", "mods": ["shift"]})).await;
-    follow(&mut c, &mut g, |g| g.text()[0].ends_with("accept-edits")).await;
+    follow(&mut c, &mut g, |g| g.text()[0].contains("accept-edits")).await;
     // The wheel scrolls; Enter sends what was typed, and the answer arrives.
     c.ok("term.input", json!({"id": id, "scroll": 3})).await;
     c.ok("term.input", json!({"id": id, "scroll": -3})).await;
@@ -736,9 +736,10 @@ async fn allow_everything_is_confirmed_through_the_host() {
         .await;
     assert_eq!(info["acked"], false);
     key(&mut c, &id, json!({"code": "char", "ch": "y", "mods": []})).await;
-    // The header's mode chip, on one of the header's rows (the mark may take several).
+    // The header's mode chip, on one of the header's rows (the mark may take several); the
+    // sandbox chip may follow it.
     follow(&mut c, &mut g, |g| {
-        g.text().iter().take(4).any(|r| r.ends_with("ALLOW ALL"))
+        g.text().iter().take(4).any(|r| r.contains("ALLOW ALL"))
     })
     .await;
     let info = c
