@@ -584,7 +584,7 @@ How much of the context window each part may take, and when LOW compacts
 cloud_max_tokens = 200000        # cap on a cloud model's window, even if it allows more
 max_read_secs_per_result = 15.0  # local tool output is capped at what the model reads in this time
 cloud_result_cap = 10000         # tool output cap (tokens) for cloud models
-warn_pct = 70                    # context meter turns yellow here
+warn_pct = 70                    # context meter takes the warning colour here
 compact_pct_local = 90           # compaction is suggested (or run) at this fill, local models
 compact_pct_cloud = 80           # same, cloud models
 auto_compact = true              # compact automatically instead of only suggesting it
@@ -595,7 +595,7 @@ auto_compact = true              # compact automatically instead of only suggest
 | `cloud_max_tokens` | `200000` | Largest window for cloud models | A cloud model's window counts as at most this, even when the model allows more |
 | `max_read_secs_per_result` | `15.0` | Longest tool result, local models | A local model's tool output is capped at what it reads in this many seconds, clamped to 600 to 4,000 tokens |
 | `cloud_result_cap` | `10000` | Longest tool result, cloud models | The tool output cap, in tokens, for cloud models |
-| `warn_pct` | `70` | Warn at | The context meter turns yellow at this fill, in percent |
+| `warn_pct` | `70` | Warn at | The context meter takes the warning colour at this fill, in percent |
 | `compact_pct_local` | `90` | Compact at, local models | Compaction is suggested, or run, at this fill |
 | `compact_pct_cloud` | `80` | Compact at, cloud models | The same, for cloud models |
 | `auto_compact` | `true` | Compact automatically | Compact automatically instead of only suggesting it |

@@ -175,7 +175,7 @@ memory and summary, pins, your messages, replies, reasoning, tool results) and b
 item; for local models it also shows how much is cached on the server, the measured
 reading speed and how long re-reading everything would take. `/files` lists the attached
 files with their tokens, and the apps' meter counts them as "Attached files". The meter in the status bar
-turns yellow at 70% and red at the compaction point.
+takes the warning colour at 70% and turns red at the compaction point.
 
 ## Settings
 
