@@ -6,6 +6,12 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **Venice models offer the efforts they take.** Venice models had no effort picker and
+  reasoned at their own default. Each model now offers the levels Venice's model list
+  names for it (Off, Extra high and Max where it takes them), and sends them as they are;
+  a model whose effort cannot be set still has none.
+
 ## [0.3.1] - 2026-12-17
 
 ChatGPT plan models offer the effort levels they take.

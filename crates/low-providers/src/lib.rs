@@ -5,6 +5,7 @@
 
 pub mod anthropic;
 pub mod auth;
+pub mod efforts;
 pub mod http;
 pub mod mock;
 pub mod openai_chat;
@@ -263,6 +264,12 @@ pub trait Provider: Send + Sync {
         Ok(ServerInfo::default())
     }
     fn cache_profile(&self) -> CacheProfile;
+    /// The effort levels `model` takes, lowest first, as the provider's model list last
+    /// named them; `None` when it has not said.
+    fn efforts(&self, model: &str) -> Option<Vec<low_types::ReasoningLevel>> {
+        let _ = model;
+        None
+    }
     /// What `model` takes of attached files (plan-attachments 4.2), given what is known of
     /// its capabilities. The default takes text only.
     fn input_limits(

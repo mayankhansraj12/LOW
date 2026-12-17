@@ -11,6 +11,7 @@
 //! later) and are sent no breakpoint: OpenRouter uses only the last one, and each write
 //! is billed.
 
+use crate::efforts::Efforts;
 use crate::http::{self, Secret};
 use crate::sse::SseParser;
 use crate::{
@@ -95,6 +96,9 @@ pub struct OpenAiCompat {
     headers: Vec<(String, String)>,
     /// The server refused `prompt_cache_key`; it is left out from then on.
     cache_key_refused: AtomicBool,
+    /// The effort levels each model takes, as the last model list named them (Venice's
+    /// `reasoningEffortOptions`); a model it did not name gets the dialect's own.
+    efforts: Mutex<BTreeMap<String, Efforts>>,
 }
 
 /// The field OpenAI's prompt-cache routing key travels in.
@@ -144,6 +148,7 @@ impl OpenAiCompat {
             })),
             headers: Vec::new(),
             cache_key_refused: AtomicBool::new(false),
+            efforts: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -315,6 +320,14 @@ pub fn openrouter_anthropic(model: &str) -> bool {
 /// Control messages are never sent (no Chat Completions server has such an item); the
 /// latest effort change among them replaces the top-level effort.
 pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
+    build_body_for(req, dialect, None)
+}
+
+/// [`build_body`] for a model that takes `efforts`, as its provider's model list names
+/// them: a level it takes is sent as it is (`xhigh`, `max`), another as the nearest lower
+/// one it takes (else its lowest), and `off` it does not take sends no reasoning settings.
+/// Without them, the dialect's own levels.
+pub fn build_body_for(req: &ChatRequest, dialect: Dialect, efforts: Option<Efforts>) -> Value {
     let cached = dialect == Dialect::OpenRouter && openrouter_anthropic(&req.model);
     let (stable, tail) = crate::anthropic::cache_ttls(req.cache);
     let mut messages: Vec<Value> = Vec::with_capacity(req.messages.len() + 1);
@@ -363,6 +376,10 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
         }
     }
     let level = latest_effort(&req.messages).or(req.reasoning.level);
+    let level = match efforts {
+        Some(e) => level.and_then(|l| e.fit(l)),
+        None => level,
+    };
 
     let mut body = Map::new();
     body.insert("model".into(), json!(req.model));
@@ -438,6 +455,8 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
             Dialect::Venice => {
                 if level == ReasoningLevel::Off {
                     body.insert("reasoning".into(), json!({"enabled": false}));
+                } else if efforts.is_some() {
+                    body.insert("reasoning_effort".into(), json!(level.as_str()));
                 } else {
                     body.insert("reasoning_effort".into(), json!(effort_word(level)));
                 }
@@ -1154,6 +1173,13 @@ pub fn parse_models(v: &Value, dialect: Dialect, props: Option<&Value>) -> Vec<M
                     {
                         info.caps.tools = tools;
                     }
+                    if dialect == Dialect::Venice
+                        && let Some(efforts) = venice_efforts(m)
+                    {
+                        info.caps.reasoning = low_types::ReasoningKind::Effort {
+                            levels: efforts.levels(),
+                        };
+                    }
                     // OpenAI reads a PDF wherever it reads images; elsewhere only the
                     // configuration says so (plan-attachments 6.1).
                     info.caps.pdf = dialect == Dialect::OpenAi && info.caps.vision;
@@ -1162,6 +1188,17 @@ pub fn parse_models(v: &Value, dialect: Dialect, props: Option<&Value>) -> Vec<M
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The efforts a Venice model takes: its `model_spec.capabilities.reasoningEffortOptions`
+/// when `supportsReasoningEffort` is on. `None` for a model whose effort cannot be set.
+fn venice_efforts(m: &Value) -> Option<Efforts> {
+    let caps = m.pointer("/model_spec/capabilities")?;
+    if caps.get("supportsReasoningEffort").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let words = caps.get("reasoningEffortOptions")?.as_array()?;
+    Some(Efforts::words(words.iter().filter_map(Value::as_str)))
 }
 
 /// Whether an OpenAI model id takes image input: GPT-4o, GPT-4.1 and later GPT models, and
@@ -1203,7 +1240,20 @@ impl Provider for OpenAiCompat {
         } else {
             None
         };
+        if self.dialect == Dialect::Venice {
+            let listed = v.get("data").and_then(Value::as_array);
+            let efforts = listed
+                .into_iter()
+                .flatten()
+                .filter_map(|m| Some((m.get("id")?.as_str()?.to_string(), venice_efforts(m)?)));
+            *self.efforts.lock().unwrap_or_else(|e| e.into_inner()) = efforts.collect();
+        }
         Ok(parse_models(&v, self.dialect, props.as_ref()))
+    }
+
+    fn efforts(&self, model: &str) -> Option<Vec<ReasoningLevel>> {
+        let known = self.efforts.lock().unwrap_or_else(|e| e.into_inner());
+        known.get(model).map(|e| e.levels())
     }
 
     async fn stream(
@@ -1215,7 +1265,13 @@ impl Provider for OpenAiCompat {
         let mut notes = Vec::new();
         let sent_at = Instant::now();
         let resp = loop {
-            let mut body = build_body(&req, self.dialect);
+            let efforts = self
+                .efforts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&req.model)
+                .copied();
+            let mut body = build_body_for(&req, self.dialect, efforts);
             let with_key = if self.cache_key_refused.load(Ordering::Relaxed) {
                 if let Some(o) = body.as_object_mut() {
                     o.remove(CACHE_KEY_FIELD);
@@ -1600,6 +1656,57 @@ mod tests {
         );
         r.tools = Arc::from(Vec::new());
         assert_eq!(build_body(&r, Dialect::OpenAi)["reasoning_effort"], "low");
+    }
+
+    #[test]
+    fn a_venice_model_gets_the_efforts_its_list_names() {
+        use ReasoningLevel::*;
+        let sent = |level, efforts| {
+            let mut r = req_with_history();
+            r.extra.clear();
+            r.reasoning = ReasoningConfig { level: Some(level) };
+            let b = build_body_for(&r, Dialect::Venice, efforts);
+            (b["reasoning_effort"].clone(), b["reasoning"].clone())
+        };
+        // Unknown: high at most.
+        assert_eq!(sent(Max, None).0, "high");
+        // Listed: as it is, else the nearest lower one it takes, else its lowest.
+        let kimi = Some(Efforts::words(["none", "low", "high", "max"]));
+        assert_eq!(sent(Max, kimi).0, "max");
+        assert_eq!(sent(XHigh, kimi).0, "high");
+        assert_eq!(sent(Medium, kimi).0, "low");
+        assert_eq!(sent(Off, kimi).1, json!({"enabled": false}));
+        // `off` a model does not take: no reasoning settings at all.
+        let claude = Some(Efforts::words(["low", "medium", "high", "xhigh", "max"]));
+        assert_eq!(sent(Off, claude), (Value::Null, Value::Null));
+        assert_eq!(sent(XHigh, claude).0, "xhigh");
+    }
+
+    #[test]
+    fn venice_models_list_their_efforts() {
+        use ReasoningLevel::*;
+        let v = json!({"data": [
+            {"id": "kimi-k3", "model_spec": {"capabilities": {"supportsReasoning": true,
+                "supportsReasoningEffort": true,
+                "reasoningEffortOptions": ["none", "low", "high", "max"]}}},
+            {"id": "inkling-2-mini", "model_spec": {"capabilities": {
+                "supportsReasoningEffort": true,
+                "reasoningEffortOptions": ["minimal", "low", "xhigh"]}}},
+            {"id": "seed-2-1-turbo", "model_spec": {"capabilities": {
+                "supportsReasoning": true, "supportsReasoningEffort": false}}},
+        ]});
+        let ms = parse_models(&v, Dialect::Venice, None);
+        let effort = |i: usize| match &ms[i].caps.reasoning {
+            low_types::ReasoningKind::Effort { levels } => Some(levels.clone()),
+            _ => None,
+        };
+        assert_eq!(effort(0), Some(vec![Off, Low, High, Max]));
+        assert_eq!(
+            effort(1),
+            Some(vec![Low, XHigh]),
+            "minimal has no level in LOW"
+        );
+        assert_eq!(effort(2), None);
     }
 
     #[test]
