@@ -231,7 +231,7 @@ mod tests {
         let words = shield(sandbox_line(&info, Some(&allow)));
         assert!(!words.contains("cannot use the network"), "{words}");
         assert!(
-            words.ends_with("may run again outside it without asking."),
+            words.ends_with("runs as administrator or runs what LOW cannot read."),
             "{words}"
         );
         let failed = SessionSandbox {

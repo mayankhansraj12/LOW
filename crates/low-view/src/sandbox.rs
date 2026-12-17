@@ -204,10 +204,7 @@ mod tests {
             "Commands start inside the OS sandbox: they write only in the project and the \
              temporary folders, and cannot use the network."
         );
-        assert!(
-            tip(&s, PermissionMode::AllowAll, None)
-                .ends_with("A command the sandbox stops may run again outside it without asking.")
-        );
+        assert!(tip(&s, PermissionMode::AllowAll, None).ends_with(words::SANDBOX_TIP_LEAVE));
         let asks = SessionSandbox {
             always_ask_to_leave: true,
             ..s.clone()
@@ -242,7 +239,8 @@ mod tests {
             AllowAllLine::Shield(
                 "Sandbox on: commands start inside it and can write only inside this project \
                  and cannot use the network. One the sandbox stops may run again outside it \
-                 without asking."
+                 without asking, unless it reads credentials, runs as administrator or runs \
+                 what LOW cannot read."
                     .into()
             )
         );

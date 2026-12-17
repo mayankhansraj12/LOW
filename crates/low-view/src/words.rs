@@ -427,7 +427,7 @@ words! { SHARED:
     SANDBOX_TIP_UNAVAILABLE = "Commands run outside the OS sandbox: there is none here ({why}).";
     SANDBOX_TIP_FAILED = "Commands are refused: the sandbox check failed. Turn the sandbox off in Settings › Permissions, or see low doctor.";
     /// After the tip in Allow everything, with the sandbox on.
-    SANDBOX_TIP_LEAVE = "A command the sandbox stops may run again outside it without asking.";
+    SANDBOX_TIP_LEAVE = "A command the sandbox stops may run again outside it without asking, unless it reads credentials, runs as administrator or runs what LOW cannot read.";
     SANDBOX_TIP_LEAVE_ASKS = "A command that leaves the sandbox asks first.";
     SANDBOX_TIP_NEW_SESSIONS = "Settings have changed since this session opened; the change applies to new sessions.";
     /// The Allow everything dialog's sandbox line. `{network}`: "" or one of
@@ -435,7 +435,7 @@ words! { SHARED:
     ALLOW_ALL_SANDBOX_ON = "Sandbox on: commands start inside it and can write only inside this project{network}. {leave}";
     ALLOW_ALL_NET_OFF = " and cannot use the network";
     ALLOW_ALL_NET_ALLOWLIST = " and reach only the allowed domains";
-    ALLOW_ALL_LEAVE = "One the sandbox stops may run again outside it without asking.";
+    ALLOW_ALL_LEAVE = "One the sandbox stops may run again outside it without asking, unless it reads credentials, runs as administrator or runs what LOW cannot read.";
     ALLOW_ALL_LEAVE_ASKS = "Leaving the sandbox still asks.";
     ALLOW_ALL_SANDBOX_CHECKING = "Sandbox being checked: commands wait for the check, then start inside it.";
     /// The dialog's warning strip when commands do not run inside the sandbox.
