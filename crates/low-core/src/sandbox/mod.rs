@@ -24,7 +24,7 @@ use crate::config::{Config, Paths};
 use crate::netproxy::{self, Endpoint, Proxy};
 use crate::permissions::AutoBasis;
 use low_jail::{bwrap, landlock, seccomp};
-use low_types::{NetMode, ProbeResult, SandboxKind, SandboxState, SandboxStatus};
+use low_types::{NetMode, ProbeResult, SandboxKind, SandboxState, SandboxStatus, SessionSandbox};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -836,6 +836,27 @@ impl Sandbox {
         SIGNS.iter().any(|s| output.contains(s)).then_some(HINT)
     }
 
+    /// How the session's commands run now: inside it once its check passed, refused when
+    /// it failed.
+    pub fn report(&self) -> SessionSandbox {
+        let (state, reason) = match self.gate.get() {
+            GateState::Verified(_) => (SandboxState::Verified, None),
+            GateState::Unknown => (SandboxState::Checking, None),
+            GateState::Failed(what) => (SandboxState::Failed, Some(refusal(&what))),
+            GateState::Unavailable => (
+                SandboxState::Failed,
+                Some(refusal("no mechanism was found")),
+            ),
+        };
+        SessionSandbox {
+            state,
+            kind: self.kind(),
+            net: self.policy.net,
+            reason,
+            always_ask_to_leave: false,
+        }
+    }
+
     pub fn kind(&self) -> SandboxKind {
         match self.gate.get() {
             GateState::Verified(m) => m.kind(),
@@ -901,12 +922,15 @@ pub fn env(cache: &Path, set: &dyn Fn(&str) -> bool) -> Vec<(OsString, OsString)
 /// How a session runs shell commands.
 #[derive(Clone, Debug, Default)]
 pub enum Session {
-    /// As v0.1: `[sandbox]` is off, or no mechanism exists here (the status says so).
+    /// As v0.1: `[sandbox]` is off.
     #[default]
     Off,
     Wrapped(Arc<Sandbox>),
     /// Commands are refused, with this message (the check failed, or is still running).
     Refuse(String),
+    /// `[sandbox]` is on, but no mechanism exists here: commands run as with `Off`, and
+    /// this says why.
+    Unavailable(String),
 }
 
 impl Session {
@@ -917,6 +941,69 @@ impl Session {
             _ => Arc::new(Proxy::new()),
         }
     }
+
+    /// How the session runs its commands now: what it was opened with, and its check's
+    /// answer as the gate has it.
+    pub fn report(&self) -> SessionSandbox {
+        match self {
+            Session::Off => SessionSandbox::default(),
+            Session::Wrapped(s) => s.report(),
+            Session::Refuse(why) => SessionSandbox {
+                state: SandboxState::Failed,
+                reason: Some(why.clone()),
+                ..Default::default()
+            },
+            Session::Unavailable(why) => SessionSandbox {
+                state: SandboxState::Unavailable,
+                reason: Some(why.clone()),
+                ..Default::default()
+            },
+        }
+    }
+}
+
+/// What [`session_report`] keeps of a session: its sandbox while it lives (never keeping it
+/// alive: its proxy stops with the session), or what it was opened with.
+enum Kept {
+    Live(std::sync::Weak<Sandbox>),
+    Fixed(SessionSandbox),
+}
+
+/// The sessions opened in this process, by id, the newest last; at most [`KEPT`].
+static SESSIONS: LazyLock<Mutex<Vec<(String, Kept, bool)>>> = LazyLock::new(Default::default);
+const KEPT: usize = 256;
+
+/// Keep how the session in `session_dir` (its folder is named by its id) runs commands,
+/// for [`session_report`].
+fn keep(session_dir: &Path, s: &Session, always_ask: bool) {
+    let Some(id) = session_dir.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let kept = match s {
+        Session::Wrapped(sb) => Kept::Live(Arc::downgrade(sb)),
+        other => Kept::Fixed(other.report()),
+    };
+    let mut all = SESSIONS.lock().unwrap();
+    all.retain(|(i, ..)| i != id);
+    all.push((id.to_string(), kept, always_ask));
+    if all.len() > KEPT {
+        let extra = all.len() - KEPT;
+        all.drain(..extra);
+    }
+}
+
+/// How the session `id`, opened in this process, runs its commands now ([`Session::report`]),
+/// with `[sandbox] always_ask_to_leave` as it was when it opened; `None` for a session this
+/// process did not open, or that has closed. Runs nothing.
+pub fn session_report(id: &str) -> Option<SessionSandbox> {
+    let all = SESSIONS.lock().unwrap();
+    let (_, kept, always_ask) = all.iter().rev().find(|(i, ..)| i == id)?;
+    let mut r = match kept {
+        Kept::Live(w) => w.upgrade()?.report(),
+        Kept::Fixed(r) => r.clone(),
+    };
+    r.always_ask_to_leave = *always_ask && r.on();
+    Some(r)
 }
 
 /// The check key and the gate, when the sandbox is on and a mechanism may exist.
@@ -941,11 +1028,23 @@ pub fn for_session(
     session_dir: &Path,
     user_roots: &[PathBuf],
 ) -> Session {
+    let s = open(cfg, paths, cwd, session_dir, user_roots);
+    keep(session_dir, &s, cfg.sandbox.always_ask_to_leave);
+    s
+}
+
+fn open(
+    cfg: &Config,
+    paths: &Paths,
+    cwd: &Path,
+    session_dir: &Path,
+    user_roots: &[PathBuf],
+) -> Session {
     if !cfg.sandbox.enabled {
         return Session::Off;
     }
     let Some((c, key, gate)) = keyed(cfg, paths) else {
-        return Session::Off;
+        return Session::Unavailable(candidates().none);
     };
     // LOW makes the session folder itself; it is a root, so it must exist to be named.
     let _ = std::fs::create_dir_all(session_dir);
@@ -955,7 +1054,7 @@ pub fn for_session(
         key,
     };
     match gate.get() {
-        GateState::Unavailable => return Session::Off,
+        GateState::Unavailable => return Session::Unavailable(c.none),
         GateState::Failed(what) => return Session::Refuse(refusal(&what)),
         GateState::Unknown => in_background(&input, &gate),
         GateState::Verified(_) => {
@@ -1491,6 +1590,49 @@ mod tests {
         // The network switch is part of the key: turning it on asks for a new check.
         cfg.sandbox.network = true;
         assert_eq!(status(&cfg, &paths).state, SandboxState::Checking);
+    }
+
+    #[test]
+    fn each_session_reports_its_own_sandbox() {
+        let paths = home("report");
+        let dir = std::env::temp_dir();
+        let id = format!("s-report-{}", fastrand::u32(..));
+        let mut cfg = Config::default();
+        // Opened with the sandbox off: off for its life, whatever Settings says later.
+        let off = for_session(&cfg, &paths, &dir, &dir.join(&id), &[]);
+        assert_eq!(session_report(&id), Some(SessionSandbox::default()));
+        assert!(!off.report().on());
+        assert_eq!(session_report("never-opened"), None);
+        if candidates().mechs.is_empty() {
+            return;
+        }
+        // Opened again with it on and verified, with the allowlist and always-ask.
+        cfg.sandbox.enabled = true;
+        cfg.sandbox.allowlist = true;
+        cfg.sandbox.always_ask_to_leave = true;
+        let c = candidates();
+        let key = cache::key(&c.mechs, NetMode::Allowlist, helper().as_ref(), None);
+        let mut e = cache::Entry::new(&key);
+        e.verify(c.mechs[0].clone(), vec![ProbeResult::default()]);
+        cache::save(&paths, &e);
+        let on = for_session(&cfg, &paths, &dir, &dir.join(&id), &[]);
+        let r = session_report(&id).unwrap();
+        assert_eq!(
+            (r.state, r.net, r.always_ask_to_leave),
+            (SandboxState::Verified, NetMode::Allowlist, true)
+        );
+        assert!(r.on() && r.reason.is_none());
+        // Its gate fails: the session says its commands are refused.
+        let Session::Wrapped(sb) = &on else {
+            panic!("wrapped")
+        };
+        sb.fail("the wrapper did not start (test)");
+        let r = session_report(&id).unwrap();
+        assert_eq!(r.state, SandboxState::Failed);
+        assert!(r.reason.unwrap().contains("The sandbox check failed"));
+        // Closed: nothing is kept alive, nothing said.
+        drop(on);
+        assert_eq!(session_report(&id), None);
     }
 
     #[test]

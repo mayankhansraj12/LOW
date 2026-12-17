@@ -1173,6 +1173,40 @@ pub struct SandboxStatus {
     pub readers: Option<String>,
 }
 
+/// How one session runs its shell commands (`bash`, `!`, background commands): what it
+/// was opened with, which a later change of `[sandbox]` does not alter, and its check's
+/// answer, which may come after it opened. The status chip, the Allow everything dialog and
+/// the command rows say this, never the sandbox as Settings now has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSandbox {
+    /// `Verified`: commands run inside the sandbox. `Checking`: they will, once the check
+    /// passes; the first waits for it. `Failed`: they are refused. `Off` (`[sandbox]` was
+    /// off when the session opened) and `Unavailable` (no mechanism here): they run
+    /// unsandboxed.
+    pub state: SandboxState,
+    /// The mechanism, when there is one.
+    #[serde(default)]
+    pub kind: SandboxKind,
+    /// What sandboxed commands may do on the network; `Off` when they are not sandboxed.
+    #[serde(default)]
+    pub net: NetMode,
+    /// Why commands do not run inside it, in a sentence: the failing probe, or why there is
+    /// no mechanism.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// `[sandbox] always_ask_to_leave` as the session has it: a command that leaves the
+    /// sandbox asks, Allow everything included.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always_ask_to_leave: bool,
+}
+
+impl SessionSandbox {
+    /// Commands start inside the sandbox (or will, once its check passes).
+    pub fn on(&self) -> bool {
+        matches!(self.state, SandboxState::Verified | SandboxState::Checking)
+    }
+}
+
 /// What the "Allow everything in <project>?" dialog says (`permissions.allow_all_info`,
 /// plan 3.1.3, ui-spec 6.15). Every field is always written.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

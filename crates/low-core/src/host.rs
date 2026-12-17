@@ -1150,6 +1150,13 @@ impl Host {
         crate::acks::Acks::load(&self.inner.paths).folders().count() as u32
     }
 
+    /// How the open session `id` runs its commands: with the sandbox it was opened with,
+    /// which a change in Settings does not alter ([`crate::sandbox::session_report`]).
+    /// `None` for a session this process does not run. Runs nothing.
+    pub fn session_sandbox(&self, id: &SessionId) -> Option<low_types::SessionSandbox> {
+        crate::sandbox::session_report(&id.0)
+    }
+
     /// The OS sandbox's status as last checked. Runs nothing.
     pub fn sandbox_status(&self) -> low_types::SandboxStatus {
         crate::sandbox::status(&self.config(), &self.inner.paths)
