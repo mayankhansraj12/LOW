@@ -35,6 +35,9 @@ sed -f script.sed a.txt	-	no	no	*
 sed 's/[[:space:]]/_/g' a.txt	-	no	yes	-
 sed 's/[[:space:]/]/g;/w /tmp/pwned' in.txt	-	no	no	*
 sed -n 's/[[:space:]/]/g;/w ./build.rs' in.txt	-	no	no	*
+sed ':a;N;$!ba;s/\n/ /g' a.txt	-	no	yes	-
+sed -n ':a w out.txt' in.txt	-	no	no	*
+sed -n 'b end w out.txt' in.txt	-	no	no	*
 awk '{print $1}' a.txt	-	no	yes	-
 awk -F: '$3 > 100 {print $1}' a.txt	-	no	yes	-
 awk '{ if ($2 > 3) print $1 }' a.txt	-	no	yes	-

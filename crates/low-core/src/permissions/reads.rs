@@ -262,11 +262,20 @@ fn sed_script(s: &str) -> bool {
             }
             ':' | 'b' | 't' | 'T' => {
                 blank(&c, &mut i);
+                let start = i;
                 while c
                     .get(i)
                     .is_some_and(|x| *x != '\n' && *x != ';' && *x != '}')
                 {
                     i += 1;
+                }
+                // GNU sed ends a label at a blank, BSD sed at the end of the line (a `;`
+                // and a `}` included): a label with a blank or `#` in it, or a `}` after
+                // it, is read as different commands by the two.
+                if c[start..i].iter().any(|x| x.is_whitespace() || *x == '#')
+                    || c.get(i) == Some(&'}')
+                {
+                    return false;
                 }
             }
             'y' => {
@@ -823,6 +832,11 @@ mod tests {
             "s/[a/x/",
             "s]a[x]]b]",
             "s:[[:alpha:]]:x:",
+            ":a w out.txt",
+            "b end w out.txt",
+            "t x\tw out",
+            ":a#x\nw out",
+            "/x/{b end};w out;}",
             "p x",
             "s/a/b",
             "s\\a\\b\\",
