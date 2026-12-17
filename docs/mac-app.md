@@ -384,7 +384,9 @@ draws every screen of the design review (`mac-workspace-chat`, `mac-review-mode`
 variants) into `DIR` and exits. `--hero-frames DIR [--light]` draws the frames of the
 README's animated picture (the launch, then a message sent and answered on the agents
 screen) into `DIR` and exits; `scripts/hero-gif.sh` turns them into
-`docs/assets/hero-mac-dark.gif` and `hero-mac-light.gif`. `--help` lists the options.
+`docs/assets/hero-mac-dark.gif` and `hero-mac-light.gif`. Both draw in windows far off
+the screens and never become the active app, so they take no focus. `--help` lists the
+options.
 
 To run the integration tests against a real helper:
 

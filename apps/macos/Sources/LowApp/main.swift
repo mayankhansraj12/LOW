@@ -184,15 +184,16 @@ if let problem = options.problem {
 }
 Launch.options = options
 if let screens = options.screens {
-    // No window of the app's own and no Dock icon: the captures' windows are off screen.
-    NSApplication.shared.setActivationPolicy(.accessory)
+    // No window of the app's own, no Dock icon, and never the active app: the captures'
+    // windows are off screen and cannot take focus.
+    NSApplication.shared.setActivationPolicy(.prohibited)
     let dir = URL(fileURLWithPath: screens, isDirectory: true)
     Task { @MainActor in exit(await Screens.run(into: dir)) }
     NSApplication.shared.run()
 }
 if let frames = options.heroFrames {
-    // As `--screens`: no window of the app's own, the frames' window off screen.
-    NSApplication.shared.setActivationPolicy(.accessory)
+    // As `--screens`: never the active app, the frames' window off screen.
+    NSApplication.shared.setActivationPolicy(.prohibited)
     let dir = URL(fileURLWithPath: frames, isDirectory: true)
     let light = options.light
     Task { @MainActor in exit(await HeroFrames.run(into: dir, light: light)) }
