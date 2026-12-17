@@ -29,11 +29,12 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 /// The most sub-agents at once (`[agents] parallel`, `[providers.<id>] parallel`).
-pub const PARALLEL_MAX: u32 = 8;
+pub const PARALLEL_MAX: u32 = 24;
 /// The most at once on the ChatGPT plan, until a live test says otherwise.
 pub const PLAN_PARALLEL: u32 = 4;
-/// The most `task` calls one answer starts; the rest are refused.
-pub const BATCH_MAX: usize = 16;
+/// The most `task` calls one answer starts; the rest are refused. As many as may run at
+/// once, so one step can fill every slot.
+pub const BATCH_MAX: usize = PARALLEL_MAX as usize;
 /// A live sub-agent's steps kept in a snapshot.
 pub const STEPS_KEPT: usize = 50;
 
@@ -600,7 +601,7 @@ pub fn saved(log: &Path) -> std::io::Result<Snapshot> {
 }
 
 /// The notice when one step asked for more sub-agents than start from one step:
-/// "Only 16 sub-agents start from one step; 4 were not started."
+/// "Only 24 sub-agents start from one step; 4 were not started."
 pub fn too_many_notice(left_out: usize) -> String {
     let were = if left_out == 1 { "was" } else { "were" };
     format!("Only {BATCH_MAX} sub-agents start from one step; {left_out} {were} not started.")
@@ -799,9 +800,11 @@ mod tests {
     fn parallel_for_follows_the_model_and_the_provider() {
         let mut cfg = Config::default();
         let claude = ModelRef::new("anthropic", "claude");
-        assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 4);
+        assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 8);
         cfg.agents.parallel = 6;
         assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 6);
+        cfg.agents.parallel = 24;
+        assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 24);
         cfg.agents.parallel = 40;
         assert_eq!(
             parallel_for(&cfg, &claude, ProviderKind::OpenAi),
@@ -847,10 +850,10 @@ mod tests {
             None,
         );
         let hosted = ModelRef::new("hosted", "m");
-        assert_eq!(parallel_for(&cfg, &hosted, ProviderKind::OpenAiCompat), 4);
+        assert_eq!(parallel_for(&cfg, &hosted, ProviderKind::OpenAiCompat), 8);
 
-        // `[providers.<id>] parallel` wins over both, clamped to 1 to 8.
-        for (set, want) in [(3, 3), (0, 1), (12, PARALLEL_MAX)] {
+        // `[providers.<id>] parallel` wins over both, clamped to 1 to 24.
+        for (set, want) in [(3, 3), (0, 1), (24, 24), (30, PARALLEL_MAX)] {
             let cfg = with_provider(
                 "lan",
                 "openai-compatible",
@@ -1350,11 +1353,11 @@ mod tests {
         }
         assert_eq!(
             too_many_notice(4),
-            "Only 16 sub-agents start from one step; 4 were not started."
+            "Only 24 sub-agents start from one step; 4 were not started."
         );
         assert_eq!(
             too_many_notice(1),
-            "Only 16 sub-agents start from one step; 1 was not started."
+            "Only 24 sub-agents start from one step; 1 was not started."
         );
         assert_eq!(
             throttled_notice(2),

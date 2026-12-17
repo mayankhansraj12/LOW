@@ -63,7 +63,7 @@ pub fn locate(key: &str) -> Result<Setting, String> {
     }
     let leaf = match parts.as_slice() {
         ["providers", _, "web_search"] => Value::Bool(false),
-        // Sub-agents at once on this provider, 1 to 8 ([`check_value`]).
+        // Sub-agents at once on this provider, 1 to 24 ([`check_value`]).
         ["providers", _, "parallel"] => Value::from(1),
         ["providers", _, field] if PROVIDER_FIELDS.contains(field) => Value::String(String::new()),
         ["providers", _, "headers", _] => Value::String(String::new()),
@@ -167,17 +167,21 @@ pub fn set(paths: &Paths, key: &str, value: toml::Value) -> Result<(), SetError>
     Ok(())
 }
 
-/// Refuse a value the key cannot hold: `providers.<id>.parallel` is a whole number from 1
-/// to [`crate::subagent::PARALLEL_MAX`].
+/// Refuse a value the key cannot hold: `agents.parallel` and `providers.<id>.parallel` are
+/// whole numbers from 1 to [`crate::subagent::PARALLEL_MAX`].
 fn check_value(key: &str, value: &toml::Value) -> Result<(), SetError> {
     let max = i64::from(crate::subagent::PARALLEL_MAX);
-    match (key.split('.').collect::<Vec<_>>().as_slice(), value) {
-        (["providers", _, "parallel"], toml::Value::Integer(n)) if (1..=max).contains(n) => Ok(()),
-        (["providers", _, "parallel"], _) => Err(SetError::Key(format!(
-            "`{key}` is how many sub-agents run at once on this provider: a whole number from 1 \
-             to {max}"
+    let parts = key.split('.').collect::<Vec<_>>();
+    let what = match parts.as_slice() {
+        ["agents", "parallel"] => "on a cloud model",
+        ["providers", _, "parallel"] => "on this provider",
+        _ => return Ok(()),
+    };
+    match value {
+        toml::Value::Integer(n) if (1..=max).contains(n) => Ok(()),
+        _ => Err(SetError::Key(format!(
+            "`{key}` is how many sub-agents run at once {what}: a whole number from 1 to {max}"
         ))),
-        _ => Ok(()),
     }
 }
 
@@ -993,7 +997,7 @@ mod tests {
     }
 
     #[test]
-    fn a_providers_sub_agents_at_once_is_a_number_from_one_to_eight() {
+    fn a_providers_sub_agents_at_once_is_a_number_from_one_to_twenty_four() {
         let (home, paths) = temp_paths("parallel");
         std::fs::create_dir_all(&paths.config).unwrap();
         std::fs::write(
@@ -1019,19 +1023,31 @@ mod tests {
         let (cfg, error) = get(&paths);
         assert_eq!(error, None);
         assert_eq!(cfg.providers["together"].parallel, Some(4));
-        for bad in [
-            toml::Value::Integer(0),
-            toml::Value::Integer(9),
-            toml::Value::String("4".into()),
-            toml::Value::Float(2.5),
-        ] {
-            let e = set(&paths, "providers.together.parallel", bad.clone()).unwrap_err();
-            assert!(
-                matches!(e, SetError::Key(ref w) if w.contains("1 to 8")),
-                "{bad}: {e}"
-            );
+        for key in ["providers.together.parallel", "agents.parallel"] {
+            for bad in [
+                toml::Value::Integer(0),
+                toml::Value::Integer(25),
+                toml::Value::String("4".into()),
+                toml::Value::Float(2.5),
+            ] {
+                let e = set(&paths, key, bad.clone()).unwrap_err();
+                assert!(
+                    matches!(e, SetError::Key(ref w) if w.contains("1 to 24")),
+                    "{key} {bad}: {e}"
+                );
+            }
         }
         assert_eq!(get(&paths).0.providers["together"].parallel, Some(4));
+        set(
+            &paths,
+            "providers.together.parallel",
+            toml::Value::Integer(24),
+        )
+        .unwrap();
+        set(&paths, "agents.parallel", toml::Value::Integer(24)).unwrap();
+        let (cfg, _) = get(&paths);
+        assert_eq!(cfg.providers["together"].parallel, Some(24));
+        assert_eq!(cfg.agents.parallel, 24);
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -621,7 +621,7 @@ pub struct ProviderConfig {
     /// Left out: on for the providers that have one, off for a ChatGPT plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_search: Option<bool>,
-    /// Sub-agents at once on this provider, 1 to 8, in place of `[agents] parallel` (and of
+    /// Sub-agents at once on this provider, 1 to 24, in place of `[agents] parallel` (and of
     /// the one slot a server on a private address gets). Left out: those decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallel: Option<u32>,
@@ -1167,8 +1167,8 @@ pub struct AgentsConfig {
     /// Offer it to local models too. Off: one llama-server slot, so the child would evict
     /// the parent's cache.
     pub local: bool,
-    /// Sub-agents at once on a cloud model, 1 to 8 ([`AgentsConfig::parallel`] clamps). A
-    /// local model runs one at a time whatever this says.
+    /// Sub-agents at once on a cloud model, 1 to 24 ([`AgentsConfig::parallel`] clamps). A
+    /// local model's number comes from the computer, never from this.
     pub parallel: u32,
     /// Model steps a sub-agent takes at most; at the limit it is asked for its report.
     pub max_steps: u32,
@@ -1186,7 +1186,7 @@ pub struct AgentsConfig {
 }
 
 impl AgentsConfig {
-    /// `parallel` as it applies: clamped to 1 to 8 (`subagent::PARALLEL_MAX`).
+    /// `parallel` as it applies: clamped to 1 to 24 (`subagent::PARALLEL_MAX`).
     pub fn parallel(&self) -> u32 {
         self.parallel.clamp(1, crate::subagent::PARALLEL_MAX)
     }
@@ -1197,7 +1197,7 @@ impl Default for AgentsConfig {
         Self {
             enabled: true,
             local: false,
-            parallel: 4,
+            parallel: 8,
             max_steps: 40,
             timeout_secs: 900,
             max_tokens: 300_000,
@@ -1620,8 +1620,8 @@ sound = true
     #[test]
     fn the_sub_agents_parallel_and_turn_keys_parse_with_defaults_and_clamp() {
         let c: Config = toml::from_str("").unwrap();
-        assert_eq!(c.agents.parallel, 4);
-        assert_eq!(c.agents.parallel(), 4);
+        assert_eq!(c.agents.parallel, 8);
+        assert_eq!(c.agents.parallel(), 8);
         assert_eq!(c.agents.turn_max_tokens, 1_000_000);
         assert_eq!(c.agents.turn_timeout_secs, 1800);
         assert_eq!(c.agents.turn_max_cost_usd, 0.0);
@@ -1629,7 +1629,7 @@ sound = true
         let c: Config = toml::from_str(
             r#"
 [agents]
-parallel = 12
+parallel = 30
 turn_max_tokens = 0
 turn_timeout_secs = 600
 turn_max_cost_usd = 2.5
@@ -1641,7 +1641,7 @@ parallel = 2
 "#,
         )
         .unwrap();
-        assert_eq!((c.agents.parallel, c.agents.parallel()), (12, 8));
+        assert_eq!((c.agents.parallel, c.agents.parallel()), (30, 24));
         assert_eq!(c.agents.turn_max_tokens, 0);
         assert_eq!(c.agents.turn_timeout_secs, 600);
         assert_eq!(c.agents.turn_max_cost_usd, 2.5);

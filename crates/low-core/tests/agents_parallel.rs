@@ -467,14 +467,14 @@ async fn tasks_apart_run_as_two_batches_in_order() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_seventeenth_task_in_one_answer_is_not_started() {
-    let dir = tmp("seventeen");
-    let list: Vec<_> = (1..=17)
+async fn a_twenty_fifth_task_in_one_answer_is_not_started() {
+    let dir = tmp("twenty-five");
+    let list: Vec<_> = (1..=25)
         .map(|i| task(&format!("t{i}"), "Item", &format!("Find item {i:02}.")))
         .collect();
     let parent = Arc::new(MockProvider::new([answer(&list), MockReply::text("Done.")]));
     let items = Arc::new(MockProvider::new([]));
-    for i in 1..=16 {
+    for i in 1..=24 {
         items.push_for(
             format!("Find item {i:02}"),
             MockReply::text(format!("Item {i}.")),
@@ -485,22 +485,22 @@ async fn a_seventeenth_task_in_one_answer_is_not_started() {
     let (_snap, mut rx) = handle.attach().await.unwrap();
     let events = drive(&handle, &mut rx, "Find them all", |_, _| Vec::new()).await;
 
-    assert_eq!(items.request_count(), 16);
-    let (h, result, is_error) = result_of(&parent, 1, "t17");
-    assert_eq!(h, "#1.17");
+    assert_eq!(items.request_count(), 24);
+    let (h, result, is_error) = result_of(&parent, 1, "t25");
+    assert_eq!(h, "#1.25");
     assert_eq!(
         result,
-        "This sub-agent was not started: one step starts at most 16."
+        "This sub-agent was not started: one step starts at most 24."
     );
     assert!(is_error);
-    assert_eq!(result_of(&parent, 1, "t16").1, "Item 16.");
+    assert_eq!(result_of(&parent, 1, "t24").1, "Item 24.");
     assert_eq!(
         notices(&events, "sub-agents start from one step"),
-        ["Only 16 sub-agents start from one step; 1 was not started."]
+        ["Only 24 sub-agents start from one step; 1 was not started."]
     );
-    let node = last_node(&events, "t17");
+    let node = last_node(&events, "t25");
     assert_eq!(node.status, AgentStatus::Stopped);
-    assert_eq!(node.limit, Some(AgentLimit::TooMany(16)));
+    assert_eq!(node.limit, Some(AgentLimit::TooMany(24)));
     assert_eq!(node.started_ms, None);
     handle.send(Op::Shutdown);
 }
