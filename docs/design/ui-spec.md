@@ -1713,7 +1713,7 @@ then scrolling. The placeholder (`text_muted`) says what Enter will do:
    |---|---|---|---|
    | Plan | `accent`, filled | Read-only. LOW proposes, you decide. | `Op::SetMode { plan }` |
    | Ask | none | Edits and commands ask first. | `ask` |
-   | Accept edits | `warning`, hollow | Edits inside the project run. Commands still ask. | `accept-edits` |
+   | Accept edits | `text`, hollow (a setting, not a caution) | Edits inside the project run. Commands still ask. | `accept-edits` |
    | Auto | `warning`, filled | Everything runs except high-risk actions. | `auto`; listed only when `auto_allowed` |
    | Allow everything | `warning`, filled, with a 2 pt `warning` rail on the composer's top edge | Runs without asking, except what 6.15 lists. | `allow-all`; last, under a separator, after its confirmation (6.15) |
 
