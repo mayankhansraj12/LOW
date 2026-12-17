@@ -106,12 +106,6 @@ public protocol Ticker: Sendable {
         sandbox = hello.sandbox
     }
 
-    /// Commands run inside the OS sandbox: it is on and its check passed. `nil` from a host
-    /// that has not said.
-    public var sandboxOn: Bool? {
-        sandbox.map { $0.enabled && $0.state == .verified }
-    }
-
     public var commands: [CommandInfo] { hello?.commands ?? [] }
     public var keymap: [KeyBinding] { hello?.keymap ?? [] }
     public var lowMemory: Bool { hello?.lowMemory ?? false }

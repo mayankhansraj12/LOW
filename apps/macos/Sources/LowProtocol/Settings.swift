@@ -564,6 +564,64 @@ public struct SandboxStatus: Codable, Hashable, Sendable {
     }
 }
 
+/// How one session runs its commands (`Status.sandbox`): the sandbox it was opened with,
+/// never the one Settings has now. For the chip beside the mode, the Allow everything
+/// dialog and the command rows.
+public struct SessionSandbox: Codable, Hashable, Sendable {
+    /// `verified`: commands run inside the sandbox. `checking`: they will once the check
+    /// passes. `failed`: they are refused. `off` and `unavailable`: they run unsandboxed.
+    public var state: SandboxState
+    public var kind: SandboxKind
+    /// What sandboxed commands may do on the network; `off` when they are not sandboxed.
+    public var net: NetMode
+    /// Why commands do not run inside it, in a sentence.
+    public var reason: String?
+    /// A command that leaves the sandbox asks, Allow everything included.
+    public var alwaysAskToLeave: Bool
+
+    public init(
+        state: SandboxState = .off, kind: SandboxKind = .none, net: NetMode = .off,
+        reason: String? = nil, alwaysAskToLeave: Bool = false
+    ) {
+        self.state = state
+        self.kind = kind
+        self.net = net
+        self.reason = reason
+        self.alwaysAskToLeave = alwaysAskToLeave
+    }
+
+    /// Commands start inside the sandbox (or will, once its check passes).
+    public var on: Bool {
+        state == .verified || state == .checking
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case state
+        case kind
+        case net
+        case reason
+        case alwaysAskToLeave = "always_ask_to_leave"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(SandboxState.self, forKey: .state)
+        kind = try c.decodeIfPresent(SandboxKind.self, forKey: .kind) ?? .none
+        net = try c.decodeIfPresent(NetMode.self, forKey: .net) ?? .off
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        alwaysAskToLeave = try c.decodeIfPresent(Bool.self, forKey: .alwaysAskToLeave) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(state, forKey: .state)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(net, forKey: .net)
+        try c.encodeIfPresent(reason, forKey: .reason)
+        if alwaysAskToLeave { try c.encode(true, forKey: .alwaysAskToLeave) }
+    }
+}
+
 // MARK: Updates (`app.check_updates`)
 
 /// What a check for updates found; `latest` and `url` are `nil` while LOW has no releases

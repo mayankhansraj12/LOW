@@ -103,7 +103,9 @@ Window tabs are off, and the window remembers its size and layout.
   widens a small window.
 
 **The message box** works as in [app.md](app.md#the-message-box): **+** (Attach files…
-⇧⌘I, Mention a file `@`, Command `/`, Remember a note in LOW.md `#`), the mode, the model
+⇧⌘I, Mention a file `@`, Command `/`, Remember a note in LOW.md `#`), the mode, the
+session's own sandbox ("sandbox on", "sandbox off", …; pointing at it says what that means
+for its commands, [sandbox.md](sandbox.md#what-each-session-says)), the model
 (your recent models first, then the rest, with "Filter models" and **Manage models**), the
 effort, and Send or Stop. Enter sends, Shift+Enter, ⌥Enter or ⌃J adds a line, ↑ in an
 empty box recalls your last messages, Tab accepts a completion, ⇧Tab changes the mode,

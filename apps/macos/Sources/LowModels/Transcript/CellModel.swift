@@ -47,6 +47,8 @@ import Observation
     /// Tool cells: the tool call's id, for "Keep running in the background"
     /// (`Op.backgroundCall`); `nil` for other cells and from older hosts.
     public private(set) var call: String?
+    /// Tool cells: a `bash` call that ran outside the OS sandbox (asked to, not denied).
+    public private(set) var outsideSandbox: Bool
 
     /// Bumped whenever the views should draw the cell again.
     public private(set) var displayVersion = 0
@@ -112,6 +114,7 @@ import Observation
         search = cell.search
         sources = cell.sources
         call = cell.call
+        outsideSandbox = cell.outsideSandbox
         if cell.streaming { startedAt = now }
         recountWords()
         shownWords = words
@@ -124,7 +127,7 @@ import Observation
             textLen: textLen, blocks: blocks, streaming: streaming, item: item, summary: summary,
             elapsedMs: elapsedMs, attachments: attachments, lines: lines, label: label,
             handle: handle, images: images, steered: steered, search: search, sources: sources,
-            files: files, call: call)
+            files: files, call: call, outsideSandbox: outsideSandbox)
     }
 
     /// What the transcript's steps read of the cell (5.20): an assistant message gives only
@@ -187,6 +190,7 @@ import Observation
         set(\.search, cell.search)
         set(\.sources, cell.sources)
         set(\.call, cell.call)
+        set(\.outsideSandbox, cell.outsideSandbox)
         if fullText != nil {
             fullText = nil
             fullTextState = .none

@@ -209,7 +209,9 @@ extension ToolLine {
         guard row.verb == "bash", row.state != .running,
             let p = model.process(atCell: cell.index)
         else { return row.details }
-        return ProcessWords.tag(p.id, moved: ProcessWords.moved(cell.fullText ?? cell.text))
+        return SessionSandboxWords.withMark(
+            ProcessWords.tag(p.id, moved: ProcessWords.moved(cell.fullText ?? cell.text)),
+            model.outsideMark(cell, state: row.state))
     }
 
     /// The line of a tool cell's row.

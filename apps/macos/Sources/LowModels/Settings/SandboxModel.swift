@@ -68,6 +68,10 @@ import LowProtocol
             case .checking: "Checking"
             case .verified: "Verified"
             case .failed: "The check failed"
+            // With the switch on and no sandbox here, that commands run unsandboxed, so
+            // the switch's "on" is not read as "sandboxed".
+            case .unavailable where s.enabled:
+                "On, but there is no sandbox on this computer: commands run unsandboxed"
             case .unavailable: "Not available on this computer"
             case .unknown: "Unknown"
             }

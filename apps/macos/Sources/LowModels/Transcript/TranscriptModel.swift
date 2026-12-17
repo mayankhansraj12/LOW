@@ -217,6 +217,16 @@ import Observation
         if isGuest { onRequest = { [weak self] in self?.serveAsGuest() } }
     }
 
+    /// The session's own sandbox (`Status.sandbox`); `nil` from a host that does not say.
+    public var sandbox: SessionSandbox? { link.status?.status?.sandbox }
+
+    /// The mark on a tool cell's row in `state`: a command that ran outside the sandbox, in
+    /// a session whose commands start inside it; never on a row that waits or was denied.
+    public func outsideMark(_ cell: CellModel, state: ToolCallState) -> String? {
+        guard state != .waiting, state != .denied else { return nil }
+        return SessionSandboxWords.outsideMark(sandbox, outside: cell.outsideSandbox)
+    }
+
     /// The sub-agent of a `task` cell, once the host has a node for it.
     public func agent(at index: Int) -> AgentView? {
         firstNodeByCell[index]

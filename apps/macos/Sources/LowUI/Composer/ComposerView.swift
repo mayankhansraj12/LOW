@@ -72,6 +72,9 @@ public struct ComposerView: View {
             HStack(spacing: Tokens.Space.sp2) {
                 AddButton(model: model)
                 ModePicker(model: model)
+                if let chip = model.sandboxChip {
+                    SandboxChip(chip: chip, tip: model.sandboxTip)
+                }
                 ModelPicker(model: model)
                 if model.effortChoices != nil { EffortPicker(model: model) }
                 if model.usesChatGPTPlan {

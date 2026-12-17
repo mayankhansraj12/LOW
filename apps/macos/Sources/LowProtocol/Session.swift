@@ -239,6 +239,9 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
     /// Tool cells: the tool call's id (`toolu_07`), what `Op.backgroundCall` names for
     /// "Keep running in the background"; `nil` for other cells.
     public var call: String?
+    /// Tool cells: a `bash` call that ran outside the OS sandbox (asked to, not denied).
+    /// Left out of the wire when false.
+    public var outsideSandbox: Bool
 
     public var id: Int { index }
 
@@ -249,7 +252,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         attachments: [Attachment]? = nil, lines: Int? = nil, label: String? = nil,
         handle: String? = nil, images: Int? = nil, steered: Bool = false,
         search: WebSearch? = nil, sources: [WebSource]? = nil, files: [FileCard]? = nil,
-        process: String? = nil, call: String? = nil
+        process: String? = nil, call: String? = nil, outsideSandbox: Bool = false
     ) {
         self.index = index
         self.version = version
@@ -274,6 +277,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         self.files = files
         self.process = process
         self.call = call
+        self.outsideSandbox = outsideSandbox
     }
 
     enum CodingKeys: String, CodingKey {
@@ -300,6 +304,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         case files
         case process
         case call
+        case outsideSandbox = "outside_sandbox"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -332,6 +337,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         process = try c.decodeIfPresent(String.self, forKey: .process)
         // A host from before the call id leaves it out.
         call = try c.decodeIfPresent(String.self, forKey: .call)
+        // Left out when false, and by a host from before session sandboxes.
+        outsideSandbox = try c.decodeIfPresent(Bool.self, forKey: .outsideSandbox) ?? false
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -359,6 +366,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         try c.encodeIfPresent(files, forKey: .files)
         try c.encodeIfPresent(process, forKey: .process)
         try c.encodeIfPresent(call, forKey: .call)
+        if outsideSandbox { try c.encode(true, forKey: .outsideSandbox) }
     }
 }
 
@@ -815,6 +823,10 @@ public struct Status: Codable, Hashable, Sendable {
     /// The session's background commands that run now, for the status line ("1 background
     /// command running"). Left out of the wire when 0.
     public var processes: Int
+    /// How the session runs its commands: the sandbox it was opened with, never the one
+    /// Settings has now; `nil` from a host that does not say (then say nothing
+    /// session-specific).
+    public var sandbox: SessionSandbox?
 
     public init(
         busy: Bool = false, phase: Phase = .idle, phaseLabel: String? = nil,
@@ -825,7 +837,8 @@ public struct Status: Codable, Hashable, Sendable {
         loading: LoadingInfo? = nil, compacting: Bool = false, problem: SessionProblem? = nil,
         autoAllowed: Bool? = nil, modes: [PermissionMode] = [], billing: Billing? = nil,
         price: Rate? = nil, profile: String? = nil, vision: Bool? = nil, pdf: Bool? = nil,
-        inputs: InputLimits? = nil, agentsOff: AgentsOff? = nil, processes: Int = 0
+        inputs: InputLimits? = nil, agentsOff: AgentsOff? = nil, processes: Int = 0,
+        sandbox: SessionSandbox? = nil
     ) {
         self.busy = busy
         self.phase = phase
@@ -853,6 +866,7 @@ public struct Status: Codable, Hashable, Sendable {
         self.inputs = inputs
         self.agentsOff = agentsOff
         self.processes = processes
+        self.sandbox = sandbox
     }
 
     enum CodingKeys: String, CodingKey {
@@ -882,6 +896,7 @@ public struct Status: Codable, Hashable, Sendable {
         case inputs
         case agentsOff = "agents_off"
         case processes
+        case sandbox
     }
 
     public init(from decoder: any Decoder) throws {
@@ -913,6 +928,7 @@ public struct Status: Codable, Hashable, Sendable {
         inputs = try c.decodeIfPresent(InputLimits.self, forKey: .inputs)
         agentsOff = try c.decodeIfPresent(AgentsOff.self, forKey: .agentsOff)
         processes = try c.decodeIfPresent(Int.self, forKey: .processes) ?? 0
+        sandbox = try c.decodeIfPresent(SessionSandbox.self, forKey: .sandbox)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -943,6 +959,7 @@ public struct Status: Codable, Hashable, Sendable {
         try c.encodeIfPresent(inputs, forKey: .inputs)
         try c.encodeIfPresent(agentsOff, forKey: .agentsOff)
         if processes != 0 { try c.encode(processes, forKey: .processes) }
+        try c.encodeIfPresent(sandbox, forKey: .sandbox)
     }
 }
 

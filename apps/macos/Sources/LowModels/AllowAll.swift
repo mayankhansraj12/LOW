@@ -76,12 +76,14 @@ public enum AllowAllWords {
     public static let message =
         "LOW will edit files and run commands in this session without asking."
 
-    /// The sandbox line: what still holds commands in; with the sandbox off, the warning.
-    public static func sandbox(_ info: AllowAllInfo) -> String {
-        guard info.sandbox else { return "Sandbox off: commands can change anything you can." }
-        let network = info.network ? "" : " and cannot use the network"
-        return "Sandbox on: commands can write only inside this project\(network). "
-            + "Leaving the sandbox still asks."
+    /// The sandbox line for the session it is chosen in: its own sandbox (`sandbox`, as
+    /// the host says), never the one Settings has now; from a host that does not say, what
+    /// `info` says of Settings. A shield line, or the warning strip with "Turn on the
+    /// sandbox".
+    public static func sandbox(
+        _ info: AllowAllInfo, session sandbox: SessionSandbox?
+    ) -> SessionSandboxWords.AllowAllLine {
+        SessionSandboxWords.allowAllLine(info, sandbox: sandbox)
     }
 
     /// What still asks: the cannot-be-undone set, and the user's `ask` rules.

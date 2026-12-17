@@ -168,10 +168,11 @@ public struct ChatStatusLine: Hashable, Sendable {
     }
 
     /// An idle session in Allow everything says so first (plan-frontier 3.1.3): "Allow
-    /// everything · sandbox on" (or off; left out while the host has not said), then what
-    /// the line said. As the egui app's status line.
-    public func allowingEverything(sandbox: Bool?) -> ChatStatusLine {
-        let words = sandbox.map { $0 ? " · sandbox on" : " · sandbox off" } ?? ""
+    /// everything · sandbox on" (or off, unavailable, …: the session's own chip words,
+    /// left out while the host has not said), then what the line said. As the egui app's
+    /// status line.
+    public func allowingEverything(sandbox: SessionSandbox?) -> ChatStatusLine {
+        let words = sandbox.flatMap(SessionSandboxWords.chip).map { " · " + $0.text } ?? ""
         let rest = text + detail
         let tail =
             rest.trimmingCharacters(in: .whitespaces).isEmpty
@@ -542,7 +543,8 @@ public struct ContextSummary: Hashable, Sendable {
         switch activity {
         case .fresh, .done:
             if status?.mode == .allowAll {
-                return line.allowingEverything(sandbox: env.info.sandboxOn)
+                // The session's own sandbox, never the one Settings has now.
+                return line.allowingEverything(sandbox: status?.sandbox)
             }
         default:
             break
