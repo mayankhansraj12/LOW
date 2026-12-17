@@ -618,8 +618,9 @@ fn with_hole(policy: &Policy, hole: Option<&str>) -> Policy {
 }
 
 /// The line added to a failed command that the sandbox seems to have stopped.
-pub const HINT: &str =
-    "[sandbox] This command was kept from writing outside the project or from using the network.";
+pub const HINT: &str = "[sandbox] This command was kept from writing outside the project or \
+     from using the network. If the task needs that, run it again with outside_sandbox: true; \
+     the user may be asked first.";
 
 /// The line added in allowlist mode when a command seems to have tried the network
 /// without the proxy (a tool that ignores `HTTPS_PROXY`, git over SSH).
