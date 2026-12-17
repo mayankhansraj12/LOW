@@ -25,12 +25,14 @@ impl Tool for Task {
                  edit; it answers with a report."
             }
             Profile::Full => {
-                "Hand a self-contained job (finding where something is done, reading a large part of \
-                 the code, checking a question) to a sub-agent with its own context. It can read, \
-                 search, fetch and run commands, but not edit files or ask the user. Put everything it \
-                 needs in `prompt`; it ends with a report naming files and lines. For jobs that do \
-                 not depend on each other, call `task` several times in the same step: they run at \
-                 the same time, and each returns its own report."
+                "Hand a self-contained job to a sub-agent with its own context and the same model. Good \
+                 for: searching or reading several places at once, comparing options, and an independent \
+                 review or check of a finished result. It can read, search, fetch and run commands, but \
+                 not edit files or ask anyone anything, so brief it fully in `prompt`: the goal, what is \
+                 already known, and what to return. It ends with a report naming files and lines. For \
+                 jobs that do not depend on each other, call `task` several times in the same step: \
+                 they run at the same time, and each returns its own report. Do small or dependent \
+                 steps yourself."
             }
         };
         ToolSpec {
@@ -40,7 +42,7 @@ impl Tool for Task {
                 "type": "object",
                 "properties": {
                     "description": {"type": "string", "description": "What it does, in 3 to 6 words"},
-                    "prompt": {"type": "string", "description": "Everything the sub-agent needs to know"}
+                    "prompt": {"type": "string", "description": "The whole brief: the goal, what is already known, and what to return"}
                 },
                 "required": ["description", "prompt"]
             }),
@@ -48,5 +50,25 @@ impl Tool for Task {
     }
     async fn run(&self, _input: Value, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         Err(ToolError::Failed("task is handled by the engine".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_full_description_says_what_sub_agents_are_for_and_how_to_brief_one() {
+        let d = Task.spec(Profile::Full).description;
+        for phrase in [
+            "searching or reading several places at once",
+            "comparing options",
+            "an independent review or check of a finished result",
+            "the goal, what is already known, and what to return",
+            "not edit files or ask anyone anything",
+            "call `task` several times in the same step",
+        ] {
+            assert!(d.contains(phrase), "{phrase}");
+        }
     }
 }
