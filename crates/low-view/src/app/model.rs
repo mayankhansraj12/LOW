@@ -646,17 +646,6 @@ impl AppModel {
         self.sandboxes.get(id)
     }
 
-    /// Whether commands run inside the OS sandbox: it is on and its check passed, as the
-    /// host last said (`None`: not said yet). The idle status line of a session in Allow
-    /// everything says it ("Allow everything · sandbox on").
-    pub fn sandbox_on(&self) -> Option<bool> {
-        self.settings
-            .facts
-            .sandbox
-            .as_ref()
-            .map(|s| s.enabled && s.state == low_types::SandboxState::Verified)
-    }
-
     /// The saved record of a session, if it has one.
     pub fn meta(&self, id: &SessionId) -> Option<&SessionMeta> {
         self.sessions

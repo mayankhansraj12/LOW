@@ -192,8 +192,8 @@ impl Shell {
             low_view::keymap::Keymap::from_config(platform, &exec.host().config().keys).0;
         // config.toml did not read at start: the banner says so from the first frame.
         model.config_problem = exec.host().config_problem();
-        // The sandbox as last checked, for "Allow everything · sandbox on" (its `sandbox`
-        // events keep it current).
+        // The sandbox as last checked, for Settings and the sandbox chip's tooltip (its
+        // `sandbox` events keep it current).
         model.settings.facts.sandbox = Some(exec.host().sandbox_status());
         let queued = model.start(saved);
         let intro = parts.options.intro.then(crate::ui::intro::Intro::new);
@@ -928,10 +928,24 @@ impl Shell {
         let mut facts = Vec::new();
         let mut switched = Vec::new();
         let mut speeds = Vec::new();
-        let sandbox = self.model.sandbox_on();
+        // Each session's own sandbox, never the one Settings has now (a session keeps the
+        // one it was opened with); the Allow everything dialog reads it from the model.
+        let now = self.model.settings.facts.sandbox.as_ref();
         let low_memory = theme::look_of(ctx).low_memory;
+        let views = &self.views;
+        self.model.sandboxes.retain(|id, _| views.contains_key(id));
         for (id, v) in self.views.iter_mut() {
-            v.ui.set_sandbox(sandbox);
+            let own = self.exec.host().session_sandbox(id);
+            match &own {
+                Some(s) if self.model.sandboxes.get(id) != Some(s) => {
+                    self.model.sandboxes.insert(id.clone(), s.clone());
+                }
+                None => {
+                    self.model.sandboxes.remove(id);
+                }
+                _ => {}
+            }
+            v.ui.set_sandbox(own, now);
             v.ui.set_low_memory(low_memory);
             let scratch = self
                 .model

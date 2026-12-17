@@ -141,9 +141,9 @@ pub struct SessionUi {
     settings: Settings,
     /// The model runs on the user's ChatGPT plan (the composer says so).
     plan: bool,
-    /// Commands run inside the OS sandbox, as the host last said (`None`: not said); the
-    /// idle status line in Allow everything says it.
-    sandbox: Option<bool>,
+    /// The sandbox as Settings has it now, as the host last said: the sandbox chip's
+    /// tooltip says when the session's own differs.
+    sandbox_now: Option<low_types::SandboxStatus>,
     /// The models the model picker offers (`models.list`), from the shell.
     models: Vec<ModelChoice<'static>>,
     /// Its place at its local model, when it waits in line or the model is lent.
@@ -266,7 +266,7 @@ impl SessionUi {
             transcript: Transcript::new(),
             settings: Settings::default(),
             plan: false,
-            sandbox: None,
+            sandbox_now: None,
             scratch: false,
             models: Vec::new(),
             queue: None,
@@ -1050,17 +1050,26 @@ impl SessionUi {
         self.open_local("", &path);
     }
 
-    /// Whether commands run inside the OS sandbox ([`AppModel::sandbox_on`]).
-    ///
-    /// [`AppModel::sandbox_on`]: low_view::app::AppModel::sandbox_on
     /// The session works in a scratch folder: its new-session view offers "Choose a
     /// folder…".
     pub fn set_scratch(&mut self, on: bool) {
         self.scratch = on;
     }
 
-    pub fn set_sandbox(&mut self, on: Option<bool>) {
-        self.sandbox = on;
+    /// How the session runs its commands (`Host::session_sandbox`), and the sandbox as
+    /// Settings has it now: the chip beside the mode picker, the idle status line in Allow
+    /// everything and the command rows say the session's own.
+    pub fn set_sandbox(
+        &mut self,
+        own: Option<low_types::SessionSandbox>,
+        now: Option<&low_types::SandboxStatus>,
+    ) {
+        if self.state.sandbox != own {
+            self.state.set_sandbox(own);
+        }
+        if self.sandbox_now.as_ref() != now {
+            self.sandbox_now = now.cloned();
+        }
     }
 
     /// The session's model runs on the user's ChatGPT plan.
@@ -1838,7 +1847,7 @@ impl SessionUi {
             .and_then(problems::disables_composer);
         props.disabled = missing.as_deref();
         props.plan = self.plan;
-        props.sandbox = self.sandbox;
+        props.sandbox_now = self.sandbox_now.as_ref();
         props.activity = self.queue.as_ref().map(|q| q.activity(&self.state.meter));
         props.note = self.cache_note.as_deref();
         let hold = self.tray.hold();
