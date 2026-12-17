@@ -2133,6 +2133,20 @@ pub struct Settings {
     /// The file does not parse; `config` then holds the defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The local model this host loaded last and how many sub-agents its server runs
+    /// beside the conversation: Settings' "On this computer". Left out when the host has
+    /// no local model it started or adopted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_agents: Option<LocalAgents>,
+}
+
+/// `Settings.local_agents`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LocalAgents {
+    /// The local model id, e.g. `qwen3-8b`.
+    pub model: String,
+    /// Sub-agents its server runs at once beside the conversation (its slots less one).
+    pub agents: u32,
 }
 
 /// `settings.unset`.
