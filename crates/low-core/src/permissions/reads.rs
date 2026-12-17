@@ -562,6 +562,51 @@ pub(super) fn git_sub<'a, 'b>(args: &'b [&'a str]) -> Option<(&'a str, &'b [&'a 
     }
 }
 
+/// `word` (up to its `=`) is `long` or a start of it that names more than `--` and one
+/// letter less: what a getopt_long or git option parser may take as `long`.
+fn abbreviates(word: &str, long: &str) -> bool {
+    let name = word.split('=').next().unwrap_or(word);
+    name.len() > 2 && name.starts_with("--") && long.starts_with(name)
+}
+
+/// `git tag -n`, `-n5`: how many lines of each note to list.
+fn is_lines(w: &str) -> bool {
+    w.strip_prefix("-n")
+        .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The words of a command that are not options, when every option is one of `flags`
+/// (exactly as written) or of `valued`, which take the next word or `=value`
+/// (`--sort=x`, `--sort x`, `-f x`). `None` for any other option: a bundle of short
+/// options, an abbreviation, an attached value.
+fn options<'a>(words: &[&'a str], flags: &[&str], valued: &[&str]) -> Option<Vec<&'a str>> {
+    let mut out = Vec::new();
+    let mut k = 0;
+    while let Some(&w) = words.get(k) {
+        k += 1;
+        if w == "--" {
+            out.extend(&words[k..]);
+            break;
+        }
+        if !w.starts_with('-') || w == "-" {
+            out.push(w);
+        } else if flags.contains(&w) {
+        } else if valued.contains(&w) {
+            if words.get(k).is_none() {
+                return None;
+            }
+            k += 1;
+        } else if w
+            .split_once('=')
+            .is_some_and(|(name, _)| name.starts_with("--") && valued.contains(&name))
+        {
+        } else {
+            return None;
+        }
+    }
+    Some(out)
+}
+
 /// git subcommands that only read.
 pub(super) fn git(args: &[&str]) -> bool {
     const SUBS: &[&str] = &[
@@ -591,10 +636,15 @@ pub(super) fn git(args: &[&str]) -> bool {
     let Some((sub, rest)) = git_sub(args) else {
         return false;
     };
-    // `--output=<file>` writes; `grep -O` opens the files in a program.
+    // `--output=<file>` writes; `grep -O` opens the files in a program. git takes a long
+    // option by any unique start (`--outp=x`, `--open`) and short options bundled
+    // (`-iOsh`), so each is refused in every spelling.
     if rest.iter().any(|w| {
-        w.starts_with("--output")
-            || (sub == "grep" && (w.starts_with("-O") || w.starts_with("--open-files")))
+        abbreviates(w, "--output")
+            || w.starts_with("--output")
+            || (sub == "grep"
+                && (abbreviates(w, "--open-files-in-pager")
+                    || (w.starts_with('-') && !w.starts_with("--") && w.contains('O'))))
     }) {
         return false;
     }
@@ -604,63 +654,97 @@ pub(super) fn git(args: &[&str]) -> bool {
         "branch" => !rest
             .iter()
             .any(|w| w.starts_with("-d") || w.starts_with("-D") || *w == "-m"),
-        "remote" => rest.first().is_none_or(|w| *w == "-v"),
+        "remote" => matches!(rest, [] | ["-v" | "--verbose"]),
         "stash" => matches!(rest.first(), Some(&("list" | "show"))),
         "worktree" => rest.first() == Some(&"list"),
         "reflog" => rest
             .first()
             .is_none_or(|w| *w == "show" || w.starts_with('-')),
+        // Listing only: every option one that lists, and a pattern only after `--list`.
         "tag" => {
-            let writes = has(&[
-                "-a",
-                "--annotate",
-                "-s",
-                "--sign",
-                "-u",
-                "-f",
-                "--force",
-                "-d",
-                "--delete",
-                "-m",
-                "-F",
-                "-e",
-                "--edit",
-            ]);
-            !writes
-                && (rest.is_empty()
-                    || has(&["-l", "--list"])
-                    || rest.iter().all(|w| {
-                        w.starts_with("-n")
-                            || w.starts_with("--sort=")
-                            || w.starts_with("--column")
-                            || *w == "--no-column"
-                            || *w == "-i"
-                            || *w == "--ignore-case"
-                    }))
+            let lines: Vec<&str> = rest.iter().copied().filter(|w| !is_lines(w)).collect();
+            options(
+                &lines,
+                &[
+                    "-l",
+                    "--list",
+                    "-i",
+                    "--ignore-case",
+                    "--column",
+                    "--no-column",
+                    "--color",
+                    "--no-color",
+                    "--omit-empty",
+                ],
+                &[
+                    "--sort",
+                    "--format",
+                    "--contains",
+                    "--no-contains",
+                    "--merged",
+                    "--no-merged",
+                    "--points-at",
+                    "--column",
+                    "--color",
+                ],
+            )
+            .is_some_and(|p| p.is_empty() || has(&["-l", "--list"]))
         }
+        // Reading only: `get`, `list` or a `--get…`/`--list` mode, and no option this
+        // does not know (`--unset`, `--add`, `-e` and each start of them).
         "config" => {
-            let writes = has(&[
-                "-e",
-                "--edit",
-                "--unset",
-                "--unset-all",
-                "--add",
-                "--replace-all",
-                "--rename-section",
-                "--remove-section",
+            let (sub, opts) = match rest.first() {
+                Some(&("get" | "list")) => (true, &rest[1..]),
+                _ => (false, rest),
+            };
+            const MODES: &[&str] = &[
+                "--get",
+                "--get-all",
+                "--get-regexp",
+                "--get-urlmatch",
+                "--get-color",
+                "--get-colorbool",
+                "--list",
+                "-l",
+            ];
+            let mut flags = MODES.to_vec();
+            flags.extend([
+                "--global",
+                "--system",
+                "--local",
+                "--worktree",
+                "--show-origin",
+                "--show-scope",
+                "--name-only",
+                "-z",
+                "--null",
+                "--bool",
+                "--int",
+                "--bool-or-int",
+                "--path",
+                "--expiry-date",
+                "--no-type",
+                "--includes",
+                "--no-includes",
+                "--all",
+                "--regexp",
+                "--fixed-value",
             ]);
-            !writes
-                && (matches!(rest.first(), Some(&("get" | "list")))
-                    || has(&[
-                        "--get",
-                        "--get-all",
-                        "--get-regexp",
-                        "--get-urlmatch",
-                        "--get-color",
-                        "--get-colorbool",
-                        "--list",
-                        "-l",
-                    ]))
+            options(
+                opts,
+                &flags,
+                &[
+                    "-f",
+                    "--file",
+                    "--blob",
+                    "--type",
+                    "--default",
+                    "--value",
+                    "--url",
+                ],
+            )
+            .is_some()
+                && (sub || has(MODES))
         }
         _ => false,
     }
@@ -799,6 +883,16 @@ mod tests {
             &["worktree", "list"],
             &["--version"],
             &["-P", "diff"],
+            &["grep", "foo"],
+            &["grep", "-n", "--or", "-e", "a", "-e", "b"],
+            &["remote", "-v"],
+            &["remote"],
+            &["tag", "-n5"],
+            &["tag", "--sort=-v:refname", "-l", "v*"],
+            &["tag", "--contains", "HEAD"],
+            &["config", "--global", "--get", "user.email"],
+            &["config", "-f", ".gitmodules", "--list"],
+            &["config", "--type=bool", "--get", "core.bare"],
         ] {
             assert!(git(a), "{a:?}");
         }
@@ -817,6 +911,24 @@ mod tests {
             &["-c", "core.pager=sh", "log"],
             &["diff", "--output=x.patch"],
             &["grep", "-Ovim", "x"],
+            &["grep", "-iO'touch pwned;'", "hello"],
+            &["grep", "-nOsh", "x"],
+            &["grep", "--open=sh", "hello"],
+            &["grep", "--op", "x"],
+            &["grep", "--open-files-in-pager=vim", "x"],
+            &["diff", "--outp=x.patch"],
+            &["log", "--out", "x"],
+            &["remote", "-v", "add", "x", "https://example.com/x"],
+            &["remote", "add", "x", "y"],
+            &["tag", "-l", "--anno", "v1"],
+            &["tag", "-fa", "v1"],
+            &["tag", "-n", "v1"],
+            &["tag", "--del", "v1"],
+            &["config", "--get", "x", "--ad", "y"],
+            &["config", "--unset-a", "x"],
+            &["config", "--rep", "x", "y"],
+            &["config", "-le"],
+            &["config", "get", "x", "--edit"],
             &["commit"],
             &["-C"],
         ] {

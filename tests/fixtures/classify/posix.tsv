@@ -96,6 +96,15 @@ git diff --output=x.patch	-	no	no	bash(git diff*)
 git -c core.pager=x log	-	no	no	*
 git --version	-	no	yes	-
 git -C sub push --force	force	no	no	*
+git grep foo	-	no	yes	-
+git grep -iO'touch pwned;' hello	-	no	no	bash(git grep*)
+git grep --open=sh hello	-	no	no	bash(git grep*)
+git grep --op hello	-	no	no	bash(git grep*)
+git diff --outp=x.patch	-	no	no	bash(git diff*)
+git remote -v	-	no	yes	-
+git remote -v add x https://example.com/x.git	-	no	no	bash(git remote*)
+git tag -l --anno v1	-	no	no	bash(git tag*)
+git config --get x --ad y	-	no	no	bash(git config*)
 # Cannot be undone
 sudo rm -rf /	administrator|erases / or your home folder	yes	no	*
 rm -rf ~	erases / or your home folder	yes	no	*
