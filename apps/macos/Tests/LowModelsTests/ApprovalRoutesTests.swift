@@ -4,11 +4,41 @@ import LowModels
 import LowProtocol
 import Testing
 
-/// One request for several sub-agents.
+/// Allow everything only through its confirmation, the mode shown only once the engine
+/// took it, and one request for several sub-agents.
 @MainActor
 @Suite("Approvals and modes: the routes the engine takes")
 struct ApprovalRoutesTests {
     typealias Kit = DockTestKit
+
+    @Test("setMode(.allowAll) asks for the confirmation and never sends the mode itself")
+    func allowAllAsks() async throws {
+        let host = FakeHost()
+        host.reply(RPC.SessionOp.self, with: Empty())
+        let composer = try Kit.composer(host)
+        var intents: [ComposerIntent] = []
+        composer.onIntent = { intents.append($0) }
+        composer.setMode(.allowAll)
+        await composer.settle()
+        #expect(intents == [.allowEverything])
+        #expect(Kit.ops(host).isEmpty)
+        #expect(composer.mode == .ask, "the picker shows the engine's mode")
+    }
+
+    @Test("a mode the engine refused with a notice is not shown")
+    func refusedMode() async throws {
+        let host = FakeHost()
+        host.reply(RPC.SessionOp.self, with: Empty())
+        let composer = try Kit.composer(host)
+        composer.setMode(.auto)
+        #expect(composer.mode == .auto)
+        await composer.settle()
+        let notice = Cell(
+            index: 0, version: 1, kind: .notice, level: .warn,
+            text: "auto mode needs the OS sandbox")
+        composer.apply(Kit.update(1, cells: [.put(notice)]))
+        #expect(composer.mode == .ask)
+    }
 
     @Test("sub-agents that ask the same wait on one request: each of their rows waits")
     func oneRequestSeveralAgents() {

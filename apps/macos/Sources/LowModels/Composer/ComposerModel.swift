@@ -866,8 +866,14 @@ import Observation
 
     // MARK: - Pickers
 
-    /// The mode picker, or Shift+Tab.
+    /// The mode picker, or Shift+Tab. Allow everything goes through its confirmation
+    /// (3.1.3), which switches the session itself once the folder is confirmed; the engine
+    /// takes it from no other way, so the picker never shows it before the engine does.
     public func setMode(_ mode: PermissionMode) {
+        if mode == .allowAll {
+            onIntent?(.allowEverything)
+            return
+        }
         requestedMode = mode
         run { [self] in
             do {
@@ -1081,6 +1087,16 @@ import Observation
                     conversationFiles.append(card)
                 }
             }
+        }
+        // A mode the engine refused comes back as a notice with no status: show the mode
+        // it has, never the one asked for.
+        if update.status == nil,
+            update.cells.contains(where: {
+                if case .put(let c) = $0 { return c.kind == .notice }
+                return false
+            })
+        {
+            requestedMode = nil
         }
         for case .put(let cell) in update.cells
         where cell.kind == .user && !userCells.contains(cell.index) {

@@ -489,7 +489,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                     guard let ref = ModelRef(chosen) else { return }
                     Task { await self?.setModel(ref, for: id) }
                 case .manageModels: self?.openModels()
-                case .allowEverything: Task { await self?.chooseAllowAll() }
+                case .allowEverything: Task { await self?.chooseAllowAll(for: id) }
                 case .toggleThinking: break
                 case .help, .pickTheme, .note, .quit, .switchView, .openUsage, .openSettings,
                     .openModels:
@@ -1124,11 +1124,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         }
     }
 
-    /// Choose Allow everything for the session on screen: at once in a confirmed project,
-    /// else after the dialog (`allowAll.asking`). Lane MAC routes the mode picker, the
-    /// palette and `/mode allow-all` here.
-    public func chooseAllowAll() async {
-        guard let id = selection, let project = project(of: id) else { return }
+    /// Choose Allow everything for `session`, else the session on screen: at once in a
+    /// confirmed project, else after the dialog (`allowAll.asking`). The mode picker, the
+    /// palette, `/mode allow-all` and `ComposerModel.setMode` all come here.
+    public func chooseAllowAll(for session: SessionID? = nil) async {
+        guard let id = session ?? selection, let project = project(of: id) else { return }
         do {
             try await allowAll.choose(session: id, project: project)
         } catch {
