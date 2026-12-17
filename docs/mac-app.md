@@ -242,6 +242,8 @@ Mac app:
   ([install.md](install.md)).
 - Advanced › Commands has the command limits; the shell on Windows is not shown, since the
   app runs on macOS only.
+- Advanced › Sub-agents › On this computer says how many sub-agents work at once on the
+  local model the helper loaded last, as the helper reports it when Settings opens.
 
 ## Models, usage and sessions
 
