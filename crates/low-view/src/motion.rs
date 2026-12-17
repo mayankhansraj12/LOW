@@ -361,12 +361,15 @@ impl Tier {
 // ---------------------------------------------------------------------------------------
 // The frame scheduler's rule
 
-/// What keeps the one ambient indicator alive. The scheduler drops a registration when its
-/// cause is gone, the window is hidden, or the session leaves the screen.
+/// What keeps ambient motion alive: the working indicator, and the turning marks of what
+/// runs. The scheduler drops a registration when its cause is gone, the window is hidden,
+/// or the session leaves the screen.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Cause {
     /// A turn runs in this session, on screen.
     Turn(String),
+    /// A running tool or sub-agent is drawn on screen: its mark turns.
+    Work,
     /// A model loads, or a page waits for its data.
     Loading,
     /// A skeleton's shimmer.
@@ -413,8 +416,8 @@ impl Live {
 /// - hidden, or nothing live: no frame ([`Repaint::Idle`]);
 /// - a transition live: the next frame ([`Repaint::Now`]), or every 1/60 s when the tier
 ///   caps it;
-/// - only ambient motion: a frame after `max(1 / ambient_fps, frame_ms × 100 /
-///   ambient_duty_pct)`, so the indicator never takes more than its share of one core.
+/// - only ambient motion: a frame after [`ambient_interval`]: at the tier's ambient rate,
+///   later when frames are dear, but never later than the floor that still reads as motion.
 ///
 /// `frame_ms` is a running average of what a frame costs to build ([`FrameCost`]).
 pub fn next_repaint(tier: Tier, live: Live, frame_ms: f32) -> Repaint {
@@ -433,12 +436,25 @@ pub fn next_repaint(tier: Tier, live: Live, frame_ms: f32) -> Repaint {
     Repaint::Idle
 }
 
-/// How long between two ambient frames.
+/// How long between two ambient frames: `1 / ambient_fps`; longer when a frame is dear, so
+/// they keep to `ambient_duty_pct` of one core (`frame_ms × 100 / ambient_duty_pct`); but
+/// never longer than `1 / ambient_floor_fps` (the tier's own rate when that is lower), so
+/// what works still moves on a long transcript. In the reduced tier this is the stepped
+/// glyph's rate.
 pub fn ambient_interval(tier: Tier, frame_ms: f32) -> Duration {
-    let duty = Tokens::get().motion.ambient_duty_pct.max(1) as f32;
-    let rate = 1.0 / tier.ambient_fps().max(1) as f32;
-    let budget = frame_ms.max(0.0) / 1000.0 * 100.0 / duty;
-    Duration::from_secs_f32(rate.max(budget))
+    let m = &Tokens::get().motion;
+    let fps = tier.ambient_fps().max(1);
+    let rate = 1.0 / fps as f32;
+    let floor = 1.0 / m.ambient_floor_fps.clamp(1, fps) as f32;
+    let budget = frame_ms.max(0.0) / 1000.0 * 100.0 / m.ambient_duty_pct.max(1) as f32;
+    Duration::from_secs_f32(budget.clamp(rate, floor))
+}
+
+/// [`ambient_interval`] in a window that is visible but not focused: at most
+/// `ambient_fps_unfocused` frames a second, still enough to read as motion.
+pub fn ambient_interval_unfocused(tier: Tier, frame_ms: f32) -> Duration {
+    let fps = Tokens::get().motion.ambient_fps_unfocused.max(1);
+    ambient_interval(tier, frame_ms).max(Duration::from_secs_f32(1.0 / fps as f32))
 }
 
 /// A running average of the time a frame takes to build, in milliseconds.
@@ -483,6 +499,22 @@ pub fn working_phase(tier: Tier, elapsed: f32) -> f32 {
     let p = (t % period) / period * 2.0;
     let there = if p <= 1.0 { p } else { 2.0 - p };
     Curve::in_out().at(there)
+}
+
+/// The working indicator's light `elapsed` seconds after the turn started: where the dot
+/// is ([`working_phase`]) and where its trail begins, where the dot was `working_trail_ms`
+/// before. In the reduced tier there is no trail (both are the dot), and when `still` (the
+/// user asked for reduced motion) the light rests at the hole, 1.
+pub fn working_light(tier: Tier, elapsed: f32, still: bool) -> (f32, f32) {
+    if still {
+        return (1.0, 1.0);
+    }
+    let at = working_phase(tier, elapsed);
+    if tier == Tier::Reduced {
+        return (at, at);
+    }
+    let trail = Tokens::get().motion.working_trail_ms as f32 / 1000.0;
+    (at, working_phase(tier, (elapsed - trail).max(0.0)))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -865,18 +897,53 @@ mod tests {
 
     #[test]
     fn ambient_frames_keep_to_their_share_of_a_core() {
+        let ms = |d: Duration| d.as_secs_f32() * 1000.0;
         // Cheap frames: 30 a second.
         let fast = ambient_interval(Tier::Full, 1.0);
         assert!((fast.as_secs_f32() - 1.0 / 30.0).abs() < 1e-4);
-        // A 6 ms frame at 8 % of a core: one every 75 ms.
-        let slow = ambient_interval(Tier::Full, 6.0);
-        assert!((slow.as_secs_f32() - 0.075).abs() < 1e-4, "{slow:?}");
+        // A 3 ms frame at 8 % of a core: one every 37.5 ms, 26.7 a second.
+        let mid = ambient_interval(Tier::Full, 3.0);
+        assert!((ms(mid) - 37.5).abs() < 1e-2, "{mid:?}");
+        // Dearer frames stop at the floor: 20 a second. Before the floor a 6 ms frame
+        // gave one every 75 ms (13.3 a second) and a 30 ms frame, a long transcript, one
+        // every 375 ms (2.7 a second), which reads as a still picture.
+        for frame in [6.0, 30.0, 120.0] {
+            let d = ambient_interval(Tier::Full, frame);
+            assert!((ms(d) - 50.0).abs() < 1e-2, "{frame} ms: {d:?}");
+        }
+        // Balanced: 15 a second at most, and at least.
+        let fifteen = 1000.0 / 15.0;
+        assert!((ms(ambient_interval(Tier::Balanced, 1.0)) - fifteen).abs() < 1e-2);
+        assert!((ms(ambient_interval(Tier::Balanced, 30.0)) - fifteen).abs() < 1e-2);
+        // Reduced: the stepped glyph's 4 a second, whatever a frame costs.
+        assert!((ms(ambient_interval(Tier::Reduced, 30.0)) - 250.0).abs() < 1e-2);
+        // An unfocused window: 12 a second, never the 4 that looked frozen.
+        let away = ambient_interval_unfocused(Tier::Full, 1.0);
+        assert!((ms(away) - 1000.0 / 12.0).abs() < 1e-2, "{away:?}");
+        assert_eq!(
+            ambient_interval_unfocused(Tier::Reduced, 1.0),
+            ambient_interval(Tier::Reduced, 1.0)
+        );
         assert!(ambient_interval(Tier::Balanced, 1.0) > fast);
         let mut cost = FrameCost::default();
         cost.add(4.0);
         assert_eq!(cost.ms, 4.0);
         cost.add(14.0);
         assert!((cost.ms - 5.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_working_light_trails_and_rests_when_still() {
+        // Going out, the trail is behind the dot; coming back, ahead of it in phase.
+        let (at, from) = working_light(Tier::Full, 0.4, false);
+        assert!(from < at, "{from} {at}");
+        let (at, from) = working_light(Tier::Full, 1.2, false);
+        assert!(from > at, "{from} {at}");
+        // Reduced: no trail. Still: at the hole.
+        let (at, from) = working_light(Tier::Reduced, 0.4, false);
+        assert_eq!(at, from);
+        assert_eq!(working_light(Tier::Full, 0.4, true), (1.0, 1.0));
+        assert_eq!(working_light(Tier::Reduced, 0.9, true), (1.0, 1.0));
     }
 
     #[test]
