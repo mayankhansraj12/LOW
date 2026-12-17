@@ -1867,10 +1867,14 @@ modest context against `budget_mb`, `tight` when that would not fit in 95% of it
 `unknown` when nothing is known of the memory. `installed`: a configured model came from
 its repo.
 
-**`Settings`**: `{file, exists, config, error?}`. `config` is the whole configuration as
-JSON with the defaults filled in, with the same keys as config.toml (see
+**`Settings`**: `{file, exists, config, error?, local_agents?}`. `config` is the whole
+configuration as JSON with the defaults filled in, with the same keys as config.toml (see
 `docs/config.md`). When the file does not parse, `error` says why and `config` holds the
-defaults.
+defaults. `local_agents` is `{model, agents}`: the local model the host loaded last and
+how many sub-agents its server runs at once beside the conversation (its slots less one;
+`0` for a server started outside LOW), for Settings' "On this computer" row
+(`agents.local_parallel`). Left out when the host has no local model it started or
+adopted (none yet, or the last one was stopped).
 
 **`Theme`**: `{name, dark, terminal_default, colors}`; `colors` has `background`,
 `surface`, `border`, `text`, `text_muted`, `accent`, `user`, `assistant`, `thinking`,
