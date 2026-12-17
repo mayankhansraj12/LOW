@@ -4,8 +4,9 @@ import SwiftUI
 
 /// Settings › Advanced (6.4): LOW's files, the engine, falling back after a refusal,
 /// diagnostics and setup; then a command's limits (`[shell]`; the shell itself is Windows'
-/// alone), whether rewind covers commands with its bounds, sub-agents and their limits,
-/// and the command the Review tab opens files with. The renderer is the egui app's.
+/// alone), whether rewind covers commands with its bounds, sub-agents and their limits
+/// with how many work at once on a local model, and the command the Review tab opens files
+/// with. The renderer is the egui app's.
 struct AdvancedPage: View {
     let model: SettingsModel
 
@@ -89,6 +90,8 @@ struct AdvancedPage: View {
             CardDivider()
             CatalogRow(model, "agents.parallel")
             CardDivider()
+            LocalAgentsRow(model: model)
+            CardDivider()
             CatalogRow(model, "agents.max_steps")
             CardDivider()
             CatalogRow(model, "agents.timeout_secs")
@@ -116,6 +119,29 @@ struct AdvancedPage: View {
         SettingsRow(label, detail: detail, control: control)
             .settingsHighlight(model.isHighlighted(id))
             .id(id)
+    }
+}
+
+/// "On this computer" (`agents.local_parallel`): how many sub-agents work at once on a
+/// local model, as the host says. Shown, never typed.
+private struct LocalAgentsRow: View {
+    let model: SettingsModel
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if let row = SettingsCatalog.row("agents.local_parallel") {
+            let note = SettingsNoteWords.note(row)
+            SettingsRow(row.label, detail: note.line) {
+                HStack(spacing: Tokens.Space.sp8) {
+                    SettingsInfo(label: row.label, text: note.more)
+                    Text(model.localAgentsLine)
+                        .lowFont(.small)
+                        .foregroundStyle(look.color(.textMuted))
+                }
+            }
+            .settingsHighlight(model.isHighlighted(row.id))
+            .id(row.id)
+        }
     }
 }
 

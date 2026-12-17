@@ -9,17 +9,43 @@ public struct Settings: Codable, Hashable, Sendable {
     public var config: JSONValue
     /// The file does not parse; `config` then holds the defaults.
     public var error: String?
+    /// The local model the host loaded last and how many sub-agents its server runs beside
+    /// the conversation: Settings' "On this computer". Left out before the host has loaded
+    /// a local model, and by an older host.
+    public var localAgents: LocalAgents?
 
-    public init(file: String, exists: Bool, config: JSONValue, error: String? = nil) {
+    public init(
+        file: String, exists: Bool, config: JSONValue, error: String? = nil,
+        localAgents: LocalAgents? = nil
+    ) {
         self.file = file
         self.exists = exists
         self.config = config
         self.error = error
+        self.localAgents = localAgents
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case file, exists, config, error
+        case localAgents = "local_agents"
     }
 
     /// The value at a dotted path such as `ui.theme`.
     public func value(_ path: String) -> JSONValue? {
         path.split(separator: ".").reduce(Optional(config)) { node, key in node?[String(key)] }
+    }
+}
+
+/// `Settings.localAgents`.
+public struct LocalAgents: Codable, Hashable, Sendable {
+    /// The local model id, e.g. `qwen3-8b`.
+    public var model: String
+    /// Sub-agents its server runs at once beside the conversation (its slots less one).
+    public var agents: UInt32
+
+    public init(model: String, agents: UInt32) {
+        self.model = model
+        self.agents = agents
     }
 }
 
