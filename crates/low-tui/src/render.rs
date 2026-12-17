@@ -1248,7 +1248,46 @@ fn fmt_k(n: u32) -> String {
     }
 }
 
+/// `App::spinner` when the user asked for reduced motion (`[app] reduce_motion`, or `motion =
+/// "reduced"`): the ticks stop there, and what works is drawn still (ui-spec.md 5.9).
+pub const STILL: usize = usize::MAX;
+
+/// Whether what works is drawn still: the user asked for reduced motion.
+pub fn still(app: &App) -> bool {
+    app.spinner == STILL
+}
+
+/// A running mark's frames, an eighth of a turn each, one a tick of about 100 ms. The rows
+/// keep the still `◌` and [`draw`] turns it; in ASCII the rows' `~` stays still and only
+/// the working light turns, a bar ([`TURNING_ASCII`]).
+pub const TURNING: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
+pub const TURNING_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
+
+/// Draw the whole interface into the frame; while a turn runs, its running marks turn.
 pub fn draw(f: &mut Frame, app: &mut App) {
+    draw_screen(f, app);
+    if app.state.busy && !app.ascii && !still(app) {
+        let area = f.area();
+        turn_running(f.buffer_mut(), area, app);
+    }
+}
+
+/// Turn the running marks drawn in `area`: each `◌` in `accent` becomes this tick's frame.
+/// The cached rows keep the still mark, so a tick costs no layout.
+fn turn_running(buf: &mut ratatui::buffer::Buffer, area: Rect, app: &App) {
+    let accent = app.pal.accent().fg.unwrap_or(ratatui::style::Color::Reset);
+    let frame = TURNING[app.spinner % TURNING.len()];
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buf[(x, y)];
+            if cell.symbol() == "◌" && cell.fg == accent {
+                cell.set_symbol(frame);
+            }
+        }
+    }
+}
+
+fn draw_screen(f: &mut Frame, app: &mut App) {
     // The settings area takes the whole screen while it is open.
     if let Some(screen) = app.settings.as_mut() {
         let chrome = crate::settings::Chrome {
@@ -1458,7 +1497,7 @@ fn draw_big_header(
     use crate::mark;
     let pal = &app.pal;
     let st = &app.state;
-    let sheen = mark::sheen(app.docked, st.busy, app.spinner);
+    let sheen = mark::sheen(app.docked, st.busy && !still(app), app.spinner);
     let buf = f.buffer_mut();
     for (x, y, c, style) in mark::header_cells(size, app.ascii, pal, light, sheen) {
         if x < area.width && y < area.height {
@@ -1810,25 +1849,40 @@ fn todo_spans(app: &App, width: usize) -> Vec<Span<'static>> {
     spans
 }
 
-/// The working light (ui-spec.md 5.9): the mark's bars with the dot gliding along the
-/// lower bar and back every `motion.working_ms`; `◆` in `warning` while it waits for the
-/// user. In ASCII a turning bar.
+/// The working light (ui-spec.md 5.9): the mark's bars in `text` with the light gliding
+/// along the lower bar and back every `motion.working_ms`, a lit run of `accent` cells, the
+/// light's in bold and its trail behind it; `◆` in `warning` while it waits for the user.
+/// In ASCII a turning bar. With reduced motion it is still, the light at the hole.
 fn working_light(app: &App) -> Vec<Span<'static>> {
+    use crate::mark::Run;
     let pal = &app.pal;
     if app.state.phase == Phase::Waiting || !app.state.pending.is_empty() {
         return vec![s("  ◆ ", pal.warning())];
     }
+    let still = still(app);
     if app.ascii {
-        let turn = ["|", "/", "-", "\\"][app.spinner % 4];
+        let turn = if still {
+            TURNING_ASCII[0]
+        } else {
+            TURNING_ASCII[app.spinner % TURNING_ASCII.len()]
+        };
         return vec![s(format!("  {turn} "), pal.accent())];
     }
     // The spinner counts ticks of about 100 ms.
-    let elapsed = app.spinner as f32 / 10.0;
-    let phase = low_view::motion::working_phase(low_view::motion::Tier::Full, elapsed);
-    let (cells, at) = crate::mark::working(crate::mark::CELLS, phase);
+    let elapsed = if still {
+        0.0
+    } else {
+        app.spinner as f32 / 10.0
+    };
+    let (at, from) = low_view::motion::working_light(low_view::motion::Tier::Full, elapsed, still);
+    let (cells, runs) = crate::mark::working_run(crate::mark::CELLS, at, from);
     let mut out = vec![s("  ", pal.text())];
-    for (i, c) in cells.chars().enumerate() {
-        let st = if i == at { pal.accent() } else { pal.muted() };
+    for (c, run) in cells.chars().zip(runs) {
+        let st = match run {
+            Run::Light => pal.accent().add_modifier(Modifier::BOLD),
+            Run::Trail => pal.accent(),
+            Run::Bar => pal.text(),
+        };
         out.push(s(c.to_string(), st));
     }
     out.push(s(" ", pal.text()));

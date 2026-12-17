@@ -686,10 +686,20 @@ impl TuiSession {
         self.app.exit
     }
 
+    /// Reduced motion (`[app] reduce_motion`, or `motion = "reduced"`): the working light
+    /// and the running marks are drawn still, and no sheen passes.
+    pub fn set_reduce_motion(&mut self, on: bool) {
+        if on {
+            self.app.spinner = render::STILL;
+        } else if render::still(&self.app) {
+            self.app.spinner = 0;
+        }
+    }
+
     /// Advance the activity spinner. Call it every 100 ms or so while
     /// [`state`](Self::state)`().busy`; returns whether there is something new to draw.
     pub fn tick(&mut self) -> bool {
-        if self.app.state.busy {
+        if self.app.state.busy && !render::still(&self.app) {
             self.app.spinner += 1;
         }
         // The sheen after the launch moves on, and ends; this tick still draws its end.
@@ -744,9 +754,12 @@ impl TuiSession {
     /// The keymap and the user's commands of the configuration in `paths`, for a session
     /// in `cwd`: what [`run`] reads before it starts.
     pub fn configure(&mut self, paths: &low_core::config::Paths, cwd: &std::path::Path) {
-        let keys = low_core::config::load_user(paths)
-            .map(|c| c.keys)
-            .unwrap_or_default();
+        let cfg = low_core::config::load_user(paths).ok();
+        // The terminal has no system setting for motion: the user's own (ui-spec.md 5.9).
+        self.set_reduce_motion(cfg.as_ref().is_some_and(|c| {
+            c.app.reduce_motion || c.app.motion == low_types::MotionSetting::Reduced
+        }));
+        let keys = cfg.map(|c| c.keys).unwrap_or_default();
         let platform = low_view::keymap::Platform::current();
         self.set_keymap(low_view::keymap::Keymap::from_config(platform, &keys).0);
         self.set_commands(low_core::commands::for_folder(paths, cwd));
@@ -2333,7 +2346,8 @@ mod tests {
         assert!(s.contains("  │ ✓ read  src/token.rs · exit 0"), "{s}");
         assert!(s.contains("  │ ✓ glob  src/*.rs"), "{s}");
         assert!(
-            s.contains("  │ ◌ Run the parser tests  cargo test parser"),
+            // While the turn runs, the running row's mark turns: its first frame.
+            s.contains("  │ ⣾ Run the parser tests  cargo test parser"),
             "{s}"
         );
         // The trace is quiet.
@@ -2584,6 +2598,57 @@ mod tests {
         tui.apply(&approval(1, Vec::new(), &[], None));
         term.draw(|f| tui.draw(f)).unwrap();
         assert!(screen(&term).lines().nth(7).unwrap().starts_with("  ◆ "));
+    }
+
+    /// What runs moves: a running tool row's mark turns with the ticks, an eighth of a turn
+    /// each; with reduced motion it stays the still `◌` and the working light rests at the
+    /// hole (ui-spec.md 5.9).
+    #[test]
+    fn running_marks_turn_and_reduced_motion_keeps_them_still() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.app.ascii = false;
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        tool(&mut tui, "c1", "bash cargo test parser", None, false);
+        let mut term = Terminal::new(TestBackend::new(80, 16)).unwrap();
+        let mark = |term: &Terminal<TestBackend>| {
+            let s = screen(term);
+            let row = s
+                .lines()
+                .find(|l| l.contains("bash  cargo test parser"))
+                .unwrap_or_else(|| panic!("{s}"))
+                .to_string();
+            // "  │ ⣾ bash …": after the rail.
+            row.chars().nth(4).unwrap()
+        };
+        let light = |term: &Terminal<TestBackend>| {
+            let s = screen(term);
+            let row = s
+                .lines()
+                .find(|l| l.contains("esc to stop"))
+                .unwrap()
+                .to_string();
+            row.chars().skip(2).take(5).collect::<String>()
+        };
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            term.draw(|f| tui.draw(f)).unwrap();
+            seen.push(mark(&term));
+            tui.tick();
+        }
+        assert_eq!(seen, ['⣾', '⣽', '⣻', '⢿'], "{}", screen(&term));
+        tui.set_reduce_motion(true);
+        let mut lights = Vec::new();
+        for _ in 0..4 {
+            term.draw(|f| tui.draw(f)).unwrap();
+            assert_eq!(mark(&term), '◌', "{}", screen(&term));
+            lights.push(light(&term));
+            tui.tick();
+        }
+        assert!(lights.iter().all(|l| l == "⠭⠭⠭⠤⢤"), "{lights:?}");
+        // Back to motion: it turns again.
+        tui.set_reduce_motion(false);
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert_eq!(mark(&term), '⣾');
     }
 
     fn intro_env() -> intro::Env {
@@ -3657,9 +3722,9 @@ mod tests {
         let s = screen(&term);
         assert!(s.contains("  ● 4 sub-agents"), "{s}");
         assert!(s.contains("live · 0:42"), "{s}");
-        assert!(s.contains("  │ ◌ Task 0 · grep parse src · 0:42"), "{s}");
-        assert!(s.contains("  │ ◌ Task 1 · thinking · 0:42"), "{s}");
-        assert!(s.contains("  │ ◌ Task 2 · waiting to retry · 0:08"), "{s}");
+        assert!(s.contains("  │ ⣾ Task 0 · grep parse src · 0:42"), "{s}");
+        assert!(s.contains("  │ ⣾ Task 1 · thinking · 0:42"), "{s}");
+        assert!(s.contains("  │ ⣾ Task 2 · waiting to retry · 0:08"), "{s}");
         assert!(s.contains("  │ ◷ Task 3 · queued"), "{s}");
         tui.set_ascii(true);
         term.draw(|f| tui.draw(f)).unwrap();
