@@ -1,20 +1,24 @@
 //! Status glyphs, the spinner and the working indicator (ui-spec.md 5.9, 3.8).
 //!
 //! A session is in one of nine states, each with a glyph, a colour and a word. Glyphs are
-//! still pictures, and so is the `spinner` glyph in rows, chips and buttons. The chat
-//! status line of the session on screen shows the working indicator instead, the one
-//! ambient indicator (1.7 #11): the mark at 16, its dot gliding along the lower bar and back
-//! every `working_ms` on `in_out`, drawn at the tier's ambient rate through the frame
-//! scheduler with the turn as its cause. In the reduced tier it is the stepped `spinner`
-//! glyph at 14, an eighth of a turn 4 times a second.
+//! still pictures, but for what runs: the `spinner` glyph of a running tool or sub-agent
+//! turns, an eighth of a turn `spinner_fps` times a second ([`paint_mark`]), and the chat
+//! status line of the session on screen shows the working indicator (1.7 #11): the mark at
+//! 16, its light gliding along the lower bar and back every `working_ms` on `in_out` with a
+//! short trail. Both are drawn through the frame scheduler. In the reduced tier the
+//! indicator is the stepped `spinner` glyph at 14, an eighth of a turn 4 times a second;
+//! when the user asked for reduced motion everything is still.
 
 use super::{allocate, painter};
 use crate::ui::icons::{self, Glyph};
 use crate::ui::motion::{self, Motion};
 use crate::ui::theme::{self, Colors32, Look, look};
-use egui::{Color32, Painter, Rect, Response, Role, Sense, Ui, Widget, WidgetInfo, pos2, vec2};
+use egui::{
+    Color32, Context, Painter, Pos2, Rect, Response, Role, Sense, Ui, Widget, WidgetInfo, pos2,
+    vec2,
+};
 use low_types::SessionStatus;
-use low_view::motion::{Cause, Tier, working_phase};
+use low_view::motion::{Cause, Tier, working_light};
 use low_view::tokens::Tokens;
 use std::time::Duration;
 
@@ -135,10 +139,11 @@ pub enum ToolState {
 }
 
 impl ToolState {
-    /// The glyph and its colour; a running tool shows the still spinner.
+    /// The glyph and its colour; a running tool shows the spinner in `accent`, which turns
+    /// where it is drawn with [`paint_mark`].
     pub fn glyph(self, c: &Colors32) -> (Glyph, Color32) {
         match self {
-            ToolState::Running => (Glyph::Spinner, c.text_muted),
+            ToolState::Running => (Glyph::Spinner, c.accent),
             ToolState::WaitingForApproval => (Glyph::DiamondFilled, c.warning),
             ToolState::Done => (Glyph::Check, c.success),
             ToolState::Failed => (Glyph::Cross, c.error),
@@ -215,7 +220,7 @@ impl Widget for StatusGlyph {
 enum Place {
     /// 12, in rows and chips; still.
     Row,
-    /// 14 in `accent`, the chat status line: the only one that turns.
+    /// 14 in `accent`, the chat status line: the working indicator.
     StatusLine,
     /// 16, in buttons and large states; still.
     Large,
@@ -296,20 +301,18 @@ impl Widget for Spinner {
         if !ui.is_rect_visible(rect) {
             return resp;
         }
-        let moving = self.place == Place::StatusLine && self.cause.is_some();
+        // Reduced motion, the user's own choice, keeps it still (ui-spec.md 5.9).
+        let moving =
+            self.place == Place::StatusLine && self.cause.is_some() && look.spinner_turns();
         let now = ui.input(|i| i.time);
         if moving && let Some(cause) = self.cause.clone() {
-            // The one ambient indicator: the scheduler draws its frames (ui-spec.md 3.8).
+            // Ambient motion: the scheduler draws its frames (ui-spec.md 3.8).
             Motion::ambient(ui.ctx(), cause);
         }
         if mark {
             let period = f64::from(t.motion.working_ms.max(1)) / 1000.0;
-            let phase = if moving {
-                working_phase(tier, (now % (period * 100.0)) as f32)
-            } else {
-                0.0
-            };
-            paint_working(&painter(ui), &look, rect, phase);
+            let light = working_light(tier, (now % (period * 100.0)) as f32, !moving);
+            paint_working(&painter(ui), &look, rect, light);
             return resp;
         }
         let turn = if moving {
@@ -339,20 +342,53 @@ pub fn working_light_x(phase: f32) -> f32 {
 }
 
 /// The working indicator in `rect` (16 x 16): the mark on its 16 grid (`[grid16]` of
-/// `mark.toml`) in `text_muted`, with the dot in `accent` on a `glow` halo, `phase` of the
-/// way from the lower bar's left end, the hole mirrored (0), to the hole (1).
-pub fn paint_working(p: &Painter, look: &Look, rect: Rect, phase: f32) {
+/// `mark.toml`) in `text`, and the light on the lower bar, `at` of the way from its left
+/// end, the hole mirrored (0), to the hole (1): a trail in `accent` from where it was
+/// (`from`, [`working_light`]), a `glow` halo, the light in `accent` set in a ring of the
+/// background cut out of the bar, so it reads on the bar in every theme.
+pub fn paint_working(p: &Painter, look: &Look, rect: Rect, (at, from): (f32, f32)) {
     let g = &low_view::brand::MARK.grid16;
     let c = look.colors();
     let k = rect.width() / 16.0;
-    let at = |x: f32, y: f32| pos2(rect.left() + x * k, rect.top() + y * k);
+    let to = |x: f32, y: f32| pos2(rect.left() + x * k, rect.top() + y * k);
     for bar in [&g.upper, &g.lower] {
-        let r = Rect::from_min_max(at(bar.x0, bar.y0), at(bar.x1, bar.y1));
-        p.rect_filled(r, theme::corner(bar.radius * k), c.text_muted);
+        let r = Rect::from_min_max(to(bar.x0, bar.y0), to(bar.x1, bar.y1));
+        p.rect_filled(r, theme::corner(bar.radius * k), c.text);
     }
-    let centre = at(working_light_x(phase), g.hole.cy);
-    p.circle_filled(centre, g.hole.r * 2.0 * k, c.glow);
-    p.circle_filled(centre, g.hole.r * k, c.accent);
+    let r = g.hole.r * k;
+    let centre = to(working_light_x(at), g.hole.cy);
+    let tail = to(working_light_x(from), g.hole.cy);
+    p.circle_filled(centre, r * 2.4, c.glow);
+    if (centre.x - tail.x).abs() > 0.5 {
+        // The trail: the light's width, fading towards where it was.
+        let (a, b) = (tail.x.min(centre.x), tail.x.max(centre.x));
+        let lane = Rect::from_min_max(pos2(a, centre.y - r * 0.7), pos2(b, centre.y + r * 0.7));
+        p.rect_filled(lane, theme::corner(r * 0.7), c.accent.gamma_multiply(0.45));
+    }
+    p.circle_filled(centre, r + 0.6 * k, c.background);
+    p.circle_filled(centre, r, c.accent);
+}
+
+/// Paint a status mark centred on `at`. The `spinner` glyph marks what runs, so it turns
+/// ([`running_turn`]); every other glyph is a still picture.
+pub fn paint_mark(p: &Painter, look: &Look, mark: Glyph, at: Pos2, size: f32, color: Color32) {
+    let turn = if mark == Glyph::Spinner {
+        running_turn(p.ctx(), look)
+    } else {
+        0
+    };
+    icons::paint_turned(p, mark, at, size, color, turn);
+}
+
+/// Where a running mark has turned to now (eighths, `spinner_fps` steps a second, 4 in
+/// low-memory mode), asking the frame scheduler for the frames that turn it
+/// ([`Cause::Work`]); 0, still, when the user asked for reduced motion.
+pub fn running_turn(ctx: &Context, look: &Look) -> u8 {
+    if !look.spinner_turns() {
+        return 0;
+    }
+    Motion::ambient(ctx, Cause::Work);
+    Spinner::step(look, false, ctx.input(|i| i.time)).0
 }
 
 #[cfg(test)]

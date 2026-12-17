@@ -38,6 +38,7 @@ use crate::ui::a11y::{self, names};
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::motion::{self, Motion};
 use crate::ui::theme::{self, Fit, Look, Type, look};
+use crate::ui::widgets::status::paint_mark;
 use crate::ui::widgets::{
     Button, EmptyState, Menu, MenuEntry, MenuItem, Skeleton, focus_ring_inside, painter, scroll,
     tooltip, trailing,
@@ -447,7 +448,8 @@ fn head(ui: &mut Ui, state: &AppState) {
     let gx = r.left() + t.space.sp12 + size / 2.0;
     let cy = r.center().y;
     if state.busy {
-        icons::paint(&p, Glyph::RingDot, pos2(gx, cy), size, c.accent);
+        // While the turn's sub-agents work, the head's mark turns too.
+        paint_mark(&p, &look, Glyph::Spinner, pos2(gx, cy), size, c.accent);
     } else {
         p.circle_stroke(pos2(gx, cy), 4.25, Stroke::new(1.5, c.text_muted));
     }
@@ -668,7 +670,7 @@ fn cell_of(state: &AppState, call: &str) -> Option<usize> {
 pub(super) fn mark(g: model::Glyph, c: &theme::Colors32) -> (Glyph, Color32) {
     match g {
         model::Glyph::Queued => (Glyph::Clock, c.text_muted),
-        model::Glyph::Running => (Glyph::RingDot, c.accent),
+        model::Glyph::Running => (Glyph::Spinner, c.accent),
         model::Glyph::Waiting => (Glyph::DiamondFilled, c.warning),
         model::Glyph::Done => (Glyph::Check, c.success_quiet),
         model::Glyph::Failed => (Glyph::Cross, c.error_quiet),
@@ -968,7 +970,7 @@ fn paint_row(
             let gx = rect.left() + glyph_x(1, indent) + GLYPH_COL / 2.0;
             if let Some(g) = row.glyph {
                 let (m, ink) = mark(g, &c);
-                icons::paint(&p, m, pos2(gx, cy), size, ink);
+                paint_mark(&p, &look, m, pos2(gx, cy), size, ink);
             }
             let tx = rect.left() + glyph_x(1, indent) + GLYPH_COL + t.space.sp8;
             let mut end = right;
@@ -1022,7 +1024,7 @@ fn paint_row(
             let gx = rect.left() + glyph_x(2, indent) + GLYPH_COL / 2.0;
             if let Some(g) = row.glyph {
                 let (m, ink) = mark(g, &c);
-                icons::paint(&p, m, pos2(gx, cy), size, ink);
+                paint_mark(&p, &look, m, pos2(gx, cy), size, ink);
             }
             let tx = rect.left() + glyph_x(2, indent) + GLYPH_COL + t.space.sp8;
             let d = look.layout(&ctx, &row.doing, Type::Small, c.text_muted, Fit::Extend);
@@ -1088,7 +1090,7 @@ fn paint_process(
     if let Some(g) = row.glyph {
         let (m, ink) = mark(g, &c);
         let gx = rect.left() + glyph_x(1, indent) + GLYPH_COL / 2.0;
-        icons::paint(&p, m, pos2(gx, cy), t.size.fixed.status_glyph, ink);
+        paint_mark(&p, &look, m, pos2(gx, cy), t.size.fixed.status_glyph, ink);
     }
     let tx = rect.left() + glyph_x(1, indent) + GLYPH_COL + t.space.sp8;
     let words = node.map(|n| procs::words(n, 0));
@@ -1389,8 +1391,9 @@ fn detail_body(
     if ui.is_rect_visible(rect) {
         let p = painter(ui);
         let (m, gink) = mark(d.glyph, &c);
-        icons::paint(
+        paint_mark(
             &p,
+            &look,
             m,
             pos2(rect.left() + size / 2.0, rect.top() + line / 2.0),
             size,
