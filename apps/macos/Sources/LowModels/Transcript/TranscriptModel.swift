@@ -1146,7 +1146,7 @@ import Observation
         switch TranscriptRef.of(url) {
         case .handle(let handle)? where Handle(handle)?.file != nil: peek(handle)
         case .handle(let handle)?: request = .reveal(handle: handle)
-        case .file(let path, _)?: openFile(path)
+        case .file(let path, _, _)?: openFile(path)
         case nil:
             if let path = TranscriptModel.filePath(of: url) {
                 openFile(path)

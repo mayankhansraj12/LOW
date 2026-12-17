@@ -73,6 +73,19 @@ struct TranscriptFileLinksTests {
         #expect(urls.revealed.isEmpty)
     }
 
+    @Test("a low:file: link to a file named with a colon opens that file, at any line")
+    func colonInName() throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let notes = root.appendingPathComponent("notes:12")
+        try Data().write(to: notes)
+        let (model, urls) = session(cwd: root.path)
+        for link in ["low:file:notes%3A12", "low:file:notes%3A12:3", "low:file:notes%3A12:3-9"] {
+            model.transcript.open(try #require(URL(string: link), "\(link)"))
+        }
+        #expect(urls.opened.map(\.path) == Array(repeating: notes.path, count: 3))
+    }
+
     @Test("~/ is the home folder; a relative path is the session's folder's")
     func homeAndRelative() throws {
         let (model, urls) = session(cwd: "/p")

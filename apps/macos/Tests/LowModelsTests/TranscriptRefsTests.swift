@@ -75,6 +75,27 @@ extension TranscriptTests {
         #expect(TranscriptRef.of("low://session/s1") == nil)
         #expect(TranscriptRef.of("https://example.org") == nil)
         #expect(TranscriptRef.file(path: "src/x.rs", line: 40).target == "src/x.rs:40")
+        // The line or range is split off first, then the path decoded: a `:` in a path is
+        // always `%3A`.
+        #expect(
+            TranscriptRef.of("low:file:src/x.rs:40-52")
+                == .file(path: "src/x.rs", line: 40, end: 52))
+        #expect(TranscriptRef.of("low:file:notes%3A12") == .file(path: "notes:12", line: nil))
+        #expect(TranscriptRef.of("low:file:notes%3A12:7") == .file(path: "notes:12", line: 7))
+        #expect(
+            TranscriptRef.of("low:file:a%3A1%3A2:3-4") == .file(path: "a:1:2", line: 3, end: 4))
+        #expect(
+            TranscriptRef.of("low:file:my%20docs/caf%C3%A9%20menu.md:9")
+                == .file(path: "my docs/café menu.md", line: 9))
+        #expect(
+            TranscriptRef.of("low:file:%E6%97%A5%E6%9C%AC/a.txt")
+                == .file(path: "日本/a.txt", line: nil))
+        // What is no line stays in the path.
+        #expect(TranscriptRef.of("low:file:x.rs:4a") == .file(path: "x.rs:4a", line: nil))
+        #expect(TranscriptRef.of("low:file:x.rs:4-") == .file(path: "x.rs:4-", line: nil))
+        #expect(TranscriptRef.of("low:file::12") == .file(path: ":12", line: nil))
+        #expect(TranscriptRef.of("low:file:") == nil)
+        #expect(TranscriptRef.file(path: "a.rs", line: 3, end: 9).target == "a.rs:3-9")
 
         let env = AppEnvironment.testing()
         let model = SessionModel(id: id, client: FakeHost(), env: env)
