@@ -179,7 +179,7 @@ struct RowCase: Sendable, CustomTestStringConvertible {
         .set("mcp.idle_minutes", .value(30), 30),
         .set("agents.enabled", .toggle(false), false),
         .set("agents.local", .toggle(true), true),
-        .set("agents.max_steps", .value(40), 40),
+        .set("agents.max_steps", .value(60), 60),
         .set("agents.timeout_secs", .value(600), 600),
         .set("agents.max_tokens", .value(0), 0),
         .set("agents.parallel", .value(2), 2),

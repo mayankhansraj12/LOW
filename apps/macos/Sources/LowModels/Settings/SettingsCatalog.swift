@@ -632,7 +632,18 @@ public enum SettingsCatalog {
             store: .none),
         SettingRow(
             "advanced.setup", .advanced, label: "Setup", control: .actions, store: .none),
+        // Sub-agents › On this computer, drawn after "Run at once" (`added`): shown, never
+        // typed; its value comes from the host (`SettingsModel.localAgentsLine`).
+        SettingRow(
+            "agents.local_parallel", .advanced, group: subAgents, label: "On this computer",
+            detail: localAgentsHelp, control: .fact, store: .none),
     ]
+
+    /// The line under "On this computer" (`agents.local_parallel`).
+    static let localAgentsHelp =
+        "How many sub-agents work at the same time on a local model. It comes from this "
+        + "computer's memory and cores and the model's size, at most 24, and is set when the "
+        + "model loads."
 
     // MARK: - Added by the terminal's round
 
@@ -721,14 +732,14 @@ public enum SettingsCatalog {
             control: .bool, store: .config("agents.local"), applies: .nextContext),
         SettingRow(
             "agents.parallel", .advanced, group: subAgents, label: "Run at once",
-            detail: "How many sub-agents run at the same time on a cloud model. A local model "
-                + "runs one at a time.",
-            control: .number(unit: "", range: 1...8), store: .config("agents.parallel"),
-            defaultValue: 4, applies: .now),
+            detail: "How many sub-agents work at the same time on a cloud model, 1 to 24. LOW "
+                + "slows down when the provider limits requests.",
+            control: .number(unit: "", range: 1...24), store: .config("agents.parallel"),
+            defaultValue: 8, applies: .now),
         SettingRow(
             "agents.max_steps", .advanced, group: subAgents, label: "Most steps",
             control: .number(unit: "", range: 1...500), store: .config("agents.max_steps"),
-            defaultValue: 25, applies: .now),
+            defaultValue: 40, applies: .now),
         SettingRow(
             "agents.timeout_secs", .advanced, group: subAgents, label: "Time limit",
             control: .number(unit: "s", range: 10...86_400), store: .config("agents.timeout_secs"),
@@ -742,7 +753,7 @@ public enum SettingsCatalog {
             label: "Most input tokens per turn",
             detail: "Over all the sub-agents one message starts.",
             control: .number(unit: "tokens", range: u32), store: .config("agents.turn_max_tokens"),
-            defaultValue: 1_000_000, applies: .now),
+            defaultValue: 3_000_000, applies: .now),
         SettingRow(
             "agents.turn_timeout_secs", .advanced, group: subAgents, label: "Time limit per turn",
             detail: "For all the sub-agents one message starts. Time spent waiting for you is not "
