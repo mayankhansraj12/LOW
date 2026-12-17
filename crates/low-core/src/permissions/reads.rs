@@ -91,6 +91,11 @@ pub(super) fn reads(prog: &str, args: &[&str]) -> bool {
         "plutil" => plutil(args),
         "ffprobe" => ffprobe(args),
         "rg" => rg(args),
+        "sort" => sort(args),
+        "uniq" => uniq(args),
+        "file" => file(args),
+        "less" | "more" => pager(args),
+        "tree" => tree(args),
         "git" => git(args),
         _ => false,
     }
@@ -498,9 +503,35 @@ fn rg(args: &[&str]) -> bool {
         .any(|a| a.starts_with("--pre") || a.starts_with("--hostname-bin"))
 }
 
-/// `xxd` without `-r`, and with no second file to write.
+/// `xxd` dumping one file: options it lists, never `-r` (xxd takes `--x` as `-x` and any
+/// word starting `-r` as `-revert`), a value only as the next word, and no second file
+/// (which it writes).
 fn xxd(args: &[&str]) -> bool {
-    let valued = [
+    const FLAGS: &[&str] = &[
+        "-a",
+        "-autoskip",
+        "-b",
+        "-bits",
+        "-C",
+        "-capitalize",
+        "-d",
+        "-e",
+        "-E",
+        "-EBCDIC",
+        "-i",
+        "-include",
+        "-p",
+        "-ps",
+        "-postscript",
+        "-plain",
+        "-u",
+        "-uppercase",
+        "-v",
+        "-version",
+        "-h",
+        "-help",
+    ];
+    const VALUED: &[&str] = &[
         "-c",
         "-cols",
         "-g",
@@ -516,18 +547,223 @@ fn xxd(args: &[&str]) -> bool {
     ];
     let mut files = 0;
     let mut k = 0;
-    while let Some(a) = args.get(k) {
-        if a.starts_with("-r") {
+    while let Some(&a) = args.get(k) {
+        k += 1;
+        if a == "--" {
+            files += args.len() - k;
+            break;
+        }
+        let o = match a.strip_prefix('-') {
+            Some(rest) if rest.starts_with('-') && rest.len() > 1 => rest,
+            _ => a,
+        };
+        if !o.starts_with('-') || o == "-" {
+            files += 1;
+        } else if o.starts_with("-r") {
+            return false;
+        } else if VALUED.contains(&o) {
+            if args.get(k).is_none() {
+                return false;
+            }
+            k += 1;
+        } else if !FLAGS.contains(&o) {
             return false;
         }
-        if valued.contains(a) {
-            k += 1;
-        } else if !a.starts_with('-') || *a == "-" {
-            files += 1;
-        }
-        k += 1;
     }
     files <= 1
+}
+
+/// `sort` printing what it sorts: short options it lists (bundled or not), long ones as
+/// written. Never `-o`/`--output` (writes), `-T` (writes temporary files where it says),
+/// `--compress-program` (runs a program), `--files0-from` or anything else.
+fn sort(args: &[&str]) -> bool {
+    const FLAGS: &str = "bdfghiMnRrsuVzcCm";
+    const VALUED: &str = "ktS";
+    const LONG: &[&str] = &[
+        "--ignore-leading-blanks",
+        "--dictionary-order",
+        "--ignore-case",
+        "--general-numeric-sort",
+        "--human-numeric-sort",
+        "--ignore-nonprinting",
+        "--month-sort",
+        "--numeric-sort",
+        "--random-sort",
+        "--reverse",
+        "--version-sort",
+        "--stable",
+        "--unique",
+        "--zero-terminated",
+        "--check",
+        "--merge",
+        "--debug",
+    ];
+    const LONG_VALUED: &[&str] = &[
+        "--key",
+        "--field-separator",
+        "--buffer-size",
+        "--sort",
+        "--parallel",
+    ];
+    getopt(args, FLAGS, VALUED, LONG, LONG_VALUED).is_some()
+}
+
+/// `uniq` printing: options it lists, and at most one file (a second is where it writes).
+fn uniq(args: &[&str]) -> bool {
+    const LONG: &[&str] = &[
+        "--count",
+        "--repeated",
+        "--unique",
+        "--ignore-case",
+        "--zero-terminated",
+        "--all-repeated",
+        "--group",
+    ];
+    const LONG_VALUED: &[&str] = &[
+        "--skip-fields",
+        "--skip-chars",
+        "--check-chars",
+        "--all-repeated",
+        "--group",
+    ];
+    getopt(args, "cdDuiz", "fsw", LONG, LONG_VALUED)
+        .is_some_and(|p| p.len() <= 1 && p.iter().all(|w| !w.starts_with('+')))
+}
+
+/// `file` without `-C` (`--compile`), which writes a compiled magic file.
+fn file(args: &[&str]) -> bool {
+    !args.iter().any(|a| {
+        abbreviates(a, "--compile")
+            || (a.starts_with('-') && !a.starts_with("--") && a.contains('C'))
+    })
+}
+
+/// `less` and `more` showing files: no `-o`/`-O` (copies what it shows to a file), no
+/// `+command` run at the start, no `-k` key file, and long options only as listed.
+fn pager(args: &[&str]) -> bool {
+    args.iter().all(|a| {
+        if a.starts_with('+') {
+            return false;
+        }
+        if a.starts_with("--") {
+            return matches!(
+                *a,
+                "--" | "--RAW-CONTROL-CHARS"
+                    | "--raw-control-chars"
+                    | "--LINE-NUMBERS"
+                    | "--line-numbers"
+                    | "--chop-long-lines"
+                    | "--quit-if-one-screen"
+                    | "--no-init"
+                    | "--ignore-case"
+                    | "--IGNORE-CASE"
+                    | "--squeeze-blank-lines"
+            );
+        }
+        !(a.starts_with('-') && a.contains(['o', 'O', 'k']))
+    })
+}
+
+/// A command's words that are not options, when every option is known: short ones from
+/// `flags` (bundled), or from `valued` with their value (the rest of the word, or the next
+/// one); long ones as written, those of `long_valued` with `=value` or the next word.
+/// `None` for an option it does not know, an abbreviation included.
+fn getopt<'a>(
+    args: &[&'a str],
+    flags: &str,
+    valued: &str,
+    long: &[&str],
+    long_valued: &[&str],
+) -> Option<Vec<&'a str>> {
+    let mut out = Vec::new();
+    let mut k = 0;
+    while let Some(&a) = args.get(k) {
+        k += 1;
+        if a == "--" {
+            out.extend(&args[k..]);
+            break;
+        }
+        if a.starts_with("--") {
+            let name = a.split('=').next().unwrap_or(a);
+            if long.contains(&a) {
+            } else if long_valued.contains(&name) {
+                if !a.contains('=') {
+                    args.get(k)?;
+                    k += 1;
+                }
+            } else {
+                return None;
+            }
+        } else if a.len() > 1 && a.starts_with('-') {
+            for (i, c) in a.char_indices().skip(1) {
+                if valued.contains(c) {
+                    if i + 1 == a.len() {
+                        args.get(k)?;
+                        k += 1;
+                    }
+                    break;
+                }
+                if !flags.contains(c) {
+                    return None;
+                }
+            }
+        } else {
+            out.push(a);
+        }
+    }
+    Some(out)
+}
+
+/// `tree` printing a listing: options it lists, those that take a value written alone
+/// (`-L 2`; tree takes the next word whatever the bundle). Never `-o` (writes a file),
+/// `-R` (writes one in every folder), `--fromfile` or anything else.
+fn tree(args: &[&str]) -> bool {
+    const FLAGS: &str = "adlfxpsugDFqNQvtrcACSnhJXi";
+    const VALUED: &[&str] = &[
+        "-L",
+        "-P",
+        "-I",
+        "-H",
+        "-T",
+        "--charset",
+        "--filelimit",
+        "--sort",
+        "--timefmt",
+    ];
+    const LONG: &[&str] = &[
+        "--dirsfirst",
+        "--noreport",
+        "--gitignore",
+        "--prune",
+        "--du",
+        "--si",
+        "--ignore-case",
+        "--matchdirs",
+        "--inodes",
+        "--device",
+        "--nolinks",
+        "--metafirst",
+        "--version",
+        "--help",
+    ];
+    let mut k = 0;
+    while let Some(&a) = args.get(k) {
+        k += 1;
+        if a == "--" {
+            break;
+        }
+        if VALUED.contains(&a) {
+            k += 1;
+        } else if a.starts_with("--") {
+            let name = a.split('=').next().unwrap_or(a);
+            if !(LONG.contains(&a) || (a.contains('=') && VALUED.contains(&name))) {
+                return false;
+            }
+        } else if a.len() > 1 && a.starts_with('-') && !a[1..].chars().all(|c| FLAGS.contains(c)) {
+            return false;
+        }
+    }
+    k <= args.len()
 }
 
 /// `sysctl` reading: names and the options that only print, never `-w`, `-p` or
@@ -756,15 +992,60 @@ pub(super) fn git(args: &[&str]) -> bool {
     let has = |ws: &[&str]| rest.iter().any(|w| ws.contains(w));
     match sub {
         s if SUBS.contains(&s) => true,
-        "branch" => !rest
-            .iter()
-            .any(|w| w.starts_with("-d") || w.starts_with("-D") || *w == "-m"),
+        // Listing only: every option one that lists, and a name only after `--list` or
+        // a filter (`git branch x` creates `x`).
+        "branch" => {
+            const FILTERS: &[&str] = &[
+                "--contains",
+                "--no-contains",
+                "--merged",
+                "--no-merged",
+                "--points-at",
+            ];
+            let mut valued = vec!["--sort", "--format", "--abbrev", "--color", "--column"];
+            valued.extend(FILTERS);
+            options(
+                rest,
+                &[
+                    "-a",
+                    "--all",
+                    "-r",
+                    "--remotes",
+                    "-l",
+                    "--list",
+                    "-v",
+                    "-vv",
+                    "--verbose",
+                    "--show-current",
+                    "-i",
+                    "--ignore-case",
+                    "--color",
+                    "--no-color",
+                    "--column",
+                    "--no-column",
+                    "--no-abbrev",
+                    "--omit-empty",
+                    "-q",
+                    "--quiet",
+                ],
+                &valued,
+            )
+            .is_some_and(|p| {
+                p.is_empty()
+                    || has(&["-l", "--list"])
+                    || rest
+                        .iter()
+                        .any(|w| FILTERS.contains(&w.split('=').next().unwrap_or(w)))
+            })
+        }
         "remote" => matches!(rest, [] | ["-v" | "--verbose"]),
         "stash" => matches!(rest.first(), Some(&("list" | "show"))),
         "worktree" => rest.first() == Some(&"list"),
-        "reflog" => rest
-            .first()
-            .is_none_or(|w| *w == "show" || w.starts_with('-')),
+        "reflog" => {
+            rest.first()
+                .is_none_or(|w| *w == "show" || w.starts_with('-'))
+                && !has(&["expire", "delete", "drop"])
+        }
         // Listing only: every option one that lists, and a pattern only after `--list`.
         "tag" => {
             let lines: Vec<&str> = rest.iter().copied().filter(|w| !is_lines(w)).collect();
@@ -973,6 +1254,63 @@ mod tests {
         assert!(reads("xxd", &["-l", "64", "a.bin"]));
         assert!(!reads("xxd", &["-r", "a.hex", "a.bin"]));
         assert!(!reads("xxd", &["a.bin", "a.hex"]));
+        assert!(reads("xxd", &["-c", "8", "-g", "1", "a.bin"]));
+        assert!(reads("xxd", &["-ps", "a.bin"]));
+        for a in [
+            &["--revert", "a.hex", "a.bin"][..],
+            &["--r", "a.hex", "a.bin"],
+            &["-revert", "a.hex", "a.bin"],
+            &["-c8", "a.bin"],
+            &["-X", "a.bin"],
+            &["a.bin", "-", "x"],
+            &["--", "a.bin", "b.bin"],
+        ] {
+            assert!(!reads("xxd", a), "{a:?}");
+        }
+        assert!(reads("sort", &["-rn", "a.txt"]));
+        assert!(reads("sort", &["-t", ",", "-k", "2,2n", "a.csv"]));
+        assert!(reads("sort", &["-k2", "--numeric-sort", "a.txt"]));
+        assert!(reads("sort", &["--key=2", "-u", "a.txt"]));
+        for a in [
+            &["-o", "a.txt", "a.txt"][..],
+            &["-ro", "out", "a.txt"],
+            &["-ro"],
+            &["--output=x", "a.txt"],
+            &["--o=x", "a.txt"],
+            &["--out", "x", "a.txt"],
+            &["-T", "/tmp", "a.txt"],
+            &["--compress-program=sh", "a.txt"],
+            &["--files0-from=x"],
+        ] {
+            assert!(!reads("sort", a), "{a:?}");
+        }
+        assert!(reads("uniq", &["-c", "a.txt"]));
+        assert!(reads("uniq", &["-f", "1", "--count"]));
+        assert!(!reads("uniq", &["a.txt", "b.txt"]));
+        assert!(!reads("uniq", &["-c", "a.txt", "b.txt"]));
+        assert!(!reads("uniq", &["--coun", "a.txt"]));
+        assert!(reads("file", &["-b", "a.bin"]));
+        assert!(!reads("file", &["-C", "-m", "x.magic"]));
+        assert!(!reads("file", &["-bC", "-m", "x.magic"]));
+        assert!(!reads("file", &["--comp", "-m", "x.magic"]));
+        assert!(reads("less", &["-R", "a.log"]));
+        assert!(reads("more", &["a.log"]));
+        assert!(!reads("less", &["-o", "copy.txt", "a.log"]));
+        assert!(!reads("less", &["-Ocopy.txt", "a.log"]));
+        assert!(!reads("less", &["+!sh", "a.log"]));
+        assert!(!reads("less", &["--log-file=x", "a.log"]));
+        assert!(reads("tree", &["-L", "2", "-a", "src"]));
+        assert!(reads("tree", &["-I", "target|node_modules", "--dirsfirst"]));
+        for a in [
+            &["-o", "out.txt"][..],
+            &["-ao", "out.txt"],
+            &["-R", "-H", "x"],
+            &["-aL", "2"],
+            &["--fromfile", "x"],
+            &["--output=x"],
+        ] {
+            assert!(!reads("tree", a), "{a:?}");
+        }
         assert!(reads("sysctl", &["-n", "hw.ncpu"]));
         assert!(reads("sysctl", &["-a"]));
         assert!(!reads("sysctl", &["-w", "kern.maxfiles=1"]));
@@ -1052,6 +1390,19 @@ mod tests {
             &["--version"],
             &["-P", "diff"],
             &["grep", "foo"],
+            &["branch"],
+            &["branch", "-a"],
+            &["branch", "-vv"],
+            &["branch", "--show-current"],
+            &["branch", "--list", "feat/*"],
+            &["branch", "--merged", "main"],
+            &["branch", "--contains", "HEAD", "-r"],
+            &[
+                "branch",
+                "--sort=-committerdate",
+                "--format=%(refname:short)",
+            ],
+            &["reflog", "show", "main"],
             &["grep", "-n", "--or", "-e", "a", "-e", "b"],
             &["remote", "-v"],
             &["remote"],
@@ -1097,6 +1448,19 @@ mod tests {
             &["config", "--rep", "x", "y"],
             &["config", "-le"],
             &["config", "get", "x", "--edit"],
+            &["branch", "new-branch"],
+            &["branch", "-M", "main"],
+            &["branch", "-c", "a", "b"],
+            &["branch", "-C", "a", "b"],
+            &["branch", "--set-upstream-to=origin/x"],
+            &["branch", "-u", "origin/x"],
+            &["branch", "--edit-description"],
+            &["branch", "--edit"],
+            &["branch", "-dr", "origin/x"],
+            &["branch", "-a", "x"],
+            &["branch", "-v", "--delete", "x"],
+            &["reflog", "-5", "expire"],
+            &["reflog", "--all", "delete", "x"],
             &["commit"],
             &["-C"],
         ] {

@@ -1541,9 +1541,9 @@ fn body_substitutions(body: &str, depth: u8) -> Result<Vec<Raw>, &'static str> {
 
 const READ_ONLY: &[&str] = &[
     "ls", "pwd", "cat", "head", "tail", "wc", "echo", "printf", "which", "whoami", "date", "uname",
-    "file", "stat", "du", "df", "tree", "grep", "egrep", "fgrep", "find", "sort", "uniq", "cut",
-    "tr", "diff", "cmp", "basename", "dirname", "realpath", "true", "false", "type", "less",
-    "more", "jq", "nl", "column", "test", "[", "[[", "read",
+    "stat", "du", "df", "grep", "egrep", "fgrep", "find", "cut", "tr", "diff", "cmp", "basename",
+    "dirname", "realpath", "true", "false", "type", "jq", "nl", "column", "test", "[", "[[",
+    "read",
 ];
 /// Shells: a `-c` script or a heredoc fed to one is read as commands.
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
@@ -2745,9 +2745,12 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         && system_program(head)
         && (!fed || XARGS_READS.contains(&prog))
         && if prog == "find" {
-            !args
-                .iter()
-                .any(|w| matches!(*w, "-exec" | "-execdir" | "-delete" | "-ok" | "-fprint"))
+            !args.iter().any(|w| {
+                matches!(
+                    *w,
+                    "-exec" | "-execdir" | "-delete" | "-ok" | "-okdir" | "-fls"
+                ) || w.starts_with("-fprint")
+            })
         } else if prog == "command" {
             true
         } else if prog == "diskutil" {

@@ -80,6 +80,28 @@ awk '{"date" | getline d; print d}' a.txt	-	no	no	*
 awk -f prog.awk a.txt	-	no	no	*
 rg -n foo src	-	no	yes	-
 rg --pre ./x.sh foo	-	no	no	*
+sort -t, -k2 -rn data.csv | uniq -c	-	no	yes	-
+sort -o out.txt a.txt	-	no	no	*
+sort -ro out.txt a.txt	-	no	no	*
+sort --output=out.txt a.txt	-	no	no	*
+sort --compress-program=sh a.txt	-	no	no	*
+uniq a.txt b.txt	-	no	no	*
+tree -L 2 src	-	no	yes	-
+tree -o out.txt	-	no	no	*
+find . -name '*.rs' -fprint out.txt	-	no	no	*
+find . -fprintf out.txt '%p'	-	no	no	*
+find . -fls out.txt	-	no	no	*
+file -C -m x.magic	-	no	no	*
+less -o copy.txt a.log	-	no	no	*
+xxd --revert a.hex a.bin	-	no	no	*
+xxd --r a.hex a.bin	-	no	no	*
+git branch	-	no	yes	-
+git branch -a --merged main	-	no	yes	-
+git branch new-feature	-	no	no	bash(git branch*)
+git branch -M main	-	no	no	bash(git branch*)
+git branch --set-upstream-to=origin/main	-	no	no	bash(git branch*)
+git branch --edit-description	-	no	no	bash(git branch*)
+git reflog -5 expire	-	no	no	bash(git reflog*)
 ps aux	-	no	yes	-
 lsof -i :8080	-	no	yes	-
 sw_vers	-	no	yes	-
