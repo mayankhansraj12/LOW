@@ -465,6 +465,9 @@ public enum SettingsCatalog {
         SettingChoice(
             "accept-edits", "Accept edits",
             detail: "Edits inside the project run. Commands still ask."),
+        SettingChoice(
+            "allow-all", "Allow everything",
+            detail: "Applies only in folders where it was confirmed."),
     ]
 
     static let permissions: [SettingRow] = [

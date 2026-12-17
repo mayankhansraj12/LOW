@@ -55,7 +55,7 @@ struct ApprovalRoutesTests {
         #expect(state("t3", []) == .running)
     }
 
-    @Test("a default mode the cards do not list is shown as a card of its own")
+    @Test("a default mode the cards do not list is shown as a card of its own, once")
     func defaultModeHeld() async throws {
         let row = try #require(SettingsCatalog.row("permissions.default_mode"))
         for (held, label) in [("allow-all", "Allow everything"), ("auto", "Auto")] {
@@ -70,6 +70,8 @@ struct ApprovalRoutesTests {
             let choices = model.defaultModeChoices(row)
             #expect(choices.contains { $0.value == .string(held) && $0.label == label }, "\(held)")
             #expect(choices.filter { $0.value == model.current(row) }.count == 1)
+            // Allow everything is a card of the row's own; only auto is added.
+            #expect(choices.count == row.choices.count + (held == "auto" ? 1 : 0), "\(held)")
         }
         let host = FakeHost()
         host.reply(

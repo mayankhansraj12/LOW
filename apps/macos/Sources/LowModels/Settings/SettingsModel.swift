@@ -332,8 +332,7 @@ import Observation
     }
 
     /// The "Default mode" cards: the row's choices, and the mode config.toml holds when
-    /// the row does not list it (`auto`, `allow-all`, which applies only where it was
-    /// confirmed), so a card is always the one selected.
+    /// the row does not list it (`auto`), so a card is always the one selected.
     public func defaultModeChoices(_ row: SettingRow) -> [SettingChoice] {
         guard case .string(let held)? = current(row),
             !row.choices.contains(where: {
