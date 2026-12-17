@@ -1590,6 +1590,241 @@ fn steering_var(name: &str) -> bool {
         || name.starts_with("DYLD_")
 }
 
+/// A wrapper's options, as GNU and BSD spell them ([`wrapper_options`]).
+struct WrapperOptions {
+    /// Options that take no value (`-p`, `--verbose`); short ones may be bundled.
+    flags: &'static [&'static str],
+    /// Options that take a value: the next word, the rest of a short option's word
+    /// (`-oL`), or a long one's `=value`.
+    valued: &'static [&'static str],
+    /// Known options that change what the command may do (`time -o FILE` writes FILE):
+    /// with one, the command is judged as written and is not read-only.
+    changes: &'static [&'static str],
+    /// `nice -10`: a number is an option.
+    numeric: bool,
+    /// `NAME=value` words may come before the command (`env A=1 git`).
+    assigns: bool,
+}
+
+const fn opts(
+    flags: &'static [&'static str],
+    valued: &'static [&'static str],
+    changes: &'static [&'static str],
+) -> WrapperOptions {
+    WrapperOptions {
+        flags,
+        valued,
+        changes,
+        numeric: false,
+        assigns: false,
+    }
+}
+
+/// The programs that run the command after their options, and those options. Any option
+/// not listed makes the command opaque: not read-only, and judged as written.
+fn wrapper_options(prog: &str) -> Option<WrapperOptions> {
+    Some(match prog {
+        "sudo" => WrapperOptions {
+            assigns: true,
+            ..opts(
+                &[
+                    "-A", "-b", "-B", "-E", "-e", "-H", "-i", "-K", "-k", "-l", "-n", "-N", "-P",
+                    "-S", "-s", "-V", "-v",
+                ],
+                &[
+                    "-u",
+                    "-g",
+                    "-p",
+                    "-C",
+                    "-h",
+                    "-U",
+                    "-r",
+                    "-t",
+                    "-T",
+                    "-D",
+                    "-R",
+                    "--user",
+                    "--group",
+                    "--prompt",
+                    "--chdir",
+                    "--host",
+                    "--role",
+                    "--type",
+                    "--other-user",
+                    "--close-from",
+                    "--chroot",
+                    "--command-timeout",
+                ],
+                &[],
+            )
+        },
+        "doas" => WrapperOptions {
+            assigns: true,
+            ..opts(&["-n", "-s", "-L"], &["-u", "-C"], &[])
+        },
+        "pkexec" => opts(
+            &["--disable-internal-agent", "--keep-cwd"],
+            &["--user"],
+            &[],
+        ),
+        "env" => WrapperOptions {
+            assigns: true,
+            ..opts(
+                &[
+                    "-i",
+                    "-0",
+                    "-v",
+                    "--ignore-environment",
+                    "--null",
+                    "--debug",
+                ],
+                &[
+                    "-u",
+                    "-C",
+                    "-P",
+                    "-S",
+                    "--unset",
+                    "--chdir",
+                    "--split-string",
+                ],
+                // All but `-v` and `--debug`, which only print what `env` does.
+                &[
+                    "-i",
+                    "-0",
+                    "--ignore-environment",
+                    "--null",
+                    "-u",
+                    "-C",
+                    "-P",
+                    "-S",
+                    "--unset",
+                    "--chdir",
+                    "--split-string",
+                ],
+            )
+        },
+        "nice" => WrapperOptions {
+            numeric: true,
+            ..opts(&[], &["-n", "--adjustment"], &[])
+        },
+        "timeout" => opts(
+            &["--preserve-status", "--foreground", "-v", "--verbose"],
+            &["-s", "-k", "--signal", "--kill-after"],
+            &[],
+        ),
+        // The shell's keyword (`-p`), GNU's and BSD's `/usr/bin/time`.
+        "time" => opts(
+            &[
+                "-p",
+                "-v",
+                "-l",
+                "-h",
+                "-q",
+                "-a",
+                "--portability",
+                "--verbose",
+                "--quiet",
+                "--append",
+            ],
+            &["-f", "-o", "--format", "--output"],
+            &["-o", "--output", "-a", "--append"],
+        ),
+        "stdbuf" => opts(
+            &[],
+            &["-i", "-o", "-e", "--input", "--output", "--error"],
+            &[],
+        ),
+        "command" => opts(&["-p"], &[], &[]),
+        "exec" => opts(&["-c", "-l"], &["-a"], &[]),
+        "nohup" | "builtin" => opts(&[], &[], &[]),
+        "xargs" => opts(
+            &[
+                "-0",
+                "-r",
+                "-t",
+                "-x",
+                "-p",
+                "-o",
+                "--null",
+                "--no-run-if-empty",
+                "--verbose",
+                "--exit",
+                "--interactive",
+                "--open-tty",
+            ],
+            &[
+                "-n",
+                "-L",
+                "-P",
+                "-s",
+                "-d",
+                "-E",
+                "-a",
+                "-I",
+                "-J",
+                "-R",
+                "-S",
+                "--max-args",
+                "--max-lines",
+                "--max-procs",
+                "--max-chars",
+                "--delimiter",
+                "--arg-file",
+            ],
+            &[],
+        ),
+        _ => return None,
+    })
+}
+
+/// The wrapper option at `words[0]` (it starts with `-` and is more than that): how many
+/// words it takes, and whether the table knows it and it changes nothing.
+fn wrapper_option(o: &WrapperOptions, words: &[String]) -> (usize, bool) {
+    let a = words[0].as_str();
+    let clean = |name: &str| !o.changes.contains(&name);
+    if a.starts_with("--") {
+        let (name, value) = match a.split_once('=') {
+            Some((n, _)) => (n, true),
+            None => (a, false),
+        };
+        return if o.valued.contains(&name) {
+            (if value { 1 } else { 2 }, clean(name))
+        } else if o.flags.contains(&name) && !value {
+            (1, clean(name))
+        } else {
+            (1, false)
+        };
+    }
+    if o.numeric && a[1..].chars().all(|c| c.is_ascii_digit()) {
+        return (1, true);
+    }
+    let mut known = true;
+    for (k, ch) in a.char_indices().skip(1) {
+        let opt = format!("-{ch}");
+        if o.valued.contains(&opt.as_str()) {
+            let attached = k + ch.len_utf8() < a.len();
+            return (if attached { 1 } else { 2 }, known && clean(&opt));
+        }
+        if !o.flags.contains(&opt.as_str()) {
+            return (1, false);
+        }
+        known &= clean(&opt);
+    }
+    (1, known)
+}
+
+/// `env -S 'a b'`, `-Sa b`, `--split-string=…` at `words[0]`: the command line it holds
+/// and how many words it takes.
+fn env_split(words: &[String]) -> Option<(String, usize)> {
+    let a = words[0].as_str();
+    if a == "-S" || a == "--split-string" {
+        return words.get(1).map(|s| (s.clone(), 2));
+    }
+    a.strip_prefix("--split-string=")
+        .or_else(|| a.strip_prefix("-S"))
+        .map(|s| (s.to_string(), 1))
+}
+
 /// `NAME=value`: the name.
 fn assignment(w: &str) -> Option<&str> {
     let (name, _) = w.split_once('=')?;
@@ -1695,6 +1930,31 @@ const EXEC_READS: &[&str] = &[
     "od",
     "hexdump",
     "mdls",
+];
+
+/// Programs that stay read-only behind `xargs`, whatever arguments its input adds: none of
+/// their options writes or runs anything (`find`'s `-delete`, `sed -i`, `sort -o` do).
+const XARGS_READS: &[&str] = &[
+    "grep",
+    "egrep",
+    "fgrep",
+    "cat",
+    "head",
+    "tail",
+    "wc",
+    "ls",
+    "basename",
+    "dirname",
+    "realpath",
+    "readlink",
+    "echo",
+    "md5",
+    "md5sum",
+    "shasum",
+    "sha1sum",
+    "sha256sum",
+    "sha512sum",
+    "du",
 ];
 
 /// `find`'s arguments delete or change what it finds: `-delete`, or `-exec`, `-execdir`,
@@ -2109,66 +2369,84 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
     } && !steering
         && raw.redirects.is_empty();
 
-    // Wrappers run the command after them: classify that one.
-    let mut core: &[String] = w;
+    // Wrappers run the command after them: classify that one. `env -S 'a b'` is read as
+    // the words `a b` in its place.
+    let mut words: Vec<String> = w.to_vec();
+    let mut at = 0;
+    let mut splits = 0;
     let mut wrapped = false;
     // Every wrapper so far is transparent ([`Segment::unwrapped`]).
     let mut transparent = true;
-    while let Some(head) = core.first() {
+    // A wrapper has an option its table does not know, or one that changes what the
+    // command may do (`env -C`, `time -o`): the command is not read-only.
+    let mut opaque = false;
+    // The program `xargs` runs gets more arguments from its input.
+    let mut fed = false;
+    while let Some(head) = words.get(at) {
         let prog = Path::new(head)
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or(head);
-        let with_arg: &[&str] = match prog {
-            "sudo" | "doas" | "pkexec" => {
-                out.risk("runs as administrator");
-                &[
-                    "-u", "-g", "-p", "-C", "-h", "-U", "-r", "-t", "-T", "-D", "-R",
-                ]
-            }
-            "env" => &["-u", "-S", "-C"],
-            "nice" => &["-n"],
-            "timeout" => &["-s", "-k"],
-            "xargs" => &["-n", "-I", "-L", "-P", "-d", "-s", "-E", "-a"],
-            "stdbuf" => &["-i", "-o", "-e"],
-            "nohup" | "exec" | "time" | "builtin" => &[],
-            "command" if !core.get(1).is_some_and(|a| a == "-v" || a == "-V") => &[],
-            _ => break,
+            .unwrap_or(head)
+            .to_string();
+        let prog = prog.as_str();
+        if prog == "command" && words.get(at + 1).is_some_and(|a| a == "-v" || a == "-V") {
+            break;
+        }
+        let Some(opts) = wrapper_options(prog) else {
+            break;
         };
+        if matches!(prog, "sudo" | "doas" | "pkexec") {
+            out.risk("runs as administrator");
+        }
+        fed |= prog == "xargs";
+        let mut clean = matches!(
+            prog,
+            "timeout" | "nice" | "time" | "nohup" | "stdbuf" | "command" | "env"
+        );
         wrapped = true;
-        transparent &= match prog {
-            "timeout" | "nice" | "time" | "nohup" | "stdbuf" | "command" => true,
-            // `env` with `NAME=value` words only: `-i`, `-u` and `-S` change more.
-            "env" => core[1..]
-                .iter()
-                .take_while(|a| assignment(a).is_some() || a.starts_with('-'))
-                .all(|a| assignment(a).is_some()),
-            _ => false,
-        };
-        let mut rest = &core[1..];
-        while let Some(a) = rest.first() {
+        let mut j = at + 1;
+        while let Some(a) = words.get(j) {
             if a == "--" {
-                rest = &rest[1..];
+                j += 1;
                 break;
             }
-            if a.starts_with('-') && a.len() > 1 {
-                rest = &rest[if with_arg.contains(&a.as_str()) {
-                    2.min(rest.len())
-                } else {
-                    1
-                }..];
-            } else if prog == "env" && assignment(a).is_some() {
+            if prog == "env" && a == "-" {
+                // `env -` is `env -i`.
+                clean = false;
+                opaque = true;
+                j += 1;
+            } else if a.starts_with('-') && a.len() > 1 {
+                let split = (prog == "env" && splits < 8)
+                    .then(|| env_split(&words[j..]))
+                    .flatten();
+                if let Some((line, n)) = split {
+                    splits += 1;
+                    clean = false;
+                    opaque = true;
+                    let parts = shlex::split(&line)
+                        .unwrap_or_else(|| line.split_whitespace().map(str::to_string).collect());
+                    let end = (j + n).min(words.len());
+                    words.splice(j..end, parts);
+                    continue;
+                }
+                let (n, known) = wrapper_option(&opts, &words[j..]);
+                clean &= known;
+                opaque |= !known;
+                j += n;
+            } else if opts.assigns && assignment(a).is_some() {
                 steering |= steering_var(assignment(a).unwrap_or(""));
-                rest = &rest[1..];
+                j += 1;
             } else {
                 break;
             }
         }
-        if prog == "timeout" && !rest.is_empty() {
-            rest = &rest[1..];
+        if prog == "timeout" {
+            j += 1;
         }
-        core = rest;
+        transparent &= clean;
+        at = j.min(words.len());
     }
+    let core: &[String] = &words[at..];
     let Some(head) = core.first() else {
         // `env` alone (or with `NAME=value` words) prints the environment.
         let env = w
@@ -2194,7 +2472,7 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
     let args: Vec<&str> = core[1..].iter().map(String::as_str).collect();
     if wrapped && transparent && !steering {
         let mut t: &str = &seg.text;
-        for _ in 0..w.len() - core.len() {
+        for _ in 0..w.len().saturating_sub(core.len()) {
             t = skip_word(t);
         }
         seg.unwrapped = Some(t.trim().to_string()).filter(|u| !u.is_empty());
@@ -2382,6 +2660,8 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
 
     read_only &= !inline
         && !steering
+        && !opaque
+        && (!fed || XARGS_READS.contains(&prog))
         && if prog == "find" {
             !args
                 .iter()
