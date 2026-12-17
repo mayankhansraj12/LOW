@@ -1241,6 +1241,7 @@ Rules:
 | `sources` | `[WebSource]`? | Assistant cells: the pages the answer cited (Anthropic's `citations`, OpenAI's `url_citation` annotations), once per URL in the order first cited, each `{"url", "title"?}`: the "Sources" row under the answer. Left out when there are none. |
 | `process` | string? | Tool cells: the background command this `bash` call started (`b1`, section 9.11): its row says "Started in the background · b1" with Show output. Left out for other cells; a `put` brings it when the call moves to the background. |
 | `call` | string? | Tool cells: the tool call's id (`toolu_07`): what `session.op`'s `background_call` names, so a running `bash` cell can offer Keep running in the background. Left out for other cells. |
+| `outside_sandbox` | bool, left out when false | Tool cells: a `bash` call that ran outside the OS sandbox (the model asked to leave it and the user or Allow everything let it; a denied call is not marked). When the session's commands start inside the sandbox (`Status.sandbox`), its row says "outside the sandbox". A `put` brings it once the engine says so. |
 
 What `text` holds:
 
@@ -1388,8 +1389,27 @@ Sent whole whenever any part changes.
 | `inputs` | `InputLimits`? | What the model takes of attached files (section 13), so the app can say what a file will cost before it asks `attach.plan`; left out by a host that does not say. |
 | `agents_off` | string? | Why the session's model is not offered sub-agents, for the Agents tab's empty state: `model` (a model on this computer, with `[agents] local` off) or `off` (`[agents] enabled` is off). Left out when it is offered, or not known. |
 | `processes` | int, left out when 0 | The session's background commands that run now, for the status line ("1 background command running") (section 9.11). |
+| `sandbox` | `SessionSandbox`? | How this session runs its shell commands (`bash`, `!`, background commands): the sandbox it was opened with, which a later change of `[sandbox]` does not alter, and its check's answer, which may come after it opened. For the chip beside the mode, the Allow everything dialog and the command rows; never what Settings has now (that is `SandboxStatus`, section 12). Left out when the host does not run the session. See below. |
 
 The leaf types are the engine's (section 13).
+
+**`SessionSandbox`** (`Status.sandbox`):
+
+```json
+{"state":"verified","kind":"seatbelt","net":"allowlist"}
+```
+
+| Field | Type | |
+|---|---|---|
+| `state` | `off`, `checking`, `verified`, `failed`, `unavailable` | `verified`: commands run inside the sandbox. `checking`: they will once the check passes; the first command waits for it. `failed`: commands are refused. `off` (`[sandbox]` was off when the session opened) and `unavailable` (no mechanism on this computer): they run unsandboxed. |
+| `kind` | `seatbelt`, `bwrap`, `landlock`, `none` | The mechanism, when there is one (`SandboxStatus.kind`, section 12). |
+| `net` | `off`, `on`, `allowlist` | What sandboxed commands may do on the network; `off` when commands are not sandboxed. |
+| `reason` | string? | Why commands do not run inside it, in a sentence: the failing probe, or why there is no mechanism. Left out when there is none. |
+| `always_ask_to_leave` | bool, left out when false | `[sandbox] always_ask_to_leave` as the session has it: a command that leaves the sandbox asks, in Allow everything too. |
+
+The host reads it each time it sends the status, so a check that ends after the session
+opened shows in the next status sent. A host that does not run the session leaves
+`sandbox` out.
 
 Two values changed meaning with the usage history, without a change of shape: a live
 session's `stats.requests` no longer counts each turn request twice (it now equals what a
