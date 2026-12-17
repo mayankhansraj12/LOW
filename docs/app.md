@@ -244,11 +244,11 @@ are laid out.
 - **Reasoning** reads "Thinking · 96 words" while it streams and "Thought 14 s" after.
   **Show reasoning** (Ctrl+T, or `/thinking`) decides whether it starts open.
 - **Tool steps.** A tool call is a row: what it did, its argument, and details such as
-  "1.4K tok · 3.2 s · capped · allowed by mode". It shows a spinner and its time while it
-  runs, then a check, a cross, "denied" or "stopped". Reads and searches in a row fold into
-  one "Explored 4 files, 2 searches" step. A running command shows its last 6 lines. Ctrl+O
-  opens or closes the last tool. Settings › Appearance › Tool steps chooses between steps,
-  a row each, or every call open.
+  "1.4K tok · 3.2 s · capped · allowed by mode". It shows a turning spinner and its time
+  while it runs, then a check, a cross, "denied" or "stopped". Reads and searches in a row
+  fold into one "Explored 4 files, 2 searches" step. A running command shows its last 6
+  lines. Ctrl+O opens or closes the last tool. Settings › Appearance › Tool steps chooses
+  between steps, a row each, or every call open.
 - **Web searches** ([web-search.md](web-search.md)) show live: "Searching the web ·
   rust async traits…", "Opening docs.rs…", "Finding "fn main" on docs.rs…", and the
   status line says "Searching the web". Afterwards: "Searched the web · rust async traits
@@ -353,10 +353,13 @@ then "Loading bonsai-2.5-27b · needs 2.9 of 4.4 GB", "Reading 4.1K of 8.1K tok 
 s left", "Waiting for the model", "Thinking", "Writing · 42 tok/s", "Running cargo test",
 "Searching the web", "Waiting for your approval · 2 min", "Waiting for your answer",
 "Queued for bonsai-2.5-27b · behind "Fix the parser"", "Compacting", or the sub-agents'
-line. While a turn can be stopped it ends with Esc. On its right are the local model's
-speeds or the cost ("$0.042", "ChatGPT plan"), and the context meter, "18.2K / 64K". A
-click on the meter shows what fills the context, with **Compact…** and **Open the Context
-tab** ([context.md](context.md)).
+line. While a turn runs it starts with the working indicator: LOW's mark, its light
+gliding along the lower bar and back with a short trail. With Settings › Appearance ›
+Reduce motion on, or Motion set to Reduced, it and every running mark are still. While a
+turn can be stopped it ends with Esc. On its right are the local model's speeds or the
+cost ("$0.042", "ChatGPT plan"), and the context meter, "18.2K / 64K". A click on the meter
+shows what fills the context, with **Compact…** and **Open the Context tab**
+([context.md](context.md)).
 
 ### The slash menu
 
@@ -577,7 +580,8 @@ read from its log when you open it; a log that was removed leaves "Its steps are
 this sub-agent's log was removed. Its report is in the chat." In a narrow window the tab
 opens in the inspector's drawer, and Show in chat closes the drawer first.
 
-Every mark is a still picture: nothing here moves or draws while no sub-agent is live.
+Only what runs moves: a running sub-agent's mark turns, and nothing here draws while no
+sub-agent is live.
 
 ## Background commands
 

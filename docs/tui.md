@@ -333,11 +333,15 @@ While a to-do is in progress the live step's meta says where the plan is: "live 
 
 ## The status line
 
-While a turn runs, the activity line starts with the working light: the mark's two bars,
-with a dot that glides along the lower bar and back every 1.6 s, in `accent`. While an
-approval or a question waits it is a still `◆` in `warning`. With `LOW_ASCII=1` it is a
-turning bar (`| / - \`). It is drawn only while a turn runs, at the 100 ms tick: an idle
-terminal draws nothing.
+While a turn runs, the activity line starts with the working light: the mark's two bars in
+the text colour, with a light that glides along the lower bar and back every 1.6 s, a lit
+run of `accent` cells with a short trail behind it. While an approval or a question waits
+it is a still `◆` in `warning`. With `LOW_ASCII=1` it is a turning bar (`| / - \`). The
+mark of each running tool and sub-agent row turns too (`⣾ ⣽ ⣻ ⢿ …`, one step a tick; in
+ASCII it stays `~`). It is drawn only while a turn runs, at the 100 ms tick: an idle
+terminal draws nothing. With reduced motion (`[app] reduce_motion = true`, or `[app]
+motion = "reduced"`) all of it is still: the light rests at the hole, the rows show `◌`,
+and no sheen passes over the mark.
 
 A local model loads when you send the first message, not when `low` opens: until then the
 activity line says `Not loaded · the model loads when you send a message`, and while it

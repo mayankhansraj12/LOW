@@ -47,8 +47,8 @@ Contents: 1 Principles · 2 What users of other agent apps expect · 3 Design to
    people who know other agent apps find everything where they expect it. Colours, icons
    and wording are LOW's own.
 3. **Still when idle, fluid when alive.** Nothing repaints unless the user or a session
-   did something. Every change of state has a transition, and every transition ends. One
-   ambient indicator at most (3.8).
+   did something. Every change of state has a transition, and every transition ends.
+   Ambient motion only for work that runs (3.8).
 4. **Time is the unit.** On a slow machine the cost of an action is seconds of reading.
    The context meter, compaction, switching sessions on a shared local model and model
    loading all state their cost in time before the user commits.
@@ -783,8 +783,9 @@ Panes are separated by fills and 1 pt lines. Three levels are raised above them
    `page_ms` (420); the launch is the one exception (`intro_ms`, 2 s).
 2. Transitions run at the display's rate while they are live. No frame is drawn once
    nothing is live.
-3. One ambient indicator at most, and only while a turn runs in the session on screen in a
-   visible window.
+3. Ambient motion only for work that runs in the session on screen, in a visible window:
+   the working indicator and the turning marks of running tools and sub-agents. They share
+   one frame schedule; waiting and finished marks are still.
 4. Motion follows cause: things come from where they were triggered and leave towards
    where they went.
 5. Layout animation never moves what the user is reading: above the reading anchor, sizes
@@ -803,11 +804,14 @@ Panes are separated by fills and 1 pt lines. Three levels are raised above them
 | `intro_ms`, `intro_max_ms` | 2000, 2200 | The launch (6.14), and what the self-test allows it. |
 | `stream_fps` | 30 | Text layouts a second while a reply streams. |
 | `stream_reveal_ms` | 160 | The ink edge stays this long after a stream ends. |
-| `ambient_fps`, `ambient_fps_balanced` | 30, 15 | The ambient indicator in egui and the terminal (macOS composites its own). |
-| `ambient_duty_pct` | 8 | Ambient frames use at most this share of one core. |
+| `ambient_fps`, `ambient_fps_balanced` | 30, 15 | Ambient motion in egui and the terminal (macOS composites its own). |
+| `ambient_duty_pct` | 8 | Ambient frames use at most this share of one core… |
+| `ambient_floor_fps` | 20 | …but come at least this often (the tier's rate when lower), so what works still moves when frames are dear. |
+| `ambient_fps_unfocused` | 12 | Ambient frames of a visible window without focus. |
 | `spinner_fps`, `spinner_fps_reading` | 8, 4 | The stepped glyph of the reduced tier. |
 | `shimmer_ms` | 1400 | One skeleton sweep. |
 | `working_ms` | 1600 | The working indicator's dot, along the lower bar and back. |
+| `working_trail_ms` | 200 | The light's trail: where the dot was this long before. |
 | `pulse_ms` | 320 | A meter crossing its warning mark pulses once. |
 | `follow_max_speed` | 3000 | Points a second: the follow glide's fastest. |
 | `rise`, `pill_rise`, `toast_slide`, `veil` | 12, 8, 16, 48 | Distances in points (1.7 of the frontier plan, below). |
@@ -837,9 +841,9 @@ of 0 to 1: 0.001 and 0.01), then snapped to the target and removed. SwiftUI uses
 
 | Tier | `auto` chooses it when | Transitions | Ambient | Stream |
 |---|---|---|---|---|
-| full | otherwise | at the display's rate | 30 a second (macOS: the compositor) | 30 layouts a second, the ink edge on |
+| full | otherwise | at the display's rate | 30 a second, at least 20 (macOS: the compositor) | 30 layouts a second, the ink edge on |
 | balanced | this host has a local model loaded | at the display's rate, at most 60 a second | 15 a second | 30 layouts a second, the ink edge on |
-| reduced | the system's reduce-motion setting, the setting itself, or low-memory mode | none: states change at once | the stepped glyph, 4 times a second | 30 (20 in low-memory mode) layouts a second, no ink edge |
+| reduced | the system's reduce-motion setting, the setting itself, or low-memory mode | none: states change at once | low-memory mode: the stepped glyph, 4 times a second; reduce motion or the setting: still | 30 (20 in low-memory mode) layouts a second, no ink edge |
 
 The system's reduce-motion setting and low-memory mode reduce whatever the setting says.
 `Look` carries the tier (`motion` in egui's `ui/theme.rs` and in `Design/Look.swift`).
@@ -850,13 +854,16 @@ The system's reduce-motion setting and low-memory mode reduce whatever the setti
   `Motion::ambient(cause) -> phase`, and `Motion::end_frame(ctx)`, called once a frame from
   `shell.rs`. `end_frame` asks `low_view::motion::next_repaint`:
   - a transition live: `ctx.request_repaint()` (balanced: every 1/60 s);
-  - only ambient motion live: `request_repaint_after(max(1 / ambient_fps,
-    frame_ms × 100 / ambient_duty_pct))`, `frame_ms` a running average of the frame cost;
+  - only ambient motion live: `request_repaint_after(clamp(frame_ms × 100 /
+    ambient_duty_pct, 1 / ambient_fps, 1 / min(ambient_floor_fps, ambient_fps)))`,
+    `frame_ms` a running average of the frame cost: a 30 ms frame on a long transcript
+    gets 20 frames a second, not the 2.7 that looked like a still picture;
   - nothing live, or the window hidden: nothing is requested.
-  - Every ambient registration names its cause (`Cause::Turn(session)`, `Loading`,
-    `Skeleton`, `Intro`); the scheduler drops it when the cause is gone, the window is
-    hidden, or the session leaves the screen. egui does not slow an unfocused window by
-    itself, so the scheduler does.
+  - Every ambient registration names its cause (`Cause::Turn(session)`, `Work` for a
+    running tool's or sub-agent's mark, `Loading`, `Skeleton`, `Intro`); the scheduler
+    drops it when the cause is gone, the window is hidden, or the session leaves the
+    screen. egui does not slow an unfocused window by itself, so the scheduler does, to
+    `ambient_fps_unfocused`.
   - `Motion::live()` is what the self-test reads (10.5).
   - No widget calls `request_repaint` for animation itself. Repaints for layout causes
     (new cells, a resize) stay where they are.
@@ -866,7 +873,9 @@ The system's reduce-motion setting and low-memory mode reduce whatever the setti
   `TimelineView(.animation)` is allowed only in the launch overlay, which leaves the view
   tree when it ends.
 - Terminal: a deadline in the event loop exists only while something is live (the intro,
-  a busy turn); the 100 ms tick stays gated on a busy turn.
+  a busy turn); the 100 ms tick stays gated on a busy turn. Each tick moves the working
+  light and turns the running marks one step; with reduced motion (`[app] reduce_motion`
+  or `motion = "reduced"`; a terminal has no system setting) the ticks stop moving them.
 
 **Micro-interactions.**
 
@@ -882,7 +891,7 @@ The system's reduce-motion setting and low-memory mode reduce whatever the setti
 | 8 | Jump to latest | Glides in at most `page_ms`; farther than three views, a 120 ms fade-through instead of a long scroll |
 | 9 | Pill | Rises 8 pt, fades and scales 0.96 to 1 on `snappy`; leaves in `fast_ms` |
 | 10 | A tool row finishing | Its glyph cross-fades with a 1.15 to 1 pop; a finished step folds its rows (`base_ms`) |
-| 11 | Working indicator | The mark at 16 pt: the dot glides along the lower bar and back, 1.6 s, `in_out` (5.9) |
+| 11 | Working indicator | The mark at 16 pt: the light glides along the lower bar and back, 1.6 s, `in_out`, with a trail (5.9). A running tool's or sub-agent's spinner turns an eighth at a time, `spinner_fps` a second |
 | 12 | Skeleton | One shimmer sweep per 1400 ms while loading; still in the reduced tier |
 | 13 | Side panes | Width on `smooth`; the inspector's tab content cross-fades (`fast_ms`) |
 | 14 | Palette | Scale 0.98 to 1 and fade (`base_ms`); the selection slides between rows on `snappy` |
@@ -1416,19 +1425,34 @@ failure not yet seen.
 
 The same glyphs mark tool results: `check` in `success` (done), `cross` in `error`
 (failed), `diamond_filled` in `warning` (waiting for approval), `dash` in `text_muted`
-(denied or stopped), and the spinner (running).
+(denied or stopped), and the spinner in `accent` (running), which turns.
 
 **The working indicator.** In the chat status line of the session on screen, the mark at
-16 pt: its dot glides along the lower bar and back every 1.6 s (`working_ms`, `in_out`) in
-`accent`. It is the one ambient indicator (3.8): egui runs it through the scheduler at the
-tier's ambient rate, the Mac as a `CALayer` animation the render server runs. Rows and
-other places show the still mark or the still `spinner` glyph. In the reduced tier it is
-the stepped `spinner` glyph, rotated 45 degrees 4 times a second. Its role is a progress
-indicator named "Working".
+16 pt in `text`: its light glides along the lower bar and back every 1.6 s (`working_ms`,
+`in_out`), the light in `accent` set in a ring of `background` cut out of the bar, on a
+`glow` halo 2.4 times its radius, with a trail in `accent` at 0.45 from where it was
+`working_trail_ms` before. egui runs it through the scheduler at the tier's ambient rate,
+the Mac as a `CALayer` animation the render server runs. In the reduced tier it is the
+stepped `spinner` glyph, rotated 45 degrees 4 times a second. Its role is a progress
+indicator named "Working". The terminal draws it as the mark's Braille bars in the text
+colour with a lit run of `accent` cells: the light's cell in bold, its trail's behind it.
+
+**What runs moves.** The spinner of a running tool row, of a running sub-agent (in the
+transcript, the sub-agent sheet and the Agents tab, 6.1.6) and of the Agents tab's head
+while its sub-agents work turns: an eighth of a turn `spinner_fps` times a second (4 in
+low-memory mode), through the scheduler (`Cause::Work`). The terminal turns them with its
+tick (`⣾ ⣽ ⣻ ⢿ ⡿ ⣟ ⣯ ⣷`; in ASCII the rows keep `~`). Waiting, finished and queued marks
+are still pictures, and so are the sidebar's.
+
+**Reduced motion.** When the user asks for it (`[app] reduce_motion`, or `motion =
+"reduced"`), the working indicator and every running mark are still: the mark with its
+light at the hole, the spinner unturned. Low-memory mode only slows them (the stepped
+glyph).
 
 **Spinner.** The `spinner` glyph: three quarters of a ring, 1.5 stroke. Sizes: 12 in rows
-and chips, 14 in the chat status line, 16 in buttons and large states. Colour: the colour
-of the text beside it. It is still everywhere but in the reduced tier's working indicator.
+and chips, 14 in the chat status line, 16 in buttons and large states. Colour: `accent`
+where it marks running work, else the colour of the text beside it. It turns where it
+marks running work (above); in buttons, chips and pages that load it is still.
 
 ### 5.10 Progress bar and memory-fit bar
 
@@ -2099,7 +2123,7 @@ opens it.
 
 | State | Glyph | Details |
 |---|---|---|
-| running | spinner (still) | the time so far, "0:03" |
+| running | spinner in `accent`, turning (5.9) | the time so far, "0:03" |
 | waiting for approval | `diamond_filled`, `warning` | none: the card is directly below |
 | done | `check`, `success_quiet` | as above |
 | failed, and the turn went on | `cross` 12 in `error_quiet` | its detail ("exit 101") in `text_muted` |
@@ -2599,8 +2623,8 @@ with `QLThumbnailGenerator`. None in low-memory mode (`low_memory.thumbnails`).
 The words are `low_view::agents` and `low_view::words`; `tests/fixtures/ui/agents.json` and
 the sub-agent cases of `steps.json` hold them for both apps. "sub-agent" is the thing, in
 every sentence, row and count; "Agents" is the place (the tab, the terminal's screen, "Show
-agents", `/agents`). Every mark is a still picture: the status line's indicator stays the
-one thing that moves (3.8).
+agents", `/agents`). Marks are still pictures but for what runs: a running sub-agent's
+spinner turns, as the working indicator moves (5.9).
 
 **The chip** (`agents::chip`), in the header after the Allow everything chip: the `Chip`
 component (5.8), 20 high, side padding 6, `r.xs`, a 12 pt glyph, 4 to the label, `small`,
@@ -3247,7 +3271,7 @@ without the tab.
 
 | Part | Size | Content |
 |---|---|---|
-| Head | 40 high, side padding 12, bottom `border_subtle` line | `ring_dot` in `accent` while a turn runs (else a ring in `text_muted`), the session's title in `ui_strong`, then at the right in `small` `text_muted`, tabular: "2 working · 1 waiting · 1 queued" while live, "5 sub-agents in 2 turns" after |
+| Head | 40 high, side padding 12, bottom `border_subtle` line | the turning `spinner` in `accent` while a turn runs (else a ring in `text_muted`), the session's title in `ui_strong`, then at the right in `small` `text_muted`, tabular: "2 working · 1 waiting · 1 queued" while live, "5 sub-agents in 2 turns" after |
 | Tree | its content's height, at most half the panel while a row is selected; scrolls | `low_view::agents::tree`: turn rows, sub-agent rows, step rows |
 | Detail | the rest; scrolls; top `border_subtle` line; padding 12 | `low_view::agents::detail` for the selected row; nothing selected: the tree takes the panel |
 | Foot | 44 high, side padding 12, top `border_subtle` line | "Stop this sub-agent" (soft, small, at the left, while live; no confirmation); "Open transcript", "Show in chat" and "Open log" (ghost, small, at the right, in that order; "Open transcript" opens the sub-agent sheet, 6.18; "Open log"'s menu has "Reveal in Finder" and "Copy path") |
@@ -3265,8 +3289,9 @@ rail at its left edge; the focus ring 1 pt inside.
 | Step | the trace row's 22 [20] | As 5.20's trace rows: glyph column 16, the verb in `code_small` 600 `tool`, the argument in `code_small` `quiet`, details in `small` `text_muted` |
 | Earlier | 22 [20] | "Show 9 earlier steps" in `small` `accent`, above the newest `limits.agent_steps_shown` (8) |
 
-Glyphs are still pictures: queued `clock` `text_muted`; running `ring_dot` `accent` (a step:
-`spinner`); waiting `diamond_filled` `warning`; done `check` `success_quiet`; failed `cross`
+Glyphs are still pictures but for what runs: queued `clock` `text_muted`; running the
+turning `spinner` in `accent` (a step too, and the head's mark while the turn's sub-agents
+work, 5.9); waiting `diamond_filled` `warning`; done `check` `success_quiet`; failed `cross`
 `error_quiet`; stopped or denied `dash` `text_muted`. What the user opened stays open for the
 session; nothing else opens by itself. A click on a row selects it; a double-click on a
 sub-agent row opens its transcript (6.18), as "Open transcript" does.
@@ -5391,8 +5416,8 @@ bind the design as much as the code: a mockup that needs a blur is wrong.
 Motion, depth and materials are allowed within 3.7 and 3.8. What stays forbidden:
 
 1. **Animation without a cause or without an end.** Every transition ends within
-   `page_ms` (the launch within `intro_max_ms`); the one ambient indicator lives only while
-   its cause does (3.8).
+   `page_ms` (the launch within `intro_max_ms`); ambient motion lives only while its cause
+   does (3.8).
 2. **Large or stacked shadows**: one shadow per raised surface, of blur 3, 12 or 24, never
    under scrolling content.
 3. **Images, illustrations, avatars, animated pictures** besides the mark and its launch
@@ -5420,7 +5445,7 @@ Motion, depth and materials are allowed within 3.7 and 3.8. What stays forbidden
 | Frames while nothing changes, or while hidden or covered | 0; animations pause when hidden | n/a |
 | A transition | the display's rate for its length (balanced: at most 60 a second); ends within `page_ms` (the launch: 2200 ms) | `motion.page_ms`, `motion.intro_max_ms` |
 | Frames after the last event or input | 0 once `settle_ms` has passed | `motion.settle_ms` |
-| The ambient indicator | 30 a second, 15 balanced, and never more than `ambient_duty_pct` of one core | `motion.ambient_fps`, `ambient_fps_balanced`, `ambient_duty_pct` |
+| Ambient motion (the working indicator, running marks) | 30 a second, 15 balanced; no more than `ambient_duty_pct` of one core, but never fewer than 20 a second (15 balanced); 12 in a window without focus | `motion.ambient_fps`, `ambient_fps_balanced`, `ambient_duty_pct`, `ambient_floor_fps`, `ambient_fps_unfocused` |
 | Text layouts for a stream | 30 a second, 20 in low-memory mode | `motion.stream_fps` |
 | Reading progress of a local model | the value at most 4 a second; the bar eases to it | `motion.spinner_fps_reading` |
 | Background sessions | 4 state changes a second, all together; no animation | `motion.status_fps_background` |
