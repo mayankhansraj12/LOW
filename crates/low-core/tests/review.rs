@@ -693,6 +693,92 @@ mod review {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A folder on the way to a changed file that became a link to a folder outside the
+    /// project (a command can do that): a rewind and a revert put nothing through it, and
+    /// say why; the outside folder is left as it was.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_rewind_puts_nothing_through_a_folder_that_became_a_link() {
+        let dir = tmp("linked");
+        let outside = tmp("linked-outside");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/a.txt"), "old\n").unwrap();
+        std::fs::write(outside.join("a.txt"), "outside\n").unwrap();
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("r1", "read", json!({"path": "sub/a.txt"})),
+            MockReply::tool(
+                "w1",
+                "write",
+                json!({"path": "sub/a.txt", "content": "new\n"}),
+            ),
+            MockReply::text("Done."),
+        ]));
+        let handle = spawn(config(mock, &dir, PermissionMode::AcceptEdits));
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        let events = turn(&handle, &mut rx, "change it").await;
+        let to = user_item(&events);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("sub/a.txt")).unwrap(),
+            "new\n"
+        );
+
+        std::fs::rename(dir.join("sub"), dir.join("moved")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("sub")).unwrap();
+        let (files, notes) = preview(&handle, &mut rx, to).await;
+        assert!(files.is_empty(), "{files:?}");
+        assert_eq!(
+            notes,
+            ["Cannot be put back: sub/a.txt (a folder on its way is a symbolic link now)."]
+        );
+        let events = rewind_files(&handle, &mut rx, to).await;
+        assert_eq!(
+            notices(&events),
+            [(
+                Level::Warn,
+                "restored 0 of 1 file(s); could not restore sub/a.txt: a folder on its way is a symbolic link now".into()
+            )]
+        );
+        handle.send(Op::RevertFile {
+            path: "sub/a.txt".into(),
+        });
+        let events = collect(&mut rx, |e| matches!(e, Event::Notice { .. })).await;
+        assert_eq!(
+            notices(&events),
+            [(
+                Level::Error,
+                "cannot revert sub/a.txt: a folder on its way is a symbolic link now".into()
+            )]
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside.join("a.txt")).unwrap(),
+            "outside\n"
+        );
+        assert_eq!(
+            std::fs::read_dir(&outside).unwrap().count(),
+            2,
+            "a.txt and src"
+        );
+
+        // With the folder back, the same rewind puts the file back.
+        std::fs::remove_file(dir.join("sub")).unwrap();
+        std::fs::rename(dir.join("moved"), dir.join("sub")).unwrap();
+        let events = rewind_files(&handle, &mut rx, to).await;
+        assert!(
+            notices(&events)
+                .iter()
+                .any(|(l, t)| *l == Level::Info && t.starts_with("restored 1 file.")),
+            "{:?}",
+            notices(&events)
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("sub/a.txt")).unwrap(),
+            "old\n"
+        );
+        handle.send(Op::Shutdown);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
     /// What the user changes by hand between two commands is theirs: not listed, and not
     /// undone by rewinding the second command.
     #[cfg(unix)]

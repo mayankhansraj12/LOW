@@ -9,7 +9,8 @@
 //! A `bash` command's changes come from the command checkpoints (`crate::checkpoint`) as
 //! the same records, with the command's call id: the functions taking `by_command` count
 //! them apart, and treat what only commands record (a symbolic link, a content too large to
-//! keep) as such. A link a command made is removed by a rewind, never written through.
+//! keep) as such. A link a command made is removed by a rewind, never written through, and
+//! nothing is saved, put back or removed through a folder that became a link.
 
 use crate::tools::{FileChange, display, hex};
 use low_types::FileChangeSummary;
@@ -320,11 +321,14 @@ pub fn save(store: &Path, path: &Path) -> io::Result<Option<String>> {
 
 /// [`save`] what is at `path` now as the change list compares it ([`now_of`]): with
 /// `no_follow`, a symbolic link there is saved as its target, which is returned too.
+/// Nothing is read through a folder that is a link now ([`folders_unlinked`] in `roots`).
 pub fn save_now(
     store: &Path,
     path: &Path,
     no_follow: bool,
+    roots: &[PathBuf],
 ) -> io::Result<(Option<String>, Option<PathBuf>)> {
+    folders_unlinked(path, roots)?;
     if no_follow && is_link(path) {
         let target = std::fs::read_link(path)?;
         let hash = save_bytes(store, &link_bytes(&target))?;
@@ -395,6 +399,45 @@ pub fn is_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
+/// Why a path is refused when a folder on its way is a symbolic link.
+pub const LINKED_FOLDER: &str = "a folder on its way is a symbolic link now";
+
+/// Refuse `path` ([`LINKED_FOLDER`]) when a folder on its way below the root that holds it
+/// (the deepest of `roots` it is inside: the session's working folder or an added folder)
+/// is a symbolic link now. What LOW saved, wrote or removed there would land in the link's
+/// target, outside the project: a command can replace a folder with such a link, and a
+/// rewind or a revert runs outside the sandbox. The root itself and the path's own last
+/// part are not checked here (a link at the path is handled where it is written). A path
+/// inside none of `roots` is not checked.
+pub fn folders_unlinked(path: &Path, roots: &[PathBuf]) -> io::Result<()> {
+    let Some(root) = roots
+        .iter()
+        .filter(|r| path.starts_with(r))
+        .max_by_key(|r| r.components().count())
+    else {
+        return Ok(());
+    };
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    let Ok(below) = parent.strip_prefix(root) else {
+        return Ok(());
+    };
+    let mut dir = root.clone();
+    for part in below.components() {
+        dir.push(part);
+        match std::fs::symlink_metadata(&dir) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(io::Error::other(LINKED_FOLDER));
+            }
+            Ok(_) => {}
+            // Not there: nothing below it is either, and what is made again is a folder.
+            Err(_) => break,
+        }
+    }
+    Ok(())
+}
+
 /// A file's permission bits (Unix), recorded with a change so a file a rewind or a revert
 /// creates again gets them back. `None` on Windows and when the file does not exist.
 pub fn mode_of(path: &Path) -> Option<u32> {
@@ -424,9 +467,17 @@ const IN_USE_WAIT: Duration = Duration::from_millis(100);
 ///   `mode` when one is known (an executable script stays executable).
 /// - A symbolic link at `path` is never followed or removed: the content would land in
 ///   whatever the link points at. It is an error, and the file is left as it is.
+/// - Nothing is written or removed through a folder that is a symbolic link now
+///   ([`folders_unlinked`] in `roots`).
 /// - A file another program holds open (a sharing violation on Windows) is tried again for
 ///   about a second, then reported as in use.
-pub fn put_back(path: &Path, content: Option<&[u8]>, mode: Option<u32>) -> io::Result<()> {
+pub fn put_back(
+    path: &Path,
+    content: Option<&[u8]>,
+    mode: Option<u32>,
+    roots: &[PathBuf],
+) -> io::Result<()> {
+    folders_unlinked(path, roots)?;
     in_use_retried(|| put_back_once(path, content, mode))
 }
 
@@ -434,11 +485,14 @@ pub fn put_back(path: &Path, content: Option<&[u8]>, mode: Option<u32>) -> io::R
 ///
 /// - a link it was then is made again (what is at the path now, a file or a link, goes);
 /// - a link a command made is removed first, never written through;
-/// - a file it writes in place gets its mode back when a command changed it.
+/// - a file it writes in place gets its mode back when a command changed it;
+/// - nothing is made, written or removed through a folder that is a symbolic link now
+///   ([`folders_unlinked`] in `roots`).
 ///
 /// A file another program holds open is tried again for about a second, then reported as
 /// "in use by another program".
-pub fn restore(r: &Restore) -> io::Result<()> {
+pub fn restore(r: &Restore, roots: &[PathBuf]) -> io::Result<()> {
+    folders_unlinked(&r.path, roots)?;
     in_use_retried(|| restore_once(r))
 }
 
@@ -902,7 +956,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        put_back(&f, Some(bytes.as_slice()), None).unwrap();
+        put_back(&f, Some(bytes.as_slice()), None, &[]).unwrap();
         assert_eq!(std::fs::read(&f).unwrap(), bytes);
         #[cfg(unix)]
         {
@@ -914,10 +968,16 @@ mod tests {
                 "a restore keeps the file's permissions"
             );
         }
-        put_back(&f, None, None).unwrap();
+        put_back(&f, None, None, &[]).unwrap();
         assert!(!f.exists());
-        put_back(&f, None, None).unwrap();
-        put_back(&d.join("gone/deeper/f.txt"), Some(b"back".as_slice()), None).unwrap();
+        put_back(&f, None, None, &[]).unwrap();
+        put_back(
+            &d.join("gone/deeper/f.txt"),
+            Some(b"back".as_slice()),
+            None,
+            &[],
+        )
+        .unwrap();
         assert_eq!(std::fs::read(d.join("gone/deeper/f.txt")).unwrap(), b"back");
 
         std::fs::write(store.join(&hash), "tampered").unwrap();
@@ -938,16 +998,16 @@ mod tests {
         assert_eq!(mode_of(&f), Some(0o750));
         assert_eq!(mode_of(&d.join("missing")), None);
         std::fs::remove_file(&f).unwrap();
-        put_back(&f, Some(b"#!/bin/sh\n".as_slice()), Some(0o750)).unwrap();
+        put_back(&f, Some(b"#!/bin/sh\n".as_slice()), Some(0o750), &[]).unwrap();
         assert_eq!(mode_of(&f), Some(0o750));
 
         let target = d.join("target.txt");
         let link = d.join("link.txt");
         std::fs::write(&target, "target").unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        let err = put_back(&link, Some(b"over".as_slice()), None).unwrap_err();
+        let err = put_back(&link, Some(b"over".as_slice()), None, &[]).unwrap_err();
         assert!(err.to_string().contains("symbolic link"), "{err}");
-        put_back(&link, None, None).unwrap_err();
+        put_back(&link, None, None, &[]).unwrap_err();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "target");
         assert!(
             std::fs::symlink_metadata(&link)
@@ -955,6 +1015,91 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
+    }
+
+    /// A folder on the way to a file, below the root that holds it, that became a link to
+    /// a folder outside: nothing is saved, written, made or removed through it, and the file
+    /// is reported as not restored. Without the link the same calls work as before.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_goes_through_a_folder_that_became_a_link() {
+        let d = tempdir("linked-folder");
+        let root = d.join("project");
+        let outside = d.join("outside");
+        let store = d.join("snapshots");
+        std::fs::create_dir_all(root.join("sub/deep")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("a.txt"), "outside\n").unwrap();
+        let roots = [d.join("elsewhere"), root.clone()];
+        let file = root.join("sub/a.txt");
+        let restore_to = |then: Option<&str>, link: Option<PathBuf>| Restore {
+            path: file.clone(),
+            then: then.map(|t| t.as_bytes().to_vec()),
+            mode: None,
+            link,
+            now: None,
+            now_link: false,
+            edits: 1,
+            commands: 0,
+        };
+
+        // A normal restore, put back and save work as they did.
+        std::fs::write(&file, "new\n").unwrap();
+        save_now(&store, &file, false, &roots).unwrap();
+        restore(&restore_to(Some("old\n"), None), &roots).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old\n");
+        put_back(&file, Some(b"again\n".as_slice()), None, &roots).unwrap();
+        put_back(&file, None, None, &roots).unwrap();
+        assert!(!file.exists());
+
+        // `sub` is now a link to the folder outside.
+        std::fs::remove_dir_all(root.join("sub")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("sub")).unwrap();
+        let refused = |r: io::Result<()>| {
+            let err = r.unwrap_err();
+            assert_eq!(err.to_string(), LINKED_FOLDER);
+        };
+        refused(restore(&restore_to(Some("old\n"), None), &roots));
+        refused(restore(&restore_to(None, None), &roots));
+        refused(restore(
+            &restore_to(None, Some(PathBuf::from("/etc/hosts"))),
+            &roots,
+        ));
+        refused(put_back(&file, Some(b"old\n".as_slice()), None, &roots));
+        refused(put_back(&file, None, None, &roots));
+        refused(save_now(&store, &file, false, &roots).map(|_| ()));
+        refused(save_now(&store, &file, true, &roots).map(|_| ()));
+        // Deeper down too, and a folder made again under it is not made outside.
+        refused(put_back(
+            &root.join("sub/new/b.txt"),
+            Some(b"b".as_slice()),
+            None,
+            &roots,
+        ));
+        assert_eq!(
+            std::fs::read_to_string(outside.join("a.txt")).unwrap(),
+            "outside\n"
+        );
+        assert!(!outside.join("new").exists());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+
+        // The root itself may be reached through a link, and a path outside every root
+        // is not checked.
+        let via = d.join("via");
+        std::os::unix::fs::symlink(&root, &via).unwrap();
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        put_back(
+            &via.join("real/c.txt"),
+            Some(b"c".as_slice()),
+            None,
+            std::slice::from_ref(&via),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("real/c.txt")).unwrap(),
+            "c"
+        );
+        folders_unlinked(&file, &[]).unwrap();
     }
 
     /// `hunks` is the count of `@@` hunks `unified_diff` makes; a file gone now is

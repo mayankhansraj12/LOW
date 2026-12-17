@@ -23,13 +23,24 @@ impl Engine {
             .find(|f| f.path == path)
     }
 
+    /// The folders a rewind or a revert puts files back below: the session's working
+    /// folder and the added ones, as given and resolved. Nothing goes through a folder
+    /// under them that is a symbolic link now (`changes::folders_unlinked`).
+    fn restore_roots(&self) -> Vec<std::path::PathBuf> {
+        let mut roots = vec![self.cfg.cwd.clone()];
+        roots.extend(self.perms.roots().iter().cloned());
+        roots
+    }
+
     /// Folders commands made that a rewind just emptied, from `file`'s up.
     fn remove_made_dirs(&self, file: &std::path::Path) {
+        let roots = self.restore_roots();
         let mut dir = file.parent();
         while let Some(d) = dir {
             if d == self.cfg.cwd
                 || !d.starts_with(&self.cfg.cwd)
                 || !self.checkpoint.made_dir(d)
+                || crate::changes::folders_unlinked(d, &roots).is_err()
                 || std::fs::remove_dir(d).is_err()
             {
                 break;
@@ -72,12 +83,13 @@ impl Engine {
             };
             let undone_n = later.len();
             let undone = undone_n > 0;
+            let roots = self.restore_roots();
             for r in &restores {
                 self.forget_reads(&r.path);
                 // What is there now is saved first, so a rewind never destroys content (a
                 // later edit by hand); a file it cannot save is not overwritten.
-                let done = crate::changes::save_now(&store, &r.path, r.now_link)
-                    .and_then(|_| crate::changes::restore(r));
+                let done = crate::changes::save_now(&store, &r.path, r.now_link, &roots)
+                    .and_then(|_| crate::changes::restore(r, &roots));
                 match done {
                     Ok(()) => {
                         restored.push(tools::display(&r.path, &self.cfg.cwd));
@@ -201,20 +213,24 @@ impl Engine {
         }
         let store = self.snapshot_dir();
         let no_follow = file.no_follow();
+        let roots = self.restore_roots();
         // What is there now is saved first, so a rewind past this revert brings it back.
         let reverted = crate::changes::stored(&store, file.base.as_deref()).and_then(|before| {
+            let (now, link) = crate::changes::save_now(&store, &full, no_follow, &roots)?;
             let mode = crate::changes::mode_of(&full);
-            let (now, link) = crate::changes::save_now(&store, &full, no_follow)?;
-            crate::changes::restore(&crate::changes::Restore {
-                path: full.clone(),
-                then: before,
-                mode: file.mode,
-                link: file.link.clone(),
-                now: None,
-                now_link: link.is_some(),
-                edits: file.edits,
-                commands: file.commands,
-            })?;
+            crate::changes::restore(
+                &crate::changes::Restore {
+                    path: full.clone(),
+                    then: before,
+                    mode: file.mode,
+                    link: file.link.clone(),
+                    now: None,
+                    now_link: link.is_some(),
+                    edits: file.edits,
+                    commands: file.commands,
+                },
+                &roots,
+            )?;
             Ok((now, mode, link))
         });
         let (now, mode, link) = match reverted {
@@ -269,10 +285,13 @@ impl Engine {
             );
             return;
         };
+        let roots = self.restore_roots();
         let why = if let Some(size) = file.unkept {
             Some(crate::changes::too_large(size).to_string())
         } else if file.link.is_some() || (file.no_follow() && crate::changes::is_link(&full)) {
             Some("it is a symbolic link".to_string())
+        } else if let Err(e) = crate::changes::folders_unlinked(&full, &roots) {
+            Some(e.to_string())
         } else {
             None
         };
@@ -317,13 +336,13 @@ impl Engine {
         let lines = crate::changes::lines_words(&undone.lines);
         // What is there now is saved first, so a rewind past this revert brings it back.
         let mode = crate::changes::mode_of(&full);
-        let done = crate::changes::save(&store, &full).and_then(|pre| {
+        let done = crate::changes::save_now(&store, &full, false, &roots).and_then(|(pre, _)| {
             let content = if whole {
                 before.as_deref()
             } else {
                 Some(undone.content.as_slice())
             };
-            crate::changes::put_back(&full, content, file.mode)?;
+            crate::changes::put_back(&full, content, file.mode, &roots)?;
             Ok(pre)
         });
         let pre = match done {
@@ -412,8 +431,18 @@ impl Engine {
             Some(&(_, keep)) => {
                 let changes = self.tool_state.lock().unwrap().changes.clone();
                 let by = self.command_ids();
-                let (restores, failed) =
+                let (plan, mut failed) =
                     crate::changes::rewind_plan_with(&changes, keep, &self.snapshot_dir(), &by);
+                // A file under a folder that is a link now is not put back: the dialog says
+                // why, as the rewind will.
+                let roots = self.restore_roots();
+                let mut restores = Vec::new();
+                for r in plan {
+                    match crate::changes::folders_unlinked(&r.path, &roots) {
+                        Ok(()) => restores.push(r),
+                        Err(e) => failed.push((r.path, e)),
+                    }
+                }
                 let later = changes.get(keep..).unwrap_or_default();
                 let notes = self.rewind_notes(to, later, &restores, &failed, &by);
                 (
