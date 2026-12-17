@@ -1240,34 +1240,118 @@ pub fn probe_runs() -> usize {
     probe::RUNS.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// `low doctor`'s line: `seatbelt · verified (13 probes) · network off`.
-pub fn summary(s: &SandboxStatus) -> String {
-    let kind = match s.kind {
-        SandboxKind::Seatbelt => "seatbelt",
-        SandboxKind::Bwrap => "bwrap",
-        SandboxKind::Landlock => "landlock",
-        SandboxKind::Restricted => "restricted",
-        SandboxKind::None => "none",
-    };
+/// Whether commands run inside the sandbox now, and why not: the first words of `low
+/// doctor`'s and "Copy diagnostics"' sandbox line. `s` is the status with the config as it
+/// is ([`status`], [`check`]).
+pub fn headline(s: &SandboxStatus) -> String {
     let net = match s.net {
         Some(NetMode::Allowlist) => "network allowlist",
         _ if s.network => "network on",
         _ => "network off",
     };
-    let failing = || {
-        s.probes
-            .iter()
-            .find(|p| !p.ok)
-            .map(|p| match &p.detail {
-                Some(d) => format!("{} ({d})", p.name),
-                None => p.name.clone(),
-            })
-            .or_else(|| s.reason.clone())
-            .unwrap_or_default()
+    let kind = kind_name(s.kind);
+    match s.state {
+        SandboxState::Off => {
+            "off · commands run unsandboxed ([sandbox] enabled = false in config.toml)".into()
+        }
+        SandboxState::Verified => format!("on · commands run inside {kind} · {net}"),
+        SandboxState::Checking => {
+            "on · not checked yet: the first command waits for the check".into()
+        }
+        SandboxState::Failed => format!(
+            "on · commands are refused: the check failed ({})",
+            failing(s)
+        ),
+        SandboxState::Unavailable => format!(
+            "unavailable · commands run unsandboxed ({})",
+            s.reason.as_deref().unwrap_or("no sandbox here")
+        ),
+    }
+}
+
+/// The sandbox's lines in `low doctor` and "Copy diagnostics": [`headline`] for `now`,
+/// then what the check found (`check`, the status as if it were on: `now` itself when it
+/// is on), where, the probes that failed, and what to do. `cfg` names the allowlist's
+/// sets and domains.
+pub fn describe(
+    now: &SandboxStatus,
+    check: &SandboxStatus,
+    cfg: &crate::config::SandboxConfig,
+) -> String {
+    let mut out = format!("sandbox: {}\n", headline(now));
+    let mut found = summary(check);
+    if let Some(head) = found.strip_suffix("network allowlist") {
+        found = format!(
+            "{head}{}",
+            low_view::words::fill(
+                low_view::words::NETWORK_ALLOWLIST,
+                &[
+                    ("sets", &cfg.allow_sets.len().to_string()),
+                    ("domains", &cfg.allow_domains.len().to_string()),
+                ],
+            )
+        );
+    }
+    if now.state == SandboxState::Off && check.state != SandboxState::Unavailable {
+        found.push_str(" (as if it were on)");
+    }
+    out.push_str(&format!("  check: {found}\n"));
+    if let Some(d) = &check.detail {
+        out.push_str(&format!("  {d}\n"));
+    }
+    for p in check.probes.iter().filter(|p| !p.ok) {
+        out.push_str(&format!(
+            "  failed: {}{}\n",
+            p.name,
+            p.detail
+                .as_deref()
+                .map(|d| format!(" ({d})"))
+                .unwrap_or_default()
+        ));
+    }
+    if check.state != SandboxState::Verified
+        && let Some(r) = &check.remedy
+    {
+        out.push_str(&format!("  {r}\n"));
+    }
+    out
+}
+
+/// The probe that failed and what it saw, else why the check failed.
+fn failing(s: &SandboxStatus) -> String {
+    s.probes
+        .iter()
+        .find(|p| !p.ok)
+        .map(|p| match &p.detail {
+            Some(d) => format!("{} ({d})", p.name),
+            None => p.name.clone(),
+        })
+        .or_else(|| s.reason.clone())
+        .unwrap_or_default()
+}
+
+/// The mechanism's name in `low doctor`: `seatbelt`, `bwrap`, `landlock`.
+fn kind_name(k: SandboxKind) -> &'static str {
+    match k {
+        SandboxKind::Seatbelt => "seatbelt",
+        SandboxKind::Bwrap => "bwrap",
+        SandboxKind::Landlock => "landlock",
+        SandboxKind::Restricted => "restricted",
+        SandboxKind::None => "none",
+    }
+}
+
+/// What the check found: `seatbelt · verified (13 probes) · network off`.
+pub fn summary(s: &SandboxStatus) -> String {
+    let kind = kind_name(s.kind);
+    let net = match s.net {
+        Some(NetMode::Allowlist) => "network allowlist",
+        _ if s.network => "network on",
+        _ => "network off",
     };
     let what = match s.state {
         SandboxState::Verified => format!("verified ({} probes)", s.probes.len()),
-        SandboxState::Failed => format!("failed: {}", failing()),
+        SandboxState::Failed => format!("failed: {}", failing(s)),
         SandboxState::Checking => "checking".into(),
         SandboxState::Unavailable => {
             return format!("none ({})", s.reason.clone().unwrap_or_default());
@@ -1654,6 +1738,78 @@ mod tests {
             summary(&s),
             "seatbelt · verified (13 probes) · network allowlist"
         );
+    }
+
+    #[test]
+    fn doctor_says_first_whether_commands_run_inside() {
+        let verified = SandboxStatus {
+            kind: SandboxKind::Seatbelt,
+            state: SandboxState::Verified,
+            enabled: true,
+            net: Some(NetMode::Off),
+            probes: vec![
+                ProbeResult {
+                    ok: true,
+                    ..Default::default()
+                };
+                14
+            ],
+            detail: Some("macOS 27.2 · /usr/bin/sandbox-exec".into()),
+            ..Default::default()
+        };
+        let cfg = crate::config::SandboxConfig::default();
+        assert_eq!(
+            describe(&verified, &verified, &cfg),
+            "sandbox: on · commands run inside seatbelt · network off\n  check: seatbelt · \
+             verified (14 probes) · network off\n  macOS 27.2 · /usr/bin/sandbox-exec\n"
+        );
+        let off = SandboxStatus::default();
+        let lines = describe(&off, &verified, &cfg);
+        assert!(lines.starts_with(
+            "sandbox: off · commands run unsandboxed ([sandbox] enabled = false in config.toml)\n  \
+             check: seatbelt · verified (14 probes) · network off (as if it were on)\n"
+        ));
+        let none = SandboxStatus {
+            state: SandboxState::Unavailable,
+            enabled: true,
+            reason: Some("LOW_SANDBOX_MECHANISM is set to none".into()),
+            remedy: Some("Commands run unsandboxed.".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            describe(&none, &none, &cfg),
+            "sandbox: unavailable · commands run unsandboxed (LOW_SANDBOX_MECHANISM is set to \
+             none)\n  check: none (LOW_SANDBOX_MECHANISM is set to none)\n  Commands run \
+             unsandboxed.\n"
+        );
+        let mut failed = verified.clone();
+        failed.state = SandboxState::Failed;
+        failed.probes[3] = ProbeResult {
+            name: "network_refused".into(),
+            ok: false,
+            detail: Some("connected".into()),
+        };
+        assert!(
+            describe(&failed, &failed, &cfg).starts_with(
+                "sandbox: on · commands are refused: the check failed (network_refused \
+                 (connected))\n"
+            ),
+            "{}",
+            describe(&failed, &failed, &cfg)
+        );
+        let mut allow = verified.clone();
+        allow.net = Some(NetMode::Allowlist);
+        let sets = crate::config::SandboxConfig {
+            allow_sets: vec!["rust".into(), "npm".into()],
+            allow_domains: vec!["a.example".into(), "b.example".into(), "c.example".into()],
+            ..Default::default()
+        };
+        assert!(describe(&allow, &allow, &sets).contains(
+            "  check: seatbelt · verified (14 probes) · network allowlist (2 sets, 3 domains)\n"
+        ));
+        let mut checking = verified.clone();
+        checking.state = SandboxState::Checking;
+        assert!(headline(&checking).starts_with("on · not checked yet"));
     }
 
     /// A test's hole reaches every mechanism through the policy it is built from: bwrap's

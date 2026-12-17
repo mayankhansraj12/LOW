@@ -1,5 +1,5 @@
 //! "Copy diagnostics" (ui-spec.md 6.4, Advanced): what `low doctor` prints, as text the
-//! apps can copy. `low doctor` prints this report.
+//! apps can copy. `low doctor` prints this report, after it has checked the sandbox.
 
 use crate::config::{Config, Paths, ProviderType};
 use low_local::{binary, human_bytes, human_mem, hw};
@@ -245,6 +245,15 @@ pub async fn report_with(
     let spec = crate::shell::ShellSpec::resolve(&cfg.shell);
     o.push_str(&shell_line(&spec, spec.version().as_deref()));
     let _ = writeln!(o, "readers: {}", low_attach::jail::describe());
+    // The sandbox as last checked (this runs no probe): whether commands run inside it,
+    // then what the check found, as if it were on when it is off.
+    let mut on = cfg.clone();
+    on.sandbox.enabled = true;
+    o.push_str(&crate::sandbox::describe(
+        &crate::sandbox::status(cfg, paths),
+        &crate::sandbox::status(&on, paths),
+        &cfg.sandbox,
+    ));
     o.push_str(
         "\nLOW never sends telemetry. Claude works with an API key; claude.ai subscription \
          login is not offered to third-party apps.\n",
@@ -300,6 +309,10 @@ mod tests {
         assert!(r.contains("chatgpt") && r.contains("not signed in"), "{r}");
         assert!(r.contains("(not created yet)"), "{r}");
         assert!(r.contains("llama-server  not found"), "{r}");
+        assert!(
+            r.contains("\nsandbox: off · commands run unsandboxed"),
+            "the sandbox, off by default: {r}"
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -1,18 +1,17 @@
 //! `low doctor`: what LOW can see on this machine ([`low_core::diagnostics::report`], the
-//! same text the apps' "Copy diagnostics" copies, with the shell and the readers), then
-//! the OS sandbox, checked again
-//! (its probe battery runs every time), the last prompt-cache misses nothing explains, and
-//! the MCP servers.
+//! same text the apps' "Copy diagnostics" copies, with the shell, the readers and the OS
+//! sandbox, whose probe battery runs first every time), then the last prompt-cache misses
+//! nothing explains, and the MCP servers.
 
 use low_core::config::{Config, Paths};
 use low_core::mcp::Manager;
 use low_core::secrets::Keys;
-use low_types::SandboxState;
 use std::process::ExitCode;
 
 pub async fn run(paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
+    // The battery runs first, so the report's sandbox lines say what it found.
+    check_sandbox(paths, cfg).await;
     print!("{}", low_core::diagnostics::report(paths, cfg).await);
-    print!("{}", sandbox(paths, cfg).await);
     print!("{}", usage(paths, cfg));
     print!(
         "{}",
@@ -33,58 +32,13 @@ pub async fn run(paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `sandbox: seatbelt · verified (14 probes) · network off`, each failing probe, and what
-/// to do.
-async fn sandbox(paths: &Paths, cfg: &Config) -> String {
-    // Checked as if on, so the line says whether turning it on would work.
+/// Run the sandbox's probe battery and cache what it found: as the config is, or, with
+/// the sandbox off, as if it were on, so the report also says whether turning it on would
+/// work ([`low_core::sandbox::describe`]).
+async fn check_sandbox(paths: &Paths, cfg: &Config) {
     let mut on = cfg.clone();
     on.sandbox.enabled = true;
-    let s = low_core::sandbox::check(&on, paths).await;
-    let mut out = format!(
-        "sandbox: {}",
-        allowlist_detail(&low_core::sandbox::summary(&s), &cfg.sandbox)
-    );
-    if !cfg.sandbox.enabled {
-        out.push_str(" · off in config.toml ([sandbox] enabled = false)");
-    }
-    out.push('\n');
-    if let Some(d) = &s.detail {
-        out.push_str(&format!("  {d}\n"));
-    }
-    for p in s.probes.iter().filter(|p| !p.ok) {
-        out.push_str(&format!(
-            "  failed: {}{}\n",
-            p.name,
-            p.detail
-                .as_deref()
-                .map(|d| format!(" ({d})"))
-                .unwrap_or_default()
-        ));
-    }
-    if s.state != SandboxState::Verified
-        && let Some(r) = &s.remedy
-    {
-        out.push_str(&format!("  {r}\n"));
-    }
-    out
-}
-
-/// The summary's `network allowlist` with what the allowlist takes:
-/// `network allowlist (2 sets, 3 domains)`.
-fn allowlist_detail(summary: &str, sb: &low_core::config::SandboxConfig) -> String {
-    match summary.strip_suffix("network allowlist") {
-        Some(head) => format!(
-            "{head}{}",
-            low_view::words::fill(
-                low_view::words::NETWORK_ALLOWLIST,
-                &[
-                    ("sets", &sb.allow_sets.len().to_string()),
-                    ("domains", &sb.allow_domains.len().to_string()),
-                ],
-            )
-        ),
-        None => summary.to_string(),
-    }
+    low_core::sandbox::check(&on, paths).await;
 }
 
 /// `usage: <folder> · 1.2 MB in 3 months · 4,120 requests · prices as of 29 Nov 2026
@@ -334,23 +288,6 @@ mod tests {
         assert_eq!(
             shell_line(&spec, None),
             "shell: cmd · C:\\Windows\\System32\\cmd.exe\n  [shell] windows = \"pwsh\" was not found; set [shell] path to where it is\n"
-        );
-    }
-
-    #[test]
-    fn the_allowlist_says_how_many_sets_and_domains_it_takes() {
-        let sb = low_core::config::SandboxConfig {
-            allow_sets: vec!["rust".into(), "npm".into()],
-            allow_domains: vec!["a.example".into(), "b.example".into(), "c.example".into()],
-            ..Default::default()
-        };
-        assert_eq!(
-            allowlist_detail("seatbelt · verified (14 probes) · network allowlist", &sb),
-            "seatbelt · verified (14 probes) · network allowlist (2 sets, 3 domains)"
-        );
-        assert_eq!(
-            allowlist_detail("seatbelt · verified (14 probes) · network off", &sb),
-            "seatbelt · verified (14 probes) · network off"
         );
     }
 }
