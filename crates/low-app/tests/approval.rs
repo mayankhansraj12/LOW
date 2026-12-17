@@ -810,6 +810,53 @@ fn the_scope_button_says_the_shared_words() {
     assert_eq!(h.state().sink.take(), [approval(1, Decision::AllowTool)]);
 }
 
+/// A session grant that is more than a pattern says what it covers (`low_view::format::
+/// session_grant`): a pattern that may leave the sandbox, this exact command, a folder to
+/// read; the line under the header says how long it can last.
+#[test]
+fn a_session_grant_says_what_it_covers() {
+    use low_types::ApprovalScope as S;
+    let why = "For this session at most: runs outside the sandbox";
+    let mut h = harness();
+    h.run();
+    for (id, rule, words) in [
+        (
+            1,
+            "bash-outside(npm install*)",
+            "Allow npm install outside the sandbox for this session",
+        ),
+        (
+            2,
+            "bash-exact(git push --force)",
+            "Allow this command for this session",
+        ),
+        (
+            3,
+            "read(/srv/data/**)",
+            "Allow reading /srv/data for this session",
+        ),
+    ] {
+        let mut r = command(id);
+        r.scopes = vec![S::Once, S::Rule];
+        r.rules = vec![rule.into()];
+        r.suggested_rule = Some(rule.into());
+        r.why = Some(why.into());
+        arrive(&mut h, r);
+        assert_eq!(
+            button(&h, "Allow for this session").value().as_deref(),
+            Some(words),
+            "{rule}"
+        );
+        assert!(h.query_by_label(why).is_some(), "{rule}: the why line");
+        press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+        assert_eq!(
+            h.state().sink.take(),
+            [approval(id, Decision::AllowSession)]
+        );
+        decided(&mut h, id, true);
+    }
+}
+
 /// A sub-agent's approval, relayed: its `call` is the `task` call the sub-agent runs in.
 fn relayed(id: u64, task_call: &str, agent: &str) -> ApprovalRequest {
     ApprovalRequest {

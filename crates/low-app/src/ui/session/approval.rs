@@ -1494,7 +1494,10 @@ impl Scopes {
             )
         } else if self.offers_rule() {
             let subject = subjects();
-            if subject.is_empty() {
+            if let Some(words) = format::session_grant(&self.rules) {
+                // Leaving the sandbox, one exact command, a folder to read.
+                words
+            } else if subject.is_empty() {
                 (
                     "Allow for this session".to_string(),
                     String::new(),
