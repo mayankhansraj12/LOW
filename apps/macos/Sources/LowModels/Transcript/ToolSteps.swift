@@ -41,15 +41,19 @@ public enum ToolCallState: String, Hashable, Sendable, CaseIterable {
 
     /// The state of a tool cell among the requests that wait (plan-parallel-agents 4.7,
     /// `group::tool_state`): a sub-agent's `task` cell (`call`, its node's call) waits when a
-    /// pending approval names its call, so two sub-agents waiting show two waiting rows and
-    /// the others keep running; a cell without a call waits, as before, when the first
-    /// pending request is an approval.
-    public init(streaming: Bool, summary: ToolSummary?, pending: [PendingView], call: String?) {
+    /// pending approval names its call, or is one of its node's requests (`requests`:
+    /// sub-agents that ask the same wait on one request, which names the first of them), so
+    /// two sub-agents waiting show two waiting rows and the others keep running; a cell
+    /// without a call waits, as before, when the first pending request is an approval.
+    public init(
+        streaming: Bool, summary: ToolSummary?, pending: [PendingView], call: String?,
+        requests: [RequestID] = []
+    ) {
         var waits = false
         if streaming, let call {
             waits = pending.contains {
                 guard case .approval(let a) = $0 else { return false }
-                return a.call == call
+                return a.call == call || requests.contains(a.id)
             }
         } else if streaming, case .approval? = pending.first {
             waits = true
@@ -148,8 +152,12 @@ public struct ToolStep: Hashable, Sendable {
     }
 
     /// The state among the requests that wait; `call` is a `task` cell's node's call.
-    public func state(pending: [PendingView], call: String?) -> ToolCallState {
-        ToolCallState(streaming: streaming, summary: summary, pending: pending, call: call)
+    public func state(
+        pending: [PendingView], call: String?, requests: [RequestID] = []
+    ) -> ToolCallState {
+        ToolCallState(
+            streaming: streaming, summary: summary, pending: pending, call: call,
+            requests: requests)
     }
 
     /// A read-only step that finished well, so it folds.
@@ -915,7 +923,8 @@ public enum TranscriptSteps {
         let states = calls.map {
             ToolCallState(
                 streaming: cells[$0].streaming, summary: cells[$0].summary, pending: pending,
-                call: cells[$0].call)
+                call: cells[$0].call,
+                requests: cells[$0].call.flatMap { agents[$0]?.pending } ?? [])
         }
         let nodes = g.task ? calls.compactMap { cells[$0].call.flatMap { agents[$0] } } : []
         let allNodes = g.task && nodes.count == calls.count

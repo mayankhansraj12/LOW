@@ -847,7 +847,9 @@ import Observation
 
     /// The step and state of a tool cell.
     public func toolState(_ cell: CellModel) -> ToolCallState? {
-        cell.step?.state(pending: pending, call: agent(at: cell.index)?.call)
+        let node = agent(at: cell.index)
+        return cell.step?.state(
+            pending: pending, call: node?.call, requests: node?.pending ?? [])
     }
 
     /// Whether a cell's card or disclosure is open: what the user chose, else its default.
@@ -864,7 +866,7 @@ import Observation
             guard let step = cell.step, cell.textLen > 0 else { return false }
             if toolSteps == .open { return true }
             if step.staysClosed { return false }
-            switch step.state(pending: pending, call: agent(at: cell.index)?.call) {
+            switch toolState(cell) ?? .running {
             case .running: return true
             // The failure rule (5.20): a failed call the turn went on from is a log line;
             // it opens by itself only as the last action of a turn that ended in failure,
