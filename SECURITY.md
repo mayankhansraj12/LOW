@@ -84,14 +84,19 @@ Mac app and Windows installer being unsigned for now.
   revokes the session at OpenAI. If you think a sign-in was exposed, disconnect LOW in
   ChatGPT settings.
 - **Local servers:** managed llama-server instances bind to 127.0.0.1 with a random API key.
-- **OS sandbox (`[sandbox] enabled`).** Commands from the `bash` tool and from `!` run
-  inside Seatbelt on macOS, or bubblewrap, else Landlock with a seccomp filter, on Linux.
-  They can write only to the project, LOW's session folder and the temporary folder. They
-  cannot read `~/.ssh` and similar secrets, cannot write `.low/`, `.git/hooks` or
-  `.git/config`, and have no network unless `network = true`. LOW runs a battery of probes
-  before it trusts the sandbox. If any probe fails, commands are refused rather than run
-  unsandboxed. A command leaves the sandbox only when you approve it. Windows has no OS
-  sandbox yet, and the Linux paths are checked in CI. See [docs/sandbox.md](docs/sandbox.md).
+- **OS sandbox (`[sandbox] enabled`, off by default).** With it on, commands from the
+  `bash` tool, from `!` and background commands run inside Seatbelt on macOS, or
+  bubblewrap, else Landlock with a seccomp filter, on Linux. They can write only to the
+  project, LOW's session folder, the temporary folder and the project's tool-cache folder.
+  They cannot read `~/.ssh` and similar secrets, LOW's own `credentials.toml` and sign-in
+  state, or other tools' token files; cannot write `.low/`, `.git/hooks`, `.git/config` or
+  the session files LOW reads back; and have no network unless you allow it. LOW runs a
+  battery of probes before it trusts the sandbox. If a probe fails, commands are refused
+  rather than run unsandboxed. With the sandbox off, or no sandbox on the system, commands
+  run with your own rights, and `low doctor` and each session say so. A command leaves the
+  sandbox only when you approve it, or, in Allow everything, without asking unless
+  `[sandbox] always_ask_to_leave = true`. Windows has no OS sandbox yet, and the Linux
+  paths are checked in CI. See [docs/sandbox.md](docs/sandbox.md).
 - **Attached files** are parsed in a short-lived child process with a time limit and an
   empty environment; on macOS it also runs in a strict Seatbelt profile.
 - **MCP servers and hooks** from a project run only when the project is trusted and the

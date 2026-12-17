@@ -101,7 +101,9 @@ Under the home folder, on every OS: `.ssh`, `.aws`, `.azure`, `.gnupg`, `.config
 `_netrc`, `.git-credentials`, and the browsers' profiles, which hold saved passwords and
 cookies: Chrome, Edge, Brave, Vivaldi, Chromium and Firefox, under `Library/Application
 Support/` on macOS and `.config/` (Firefox: `.mozilla/firefox`) on Linux. `.npmrc` is not
-on the list: npm reads its settings there.
+on the list: npm reads its settings there. The OS sandbox, when it is on, also keeps
+commands from reading LOW's own `credentials.toml` and sign-in state and other tools' token
+files ([sandbox.md](sandbox.md)).
 
 On Windows, also:
 
