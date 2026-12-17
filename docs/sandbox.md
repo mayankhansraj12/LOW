@@ -94,14 +94,15 @@ A change of `[sandbox]` applies to sessions you open afterwards.
 ## What each session says
 
 A session keeps the sandbox it was opened with, so it says its own, never the one
-Settings has now:
+Settings has now. The LOW app, the Mac app and the terminal say it in the same words:
 
-- **Beside the mode** (the chip after the mode picker in the LOW app, after the mode in
-  the terminal's header), in every mode: "sandbox on", "sandbox on · network", "sandbox on
-  · allowlist", "sandbox checking", "sandbox off", and, in the warning colour, "sandbox
-  unavailable" and "sandbox check failed". In the LOW app its tooltip says what that means
-  for the session's commands, and, when Settings has changed since the session opened, that
-  the change applies to new sessions.
+- **Beside the mode** (the chip after the mode picker in the LOW app and the Mac app,
+  after the mode in the terminal's header), in every mode: "sandbox on", "sandbox on ·
+  network", "sandbox on · allowlist", "sandbox checking", "sandbox off", and, in the
+  warning colour, "sandbox unavailable" and "sandbox check failed". In the LOW app and the
+  Mac app its tooltip says what that means for the session's commands, and, when Settings
+  has changed since the session opened, that the change applies to new sessions. The LOW
+  app hides the chip in a window narrower than 640; the Mac window is never that narrow.
 - **The Allow everything confirmation**: with the sandbox on, "Sandbox on: commands start
   inside it and can write only inside this project and cannot use the network. One the
   sandbox stops may run again outside it without asking." (with the allowlist: "and reach
@@ -112,7 +113,7 @@ Settings has now:
   sandbox on").
 - **A command that ran outside the sandbox** in a session whose commands start inside it
   ends its row's details with "outside the sandbox"; so does a background command's status
-  in the Agents tab and the terminal's Agents screen.
+  in the Agents tab (in both apps) and the terminal's Agents screen.
 
 `low doctor` says whether commands run inside the sandbox as Settings has it now, for
 sessions opened from now on.
