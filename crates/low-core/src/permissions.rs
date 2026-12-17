@@ -1541,8 +1541,8 @@ fn body_substitutions(body: &str, depth: u8) -> Result<Vec<Raw>, &'static str> {
 
 const READ_ONLY: &[&str] = &[
     "ls", "pwd", "cat", "head", "tail", "wc", "echo", "printf", "which", "whoami", "date", "uname",
-    "file", "stat", "du", "df", "tree", "grep", "rg", "egrep", "fgrep", "find", "sort", "uniq",
-    "cut", "tr", "diff", "cmp", "basename", "dirname", "realpath", "true", "false", "type", "less",
+    "file", "stat", "du", "df", "tree", "grep", "egrep", "fgrep", "find", "sort", "uniq", "cut",
+    "tr", "diff", "cmp", "basename", "dirname", "realpath", "true", "false", "type", "less",
     "more", "jq", "nl", "column", "test", "[", "[[", "read",
 ];
 /// Shells: a `-c` script or a heredoc fed to one is read as commands.
@@ -1908,7 +1908,6 @@ const EXEC_READS: &[&str] = &[
     "grep",
     "egrep",
     "fgrep",
-    "rg",
     "ls",
     "stat",
     "file",

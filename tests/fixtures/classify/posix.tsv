@@ -68,6 +68,8 @@ awk '{print > "out.txt"}' a.txt	-	no	no	*
 awk '{print | "sh"}' a.txt	-	no	no	*
 awk '{"date" | getline d; print d}' a.txt	-	no	no	*
 awk -f prog.awk a.txt	-	no	no	*
+rg -n foo src	-	no	yes	-
+rg --pre ./x.sh foo	-	no	no	*
 ps aux	-	no	yes	-
 lsof -i :8080	-	no	yes	-
 sw_vers	-	no	yes	-
@@ -154,6 +156,7 @@ fdisk /dev/sda	can damage the system	yes	no	*
 find ~ -type f -delete	erases / or your home folder	yes	no	*
 find ~ -name '*.log' -exec rm {} +	erases / or your home folder	yes	no	*
 find ~ -exec sh -c 'echo x' \;	erases / or your home folder	yes	no	*
+find ~ -exec rg --pre /bin/rm -l . {} +	erases / or your home folder	yes	no	*
 # Disks listed and the home folder searched: nothing is erased
 diskutil list	-	no	yes	-
 diskutil info disk0	-	no	yes	-

@@ -90,6 +90,7 @@ pub(super) fn reads(prog: &str, args: &[&str]) -> bool {
         "defaults" => defaults(args),
         "plutil" => plutil(args),
         "ffprobe" => ffprobe(args),
+        "rg" => rg(args),
         "git" => git(args),
         _ => false,
     }
@@ -488,6 +489,14 @@ pub(super) fn awk_paths<'a>(prog: &str, args: &[&'a str]) -> Vec<&'a str> {
 }
 
 // ---- the others ----
+
+/// `rg` without `--pre` (which runs a program on every file it searches, `--pre-glob`
+/// with it) or `--hostname-bin` (which runs one for hyperlinks).
+fn rg(args: &[&str]) -> bool {
+    !args
+        .iter()
+        .any(|a| a.starts_with("--pre") || a.starts_with("--hostname-bin"))
+}
 
 /// `xxd` without `-r`, and with no second file to write.
 fn xxd(args: &[&str]) -> bool {
@@ -1011,6 +1020,11 @@ mod tests {
         ] {
             assert!(!reads("ffprobe", a), "{a:?}");
         }
+        assert!(reads("rg", &["-n", "foo", "src"]));
+        assert!(!reads("rg", &["--pre", "/bin/rm", "-l", "."]));
+        assert!(!reads("rg", &["--pre=sh", "x"]));
+        assert!(!reads("rg", &["--pre-glob", "*.pdf", "--pre", "x", "y"]));
+        assert!(!reads("rg", &["--hostname-bin=sh", "x"]));
         assert!(reads("python3.12", &["--version"]));
         assert!(reads("node", &["-v"]));
         assert!(!reads("python3", &["-v"]));
