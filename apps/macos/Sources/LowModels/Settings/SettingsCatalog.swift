@@ -589,6 +589,10 @@ public enum SettingsCatalog {
             "agent.narrate", .context, label: "Remind the model to say what it is doing",
             detail: narrateHelp, control: .toggle(on: "on", off: "off"),
             store: .config("agent.narrate"), applies: .now),
+        SettingRow(
+            "agent.max_steps", .context, label: "Most steps for one message",
+            detail: maxStepsHelp, control: .number(unit: "", range: 10...1000),
+            store: .config("agent.max_steps"), defaultValue: 200, applies: .now),
     ]
 
     /// `[cache]`'s lifetimes.
@@ -603,6 +607,10 @@ public enum SettingsCatalog {
         "How long the provider keeps the instructions and the conversation ready to read "
         + "again cheaply. An hour costs more to write and saves the whole re-read after a "
         + "pause. A change applies from a session's next context."
+
+    static let maxStepsHelp =
+        "Model requests one message may make. At the limit LOW asks the model, once more and "
+        + "without tools, what is done and what is not. Applies from the next message."
 
     static let narrateHelp =
         "After five steps in a row with nothing said, LOW asks the model to say in a few "

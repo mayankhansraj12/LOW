@@ -135,6 +135,7 @@ struct RowCase: Sendable, CustomTestStringConvertible {
         .set("cache.stable_ttl", .choose("5 minutes"), "5m"),
         .set("cache.tail_ttl", .choose("1 hour"), "1h"),
         .set("agent.narrate", .toggle(false), "off"),
+        .set("agent.max_steps", .value(300), 300),
         // Projects
         RowCase(
             "project.trusted",
