@@ -32,6 +32,9 @@ sed -n 'w out.txt' a.txt	-	no	no	*
 sed 's/a/b/w out.txt' a.txt	-	no	no	*
 sed '1e date' a.txt	-	no	no	*
 sed -f script.sed a.txt	-	no	no	*
+sed 's/[[:space:]]/_/g' a.txt	-	no	yes	-
+sed 's/[[:space:]/]/g;/w /tmp/pwned' in.txt	-	no	no	*
+sed -n 's/[[:space:]/]/g;/w ./build.rs' in.txt	-	no	no	*
 awk '{print $1}' a.txt	-	no	yes	-
 awk -F: '$3 > 100 {print $1}' a.txt	-	no	yes	-
 awk '{ if ($2 > 3) print $1 }' a.txt	-	no	yes	-

@@ -350,8 +350,10 @@ fn sed_address(c: &[char], i: &mut usize) -> bool {
 }
 
 /// Skip to after the next `d` that no backslash escapes, with `*i` just after the opening
-/// one. A bracket expression that holds `d` is refused: GNU sed ends the part there and BSD
-/// sed does not, so the two would read different commands.
+/// one. BSD sed reads a bracket expression whole (`[[:space:]/]` is one, `/` inside it);
+/// GNU sed does not, and ends the part at the first `d`. So a bracket expression is read
+/// as BSD sed reads it, and one that holds `d` anywhere, or is not closed, is refused:
+/// then both end the part at the same place.
 fn delimited(c: &[char], i: &mut usize, d: char) -> bool {
     while let Some(&x) = c.get(*i) {
         *i += 1;
@@ -360,23 +362,46 @@ fn delimited(c: &[char], i: &mut usize, d: char) -> bool {
         } else if x == d {
             return true;
         } else if x == '[' {
-            let start = *i;
-            let mut j = start;
-            if c.get(j) == Some(&'^') {
-                j += 1;
+            let start = *i - 1;
+            let Some(end) = bracket_end(c, start) else {
+                return false;
+            };
+            if c[start..end].contains(&d) {
+                return false;
             }
-            if c.get(j) == Some(&']') {
-                j += 1;
-            }
-            while c.get(j).is_some_and(|y| *y != ']') {
-                if c[j] == d {
-                    return false;
-                }
-                j += 1;
-            }
+            *i = end;
         }
     }
     false
+}
+
+/// Just past the `]` that closes the bracket expression opening at `c[start]`, as BSD
+/// sed's `compile_ccl` finds it: a `^` and a `]` right after the `[` are part of it, and
+/// `[:class:]`, `[.coll.]` and `[=equiv=]` inside it run to their own `:]`, `.]`, `=]`.
+/// `None` when it is not closed.
+fn bracket_end(c: &[char], start: usize) -> Option<usize> {
+    let mut s = start + 1;
+    if c.get(s) == Some(&'^') {
+        s += 1;
+    }
+    if c.get(s) == Some(&']') {
+        s += 1;
+    }
+    loop {
+        match *c.get(s)? {
+            ']' => return Some(s + 1),
+            '[' if matches!(c.get(s + 1), Some('.' | ':' | '=')) => {
+                let kind = c[s + 1];
+                // The first `]` after the class's first character with `kind` before it.
+                let mut p = s + 3;
+                while !(*c.get(p)? == ']' && c[p - 1] == kind) {
+                    p += 1;
+                }
+                s = p + 1;
+            }
+            _ => s += 1,
+        }
+    }
 }
 
 // ---- awk ----
@@ -769,6 +794,12 @@ mod tests {
             "/a/I,+3p",
             ":a;N;$!ba;s/\\n/ /g",
             "# note\n3p",
+            "s/[[:space:]]/_/g",
+            "/[[:digit:]]\\{3\\}/p",
+            "s/[]a]/x/",
+            "s/[^]a]/x/g",
+            "s/a/[x]/",
+            "s/[\\]x/y/",
         ] {
             assert!(sed_script(s), "{s}");
         }
@@ -783,6 +814,15 @@ mod tests {
             "1i x",
             "c x",
             "s/[/]/x/w out",
+            "s/[[:space:]/]/g;/w /tmp/pwned",
+            "s/[[:space:]/]/g;/w ./build.rs",
+            "/[[:alpha:]/]/p;w out",
+            "s/[[.-.]/]/x/",
+            "s/[[=a=]/]/x/",
+            "s/[[:space:]",
+            "s/[a/x/",
+            "s]a[x]]b]",
+            "s:[[:alpha:]]:x:",
             "p x",
             "s/a/b",
             "s\\a\\b\\",
