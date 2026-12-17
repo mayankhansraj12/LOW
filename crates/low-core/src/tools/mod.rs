@@ -184,6 +184,9 @@ pub struct ToolOutput {
     pub todos: Option<Vec<Todo>>,
     /// A read of a file's lines: which ones it shows.
     pub lines: Option<Lines>,
+    /// A read of an image file (PNG, JPEG, GIF, WebP): the file, which the engine sends
+    /// as the image itself where the model reads images, and `text` is its facts.
+    pub image: Option<PathBuf>,
 }
 
 /// The lines of a file a read shows: the first and last (from 1), and how many it has.

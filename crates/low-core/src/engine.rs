@@ -919,6 +919,10 @@ pub const NARRATE_NUDGE: &str = "The user hasn't heard from you in a while: say 
 const NARRATE_AFTER: u32 = 5;
 const NARRATE_MAX: u32 = 2;
 
+/// What an image in a tool result is counted as, before the provider says (`read` of an
+/// image, `recall` of an attached one).
+const IMAGE_TOKENS: u32 = 1_500;
+
 /// What the engine says when a message has used its model steps (`[agent] max_steps`): one
 /// more request, whose answer ends the turn and whose tool calls do not run.
 pub const STEP_LIMIT_NUDGE: &str = "You have reached the step limit for this message. Do not call tools. Say what is done, what is not, and what you would do next.";
@@ -3192,6 +3196,11 @@ impl Engine {
         let seed = self.cache_seed.as_deref().unwrap_or(&self.info.id.0);
         req.cache_key = Some(low_providers::cache_key(seed));
         self.cut = None;
+        // Images in tool results (`read`, `recall`) were read on a model that takes them;
+        // one that does not (after a change of model) gets a line in their place.
+        if !self.inputs().vision {
+            strip_result_images(&mut req, &self.cfg.model_ref.model);
+        }
         // The request as the transcript has it, for a second expansion when the route
         // refuses a file part and then says it takes less.
         let unexpanded = req.clone();
@@ -4543,6 +4552,88 @@ impl Engine {
         self.sync_inputs();
     }
 
+    /// `read` of an image file at `path`: its facts, and the image as the route takes it
+    /// (within its edge and bytes, as an attached image is sent) when the model reads
+    /// images. The file goes through the attachment store, which reads its size and makes
+    /// the smaller copy once. Without the image, the text says why.
+    async fn read_image(
+        &mut self,
+        path: &std::path::Path,
+    ) -> (tools::ToolOutput, Option<ResultPart>) {
+        let shown = tools::display(path, &self.cfg.cwd);
+        let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let limits = self.inputs();
+        let model = self.cfg.model_ref.model.clone();
+        if !limits.vision {
+            let text = format!(
+                "{shown} is an image ({bytes} bytes). {model} does not read images, so it cannot be shown; \
+                 describe it from its facts or use a tool that reads them."
+            );
+            return (
+                tools::ToolOutput::ok(text).with_detail("image, not shown"),
+                None,
+            );
+        }
+        let store = self.files.clone();
+        let cancel = CancellationToken::new();
+        let opts = crate::attach::StageOpts {
+            source: Some("read".into()),
+            ..Default::default()
+        };
+        let staged = self.pump(store.stage(path, opts, &|_| {}), &cancel).await;
+        let fail = |text: String| {
+            (
+                tools::ToolOutput {
+                    text,
+                    is_error: true,
+                    detail: Some("image, not shown".into()),
+                    ..Default::default()
+                },
+                None,
+            )
+        };
+        let staged = match staged {
+            Ok(f) if f.kind == low_types::FileKind::Image => f,
+            Ok(_) => return fail(format!("{shown} could not be read as an image.")),
+            Err(why) => return fail(format!("{shown} cannot be shown: {why}")),
+        };
+        let file = low_types::FileBlock {
+            blob: staged.blob,
+            name: staged.name,
+            media_type: staged.media_type,
+            kind: staged.kind,
+            bytes: staged.bytes,
+            facts: staged.facts,
+            n: 0,
+            form: Default::default(),
+            part: None,
+            edge: None,
+        };
+        let got = self
+            .pump(crate::attach::image_for(&file, &limits, &store), &cancel)
+            .await;
+        let Some((media_type, data)) = got else {
+            return fail(format!("{shown} could not be read as an image."));
+        };
+        let size = match (file.facts.width, file.facts.height) {
+            (Some(w), Some(h)) => {
+                let (sw, sh) =
+                    low_attach::fit(w, h, limits.image_edge.max(1), &limits.image_tokens);
+                if (sw, sh) == (w, h) {
+                    format!(", {w}\u{d7}{h}")
+                } else {
+                    format!(", {w}\u{d7}{h}, shown at {sw}\u{d7}{sh}")
+                }
+            }
+            _ => String::new(),
+        };
+        use base64::Engine as _;
+        let data = base64::engine::general_purpose::STANDARD.encode(&data);
+        let out = tools::ToolOutput::ok(format!("{shown}: image ({bytes} bytes{size})."))
+            .with_detail("image");
+        (out, Some(ResultPart::Image { media_type, data }))
+    }
+
     /// `recall` of a file handle (plan-attachments 5.6): `#6.f1` reads the file's text
     /// (an image on a vision route comes back as the image, the second value), `#6.f1:p3-5`
     /// pages, slides or sheets, `#6.f1:120-140` lines. It reads the store, so it works after
@@ -5475,7 +5566,7 @@ impl Engine {
                     let (out, image) = self.recall_file(h).await;
                     if let Some(image) = image {
                         // An image on a vision route comes back as the image itself.
-                        let tokens = self.ctx.tokens_of(&out.text) + 1_500;
+                        let tokens = self.ctx.tokens_of(&out.text) + IMAGE_TOKENS;
                         finish(self, true, String::new(), out.detail.clone(), tokens, None);
                         return ContentBlock::ToolResult {
                             tool_use_id: call.id.clone(),
@@ -5670,10 +5761,26 @@ impl Engine {
             }
         }
         match result {
-            Ok(out) => {
+            Ok(mut out) => {
                 if let Some(t) = &out.todos {
                     self.todos = t.clone();
                     self.emit(Event::Todos { todos: t.clone() });
+                }
+                // `read` of an image file: the image itself where the model reads images.
+                if let Some(path) = out.image.take() {
+                    let image;
+                    (out, image) = self.read_image(&path).await;
+                    if let Some(image) = image {
+                        allowed_by_mode
+                            .store(by_mode.is_some(), std::sync::atomic::Ordering::Relaxed);
+                        let tokens = self.ctx.tokens_of(&out.text) + IMAGE_TOKENS;
+                        finish(self, true, String::new(), out.detail.clone(), tokens, None);
+                        return ContentBlock::ToolResult {
+                            tool_use_id: call.id.clone(),
+                            content: vec![ResultPart::Text { text: out.text }, image],
+                            is_error: false,
+                        };
+                    }
                 }
                 let admitted = self.ctx.admit(&call.name, &call.id, &out);
                 let spilled = admitted.spilled.as_ref().map(|p| p.display().to_string());
@@ -6057,7 +6164,8 @@ impl Engine {
         s.queued = false;
         s.started = Instant::now();
         let extras = Extras {
-            files: None,
+            // The session's store: an image a sub-agent reads is made smaller there once.
+            files: Some(self.files.clone()),
             models: self.extras.models.clone(),
             local_events: None,
             resume_kind: ResumeKind::Restart,
@@ -7453,6 +7561,35 @@ fn slim_for_summary(items: &[low_types::TranscriptItem]) -> Vec<Message> {
             m
         })
         .collect()
+}
+
+/// `req` for a model that reads no images: each image in a tool result becomes a line that
+/// says so. The transcript keeps the images, for a model that reads them.
+fn strip_result_images(req: &mut ChatRequest, model: &str) {
+    let is_image = |p: &ResultPart| matches!(p, ResultPart::Image { .. });
+    let has = req.messages.iter().flat_map(|m| &m.content).any(
+        |b| matches!(b, ContentBlock::ToolResult { content, .. } if content.iter().any(is_image)),
+    );
+    if !has {
+        return;
+    }
+    let line = format!("[An image was here; {model} does not read images.]");
+    let messages: Vec<Message> = req
+        .messages
+        .iter()
+        .map(|m| {
+            let mut m = m.clone();
+            for b in &mut m.content {
+                if let ContentBlock::ToolResult { content, .. } = b {
+                    for p in content.iter_mut().filter(|p| is_image(p)) {
+                        *p = ResultPart::Text { text: line.clone() };
+                    }
+                }
+            }
+            m
+        })
+        .collect();
+    req.messages = Arc::from(messages);
 }
 
 /// The line a file becomes in a summary request after a refusal for size:
