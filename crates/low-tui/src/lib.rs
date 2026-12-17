@@ -2014,6 +2014,40 @@ mod tests {
         assert_eq!(border.fg, tui.app.pal.warning().fg.unwrap());
     }
 
+    /// A grant that is more than a pattern says what it covers, and the line above it how
+    /// long it can last.
+    #[test]
+    fn the_approval_prompt_says_what_a_session_grant_covers() {
+        use low_types::ApprovalScope::{Once, Rule};
+        let why = "For this session at most: runs outside the sandbox";
+        let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        for (id, rule, words) in [
+            (
+                1,
+                "bash-outside(npm install*)",
+                "[a] Allow npm install outside the sandbox for this session",
+            ),
+            (
+                2,
+                "bash-exact(git push --force)",
+                "[a] Allow this command for this session",
+            ),
+            (
+                3,
+                "read(/srv/data/**)",
+                "[a] Allow reading /srv/data for this session",
+            ),
+        ] {
+            let mut tui = TuiSession::new(&snapshot(), options());
+            tui.apply(&approval(id, vec![Once, Rule], &[rule], Some(why)));
+            term.draw(|f| tui.draw(f)).unwrap();
+            let s = screen(&term);
+            assert!(s.contains(words), "{rule}: {s}");
+            assert!(s.contains(why), "{rule}: {s}");
+            assert!(s.contains("[y] once   [a] this pattern   [n] no"), "{s}");
+        }
+    }
+
     fn approval(
         id: u64,
         scopes: Vec<low_types::ApprovalScope>,

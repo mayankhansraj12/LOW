@@ -2700,7 +2700,15 @@ fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
                 } else {
                     r.rules.clone()
                 };
-                let scope = if offers.rule && !rules.is_empty() {
+                // A grant that is more than a pattern (leaving the sandbox, one exact
+                // command, a folder to read) says what it covers.
+                let grant = offers
+                    .rule
+                    .then(|| low_view::format::session_grant_line(&rules))
+                    .flatten();
+                let scope = if let Some(grant) = grant {
+                    format!("[a] {grant}")
+                } else if offers.rule && !rules.is_empty() {
                     format!("[a] allows {} for this session", rules.join(", "))
                 } else if offers.rule {
                     "[a] allows this for the session".to_string()
@@ -2712,6 +2720,13 @@ fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
                     })
                 };
                 lines.push(Line::from(""));
+                // How long a grant can last ("For this session at most: …"), when more
+                // than once is offered; with only once, `scope` is that line.
+                if let Some(why) = r.why.as_deref().filter(|w| !w.trim().is_empty())
+                    && (offers.rule || offers.tool)
+                {
+                    lines.push(Line::from(s(why.to_string(), pal.muted())));
+                }
                 lines.push(Line::from(s(scope, pal.muted())));
                 let mut keys = vec!["[y] once".to_string()];
                 if offers.rule {
