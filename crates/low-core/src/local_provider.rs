@@ -6,6 +6,12 @@
 //! future when an op arrives) never restarts it. A request whose server is stopped while it
 //! answers ends with "The model was stopped." and is not retried; the next request starts
 //! the model again.
+//!
+//! A server with more than one slot (`[agents] local`, [`crate::local::server_slots`]) runs
+//! the conversation and its sub-agents at once. Each request is pinned to a slot
+//! (llama-server's `id_slot`), so the conversation keeps slot 0 and its prompt cache
+//! while sub-agents read in the others ([`Slots`]), and the model may ask for several
+//! tools in one answer (`parallel_tool_calls`). With one slot the request is as before.
 
 use crate::local::{LocalSetupError, LocalTarget, STOPPED};
 use crate::local_hub::{LocalEvent, LocalHub, LocalState};
@@ -28,6 +34,8 @@ struct Client {
 
 pub struct LocalProvider {
     hub: Arc<LocalHub>,
+    /// Which slot of the server each conversation asks in.
+    slots: Arc<Mutex<Slots>>,
     /// The local model id (`granite-4.2-3b`).
     model: String,
     /// From config, before the server measured anything.
@@ -41,6 +49,7 @@ impl LocalProvider {
     pub fn new(hub: Arc<LocalHub>, model: &str, read_tps: Option<f32>, recurrent: bool) -> Self {
         Self {
             hub,
+            slots: Arc::default(),
             model: model.to_string(),
             read_tps,
             recurrent: Mutex::new(recurrent),
@@ -95,6 +104,78 @@ impl LocalProvider {
     }
 }
 
+/// The slot each request of a session's conversations asks in, on a server of several
+/// slots. The conversation (the requests that offer the `task` tool, or the first key
+/// seen) keeps slot 0. A sub-agent (another cache key: every engine has its own) gets a
+/// slot of its own from 1 up, kept while it runs: a free one first (never used, or its
+/// sub-agent ended with an answer that asked for no tool), else the one used longest ago.
+/// llama-server holds a request for a busy slot until that slot is free.
+#[derive(Debug, Default)]
+pub struct Slots {
+    conversation: Option<String>,
+    agents: Vec<Option<AgentSlot>>,
+    clock: u64,
+}
+
+#[derive(Debug)]
+struct AgentSlot {
+    key: String,
+    used: u64,
+    ended: bool,
+}
+
+impl Slots {
+    /// The slot for a request with cache key `key` on a server of `slots` slots; `None`
+    /// with one slot or no key (the request is sent without one). `conversation`: the
+    /// request offers the `task` tool.
+    pub fn pick(&mut self, slots: u32, key: Option<&str>, conversation: bool) -> Option<u32> {
+        let key = key.filter(|_| slots > 1)?;
+        self.clock += 1;
+        self.agents.resize_with(slots as usize - 1, || None);
+        if conversation || self.conversation.is_none() || self.conversation.as_deref() == Some(key)
+        {
+            self.conversation = Some(key.to_string());
+            for a in &mut self.agents {
+                if a.as_ref().is_some_and(|a| a.key == key) {
+                    *a = None;
+                }
+            }
+            return Some(0);
+        }
+        let i = match self
+            .agents
+            .iter()
+            .position(|a| a.as_ref().is_some_and(|a| a.key == key))
+        {
+            Some(i) => i,
+            None => self
+                .agents
+                .iter()
+                .position(|a| a.as_ref().is_none_or(|a| a.ended))
+                .or_else(|| {
+                    (0..self.agents.len())
+                        .min_by_key(|i| self.agents[*i].as_ref().map_or(0, |a| a.used))
+                })?,
+        };
+        self.agents[i] = Some(AgentSlot {
+            key: key.to_string(),
+            used: self.clock,
+            ended: false,
+        });
+        Some(i as u32 + 1)
+    }
+
+    /// The sub-agent of `key` answered without asking for a tool: it ended, and its slot is
+    /// free for the next one.
+    pub fn ended(&mut self, key: &str) {
+        for a in self.agents.iter_mut().flatten() {
+            if a.key == key {
+                a.ended = true;
+            }
+        }
+    }
+}
+
 fn stopped_error() -> ProviderError {
     ProviderError::Other(STOPPED.into())
 }
@@ -106,6 +187,8 @@ struct Watch {
     hub: Arc<LocalHub>,
     model: String,
     finished: bool,
+    /// A sub-agent's slot and cache key: freed when its answer asks for no tool.
+    agent: Option<(Arc<Mutex<Slots>>, String)>,
 }
 
 impl Watch {
@@ -137,7 +220,7 @@ impl Provider for LocalProvider {
 
     async fn stream(
         &self,
-        req: ChatRequest,
+        mut req: ChatRequest,
         cancel: CancellationToken,
     ) -> Result<EventStream, ProviderError> {
         let target = match self.hub.ensure(&self.model, &cancel).await {
@@ -147,6 +230,21 @@ impl Provider for LocalProvider {
             Err(e) => return Err(ProviderError::Other(e.to_string())),
         };
         let compat = self.client(&target);
+        let conversation = req.tools.iter().any(|t| t.name == "task");
+        let slot = self.slots.lock().unwrap().pick(
+            crate::local::server_slots(&self.model),
+            req.cache_key.as_deref(),
+            conversation,
+        );
+        let agent = match (slot, req.cache_key.clone()) {
+            (Some(n), key) => {
+                req.extra.insert("id_slot".into(), serde_json::json!(n));
+                req.extra
+                    .insert("parallel_tool_calls".into(), serde_json::json!(true));
+                key.filter(|_| n > 0).map(|k| (self.slots.clone(), k))
+            }
+            (None, _) => None,
+        };
         // Told when the model is stopped while it answers.
         let events = self.hub.subscribe();
         let inner = match compat.stream(req, cancel.clone()).await {
@@ -161,6 +259,7 @@ impl Provider for LocalProvider {
             hub: self.hub.clone(),
             model: self.model.clone(),
             finished: false,
+            agent,
         };
         // A stream broken by a stop says so, once, and is not retried.
         let mapped = futures_util::stream::unfold(watch, |mut w| async move {
@@ -187,7 +286,14 @@ impl Provider for LocalProvider {
             };
             let item = match next {
                 Some(Ok(ev)) => {
-                    w.finished = matches!(ev, StreamEvent::Finished { .. });
+                    if let StreamEvent::Finished { stop, .. } = &ev {
+                        w.finished = true;
+                        if *stop != low_types::StopReason::ToolUse
+                            && let Some((slots, key)) = &w.agent
+                        {
+                            slots.lock().unwrap().ended(key);
+                        }
+                    }
                     Ok(ev)
                 }
                 Some(Err(ProviderError::Cancelled)) => {
@@ -234,5 +340,50 @@ impl Provider for LocalProvider {
             strict_history: false,
             recurrent: *self.recurrent.lock().unwrap(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Slots;
+
+    #[test]
+    fn one_slot_or_no_key_pins_nothing() {
+        let mut s = Slots::default();
+        assert_eq!(s.pick(1, Some("a"), true), None);
+        assert_eq!(s.pick(1, Some("b"), false), None);
+        assert_eq!(s.pick(4, None, true), None);
+    }
+
+    #[test]
+    fn the_conversation_keeps_slot_zero_and_each_sub_agent_its_own() {
+        let mut s = Slots::default();
+        // The conversation asks first, offering `task`.
+        assert_eq!(s.pick(4, Some("parent"), true), Some(0));
+        // Three sub-agents at once: slots 1 to 3, each kept across its requests.
+        assert_eq!(s.pick(4, Some("a"), false), Some(1));
+        assert_eq!(s.pick(4, Some("b"), false), Some(2));
+        assert_eq!(s.pick(4, Some("c"), false), Some(3));
+        assert_eq!(s.pick(4, Some("b"), false), Some(2));
+        assert_eq!(s.pick(4, Some("a"), false), Some(1));
+        // The parent never moves, whatever its tools.
+        assert_eq!(s.pick(4, Some("parent"), false), Some(0));
+        // "b" ended: the next sub-agent takes its slot, not a running one's.
+        s.ended("b");
+        assert_eq!(s.pick(4, Some("d"), false), Some(2));
+        // None ended: the one used longest ago ("c").
+        assert_eq!(s.pick(4, Some("e"), false), Some(3));
+        // A new conversation key that offers `task` (a fork, a new session on the same
+        // provider) takes slot 0.
+        assert_eq!(s.pick(4, Some("parent-2"), true), Some(0));
+        assert_eq!(s.pick(4, Some("parent"), false), Some(1), "now a stranger");
+    }
+
+    #[test]
+    fn the_first_key_is_the_conversation_when_none_offers_task() {
+        let mut s = Slots::default();
+        assert_eq!(s.pick(3, Some("first"), false), Some(0));
+        assert_eq!(s.pick(3, Some("first"), false), Some(0));
+        assert_eq!(s.pick(3, Some("other"), false), Some(1));
     }
 }
