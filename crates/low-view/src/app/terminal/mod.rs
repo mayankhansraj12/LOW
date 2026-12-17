@@ -346,6 +346,7 @@ const ADVANCED: &[Group] = &[
             "agents.enabled",
             "agents.local",
             "agents.parallel",
+            "agents.local_parallel",
             "agents.max_steps",
             "agents.timeout_secs",
             "agents.max_tokens",
@@ -456,6 +457,10 @@ pub struct TerminalState {
     /// The system the rows are for: the shell's rows and the sandbox's Windows line show on
     /// Windows only (plan-windows-shell). This one, unless a test says another.
     pub os: settings::Os,
+    /// The local model loaded now and how many sub-agents its server runs beside the
+    /// conversation (`low_core::local::agents_now`), for "On this computer"; `None` when
+    /// none is loaded in this process.
+    pub local_agents: Option<(String, u32)>,
 }
 
 impl TerminalState {

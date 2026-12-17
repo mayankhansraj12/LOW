@@ -680,6 +680,11 @@ words! { NEW:
     LIMITS = "Limits";
     MEMORY_HERE = "Memory files in this folder";
     SUB_AGENTS = "Sub-agents";
+    // "On this computer" (`agents.local_parallel`): sub-agents at once on a local model.
+    AGENTS_HERE_OFF = "Off for local models";
+    AGENTS_HERE_UNKNOWN = "Chosen when a local model is loaded";
+    AGENTS_HERE_ONE = "One at a time on this computer";
+    AGENTS_HERE_UP_TO = "Up to {n} at once with {model}";
     LOOK = "Look";
     REVIEW = "Review";
     DRAWING = "Drawing";

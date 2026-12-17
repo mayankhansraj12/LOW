@@ -451,6 +451,35 @@ pub const CACHE_HELP: &str = "How long the provider keeps the instructions and t
 pub const NARRATE_HELP: &str = "After five steps in a row with nothing said, LOW asks the \
      model to say in a few words what it is doing.";
 
+/// The line under "On this computer" (`agents.local_parallel`).
+pub const LOCAL_AGENTS_HELP: &str = "How many sub-agents work at the same time on a local \
+     model. It comes from this computer's memory and cores and the model's size, at most 24, \
+     and is set when the model loads.";
+
+/// What "On this computer" (`agents.local_parallel`) shows: how many sub-agents work at
+/// once on a local model, from `config` (`[agents] enabled` and `local`) and `now`, the
+/// local model loaded now and how many sub-agents its server runs beside the conversation
+/// (`low_core::local::agents_now`): "Up to 3 at once with qwen3-8b".
+pub fn local_agents_words(config: &Value, now: Option<(&str, u32)>) -> String {
+    let flag = |k: &str, default: bool| {
+        config
+            .pointer(&format!("/agents/{k}"))
+            .and_then(Value::as_bool)
+            .unwrap_or(default)
+    };
+    if !(flag("enabled", true) && flag("local", false)) {
+        return words::AGENTS_HERE_OFF.into();
+    }
+    match now {
+        None => words::AGENTS_HERE_UNKNOWN.into(),
+        Some((_, 0 | 1)) => words::AGENTS_HERE_ONE.into(),
+        Some((model, n)) => words::fill(
+            words::AGENTS_HERE_UP_TO,
+            &[("n", &n.to_string()), ("model", model)],
+        ),
+    }
+}
+
 pub const UPDATES_HELP: &str = "LOW asks its releases page only when you click.";
 
 /// The line under "Let cloud models search the web".
@@ -1522,6 +1551,21 @@ pub static ROWS: &[Row] = &[
         "Setup",
         Control::Actions,
         Store::None,
+    ),
+    // Sub-agents at once on a local model: shown, never typed (the rest of the group is
+    // the terminal's rows, `terminal::ROWS_TERMINAL`).
+    in_group(
+        with_detail(
+            row(
+                "agents.local_parallel",
+                S::Advanced,
+                "On this computer",
+                Control::Fact,
+                Store::None,
+            ),
+            LOCAL_AGENTS_HELP,
+        ),
+        words::SUB_AGENTS,
     ),
     // About
     row(

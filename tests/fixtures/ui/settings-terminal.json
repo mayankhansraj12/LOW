@@ -422,6 +422,7 @@
             "agents.enabled",
             "agents.local",
             "agents.parallel",
+            "agents.local_parallel",
             "agents.max_steps",
             "agents.timeout_secs",
             "agents.max_tokens",
@@ -547,6 +548,10 @@
     },
     "agents.local": {
       "applies": "next_context",
+      "shows": "all"
+    },
+    "agents.local_parallel": {
+      "applies": "new_sessions",
       "shows": "all"
     },
     "agents.max_steps": {
@@ -1196,12 +1201,12 @@
       "applies": "now",
       "control": {
         "kind": "number",
-        "max": 8,
+        "max": 24,
         "min": 1,
         "unit": ""
       },
-      "default": 4,
-      "detail": "How many sub-agents run at the same time on a cloud model. A local model runs one at a time.",
+      "default": 8,
+      "detail": "How many sub-agents work at the same time on a cloud model, 1 to 24. LOW slows down when the provider limits requests.",
       "id": "agents.parallel",
       "key": "agents.parallel",
       "label": "Run at once",
@@ -1215,7 +1220,7 @@
         "min": 1,
         "unit": ""
       },
-      "default": 25,
+      "default": 40,
       "id": "agents.max_steps",
       "key": "agents.max_steps",
       "label": "Most steps",
@@ -1258,7 +1263,7 @@
         "min": 0,
         "unit": "tokens"
       },
-      "default": 1000000,
+      "default": 3000000,
       "detail": "Over all the sub-agents one message starts.",
       "id": "agents.turn_max_tokens",
       "key": "agents.turn_max_tokens",
@@ -1451,6 +1456,10 @@
     "ADDRESS_HOLDS_NO_TOKEN": "The address is a page on this computer that forwards to OpenAI. It holds no token.",
     "ADD_A_MODEL": "Add a model…",
     "ADD_A_RULE": "Add a rule…",
+    "AGENTS_HERE_OFF": "Off for local models",
+    "AGENTS_HERE_ONE": "One at a time on this computer",
+    "AGENTS_HERE_UNKNOWN": "Chosen when a local model is loaded",
+    "AGENTS_HERE_UP_TO": "Up to {n} at once with {model}",
     "ALL": "All",
     "ALLOW_EVERYTHING": "Allow everything",
     "ALL_KINDS": "All kinds",

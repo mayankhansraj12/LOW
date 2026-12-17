@@ -23,6 +23,7 @@ heading Sub-agents
 toggle Let the model start sub-agents
 toggle Also for local models
 text-field Run at once
+text On this computer
 text-field Most steps
 text-field Time limit
 text-field Most input tokens

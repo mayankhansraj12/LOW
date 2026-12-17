@@ -1115,6 +1115,17 @@
       "control": {
         "kind": "fact"
       },
+      "detail": "How many sub-agents work at the same time on a local model. It comes from this computer's memory and cores and the model's size, at most 24, and is set when the model loads.",
+      "group": "Sub-agents",
+      "id": "agents.local_parallel",
+      "label": "On this computer",
+      "section": "advanced",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "fact"
+      },
       "id": "about.version",
       "label": "Version",
       "section": "about",

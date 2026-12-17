@@ -99,6 +99,19 @@ pub(crate) fn items(m: &AppModel, t: &TerminalState) -> Vec<Item> {
                 },
                 ..Item::default()
             }]),
+            "agents.local_parallel" => {
+                let row = super::row(slot)?;
+                Some(vec![Item {
+                    id: slot.into(),
+                    kind: Kind::Fact,
+                    label: row.label.into(),
+                    value: crate::app::settings::local_agents_words(
+                        &s.config,
+                        t.local_agents.as_ref().map(|(m, n)| (m.as_str(), *n)),
+                    ),
+                    ..Item::default()
+                }])
+            }
             "agents.tools" => {
                 let row = super::row(slot)?;
                 let mut out = vec![Item {
