@@ -1992,6 +1992,23 @@ const EXEC_READS: &[&str] = &[
     "mdls",
 ];
 
+/// A program word that can be taken for the tool it names: a bare name, found where the
+/// shell finds programs, or a path in a system folder (`/usr/bin/git`). `./node`,
+/// `/tmp/x/cat` and `node_modules/.bin/tsc` run whatever file is there, so none of them is
+/// read-only by its name.
+fn system_program(word: &str) -> bool {
+    if word.contains('\\') {
+        return false;
+    }
+    match word.rsplit_once('/') {
+        None => true,
+        Some((dir, _)) => matches!(
+            dir,
+            "/bin" | "/usr/bin" | "/sbin" | "/usr/sbin" | "/usr/local/bin" | "/opt/homebrew/bin"
+        ),
+    }
+}
+
 /// Programs that stay read-only behind `xargs`, whatever arguments its input adds: none of
 /// their options writes or runs anything (`find`'s `-delete`, `sed -i`, `sort -o` do).
 const XARGS_READS: &[&str] = &[
@@ -2023,11 +2040,11 @@ fn find_deletes(args: &[&str]) -> bool {
     args.iter().enumerate().any(|(k, a)| match *a {
         "-delete" => true,
         "-exec" | "-execdir" | "-ok" | "-okdir" => args.get(k + 1).is_none_or(|p| {
-            let p = Path::new(p)
+            let name = Path::new(p)
                 .file_name()
                 .and_then(|s| s.to_str())
                 .unwrap_or(p);
-            !EXEC_READS.contains(&p)
+            !EXEC_READS.contains(&name) || !system_program(p)
         }),
         _ => false,
     })
@@ -2512,7 +2529,11 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         let env = w
             .first()
             .is_some_and(|h| Path::new(h).file_name().and_then(|s| s.to_str()) == Some("env"));
-        seg.read_only = env && read_only && !steering && w[1..].iter().all(|a| !a.starts_with('-'));
+        seg.read_only = env
+            && system_program(&w[0])
+            && read_only
+            && !steering
+            && w[1..].iter().all(|a| !a.starts_with('-'));
         seg.neutral = neutral;
         if !seg.free() {
             seg.rule = rule_for(&seg.text, false);
@@ -2721,6 +2742,7 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
     read_only &= !inline
         && !steering
         && !opaque
+        && system_program(head)
         && (!fed || XARGS_READS.contains(&prog))
         && if prog == "find" {
             !args

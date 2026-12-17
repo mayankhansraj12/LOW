@@ -111,6 +111,12 @@ ffprobe -v error -show_format clip.mp4	-	no	yes	-
 ffprobe -f lavfi -i 'sine,ametadata=mode=print:file=/tmp/ffpwn'	-	no	no	*
 ffprobe async:rtmp:host/x	-	no	no	*
 node --version	-	no	yes	-
+/usr/bin/git status && /bin/cat x	-	no	yes	-
+/tmp/evil/cat x	-	no	no	*
+./node --version	-	no	no	*
+node_modules/.bin/tsc -v	-	no	no	*
+./env	-	no	no	*
+find ~ -exec ./cat {} +	erases / or your home folder	yes	no	*
 python3 -V	-	no	yes	-
 cargo --version && rustc -V	-	no	yes	-
 go version	-	no	yes	-
