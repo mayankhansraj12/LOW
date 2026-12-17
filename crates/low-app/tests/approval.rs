@@ -157,6 +157,8 @@ struct Session {
     cards: Vec<CardAction>,
     /// The sub-agents the card asked to show in the Agents tab.
     shown: Vec<String>,
+    /// The files a link in a plan asked to open.
+    opened: Vec<String>,
 }
 
 fn draw(ui: &mut egui::Ui, s: &mut Session) {
@@ -167,6 +169,7 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
         dock,
         cards,
         shown,
+        opened,
     } = s;
     egui::Panel::bottom("dock").show(ui, |ui| {
         let props = ComposerProps::new(state);
@@ -188,6 +191,7 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
             CardAction::Answered(id) => answered.push(id),
             CardAction::Step { forward } => state.step_pending(forward),
             CardAction::ShowAgent(call) => shown.push(call),
+            CardAction::OpenFile(path) => opened.push(path),
         }
     }
     for id in answered {
@@ -206,6 +210,7 @@ fn harness_with(width: f32) -> Harness<'static, Session> {
         dock: Vec::new(),
         cards: Vec::new(),
         shown: Vec::new(),
+        opened: Vec::new(),
     };
     Harness::builder()
         .with_size(vec2(width, 900.0))
@@ -855,6 +860,48 @@ fn a_session_grant_says_what_it_covers() {
         );
         decided(&mut h, id, true);
     }
+}
+
+/// A `path:line` chip or a file link in a plan opens the file, as in the transcript.
+#[test]
+fn a_link_in_a_plan_opens_its_file() {
+    let mut h = harness();
+    h.run();
+    let mut r = plan(1);
+    r.preview = Some(
+        "## The plan\n\n- Fix the scan in src/lexer.rs:40\n\n[the lexer's test](tests/lexer.rs)"
+            .into(),
+    );
+    arrive(&mut h, r);
+    h.get_by_role_and_label(Role::Link, "src/lexer.rs:40, reference")
+        .click();
+    h.run();
+    assert_eq!(h.state().opened, ["src/lexer.rs"]);
+    assert!(h.state().sink.take().is_empty(), "the plan still waits");
+    // The link is in the text's label: a click on it.
+    let at = h
+        .query_all_by_role(Role::Label)
+        .find(|n| {
+            let a = n.accesskit_node();
+            a.label()
+                .or(a.value())
+                .is_some_and(|l| l.contains("the lexer's test"))
+        })
+        .expect("the link's text")
+        .rect()
+        .center();
+    h.hover_at(at);
+    h.run();
+    h.drag_at(at);
+    h.run();
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.run();
+    assert_eq!(h.state().opened, ["src/lexer.rs", "tests/lexer.rs"]);
 }
 
 /// A sub-agent's approval, relayed: its `call` is the `task` call the sub-agent runs in.

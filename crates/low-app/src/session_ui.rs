@@ -1745,6 +1745,7 @@ impl SessionUi {
                 CardAction::Answered(id) => self.answered(id),
                 CardAction::Step { forward } => self.state.step_pending(forward),
                 CardAction::ShowAgent(call) => self.show_agent(ui.ctx(), call),
+                CardAction::OpenFile(path) => self.act(ui.ctx(), Action::OpenFile(path)),
             }
         }
         if let Some(a) = problem {
