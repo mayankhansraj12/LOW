@@ -20,18 +20,50 @@ pub fn wrap(
     first: Vec<Span<'static>>,
     rest: Vec<Span<'static>>,
 ) -> Vec<Line<'static>> {
+    wrap_marked(segs, width, first, rest, &mut |_| {})
+}
+
+/// Where a piece of an input segment landed in [`wrap_marked`]'s lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Piece {
+    /// The segment's index in the input.
+    seg: usize,
+    line: usize,
+    /// The first column and the width, prefix included.
+    col: usize,
+    width: usize,
+}
+
+/// [`wrap`], telling `mark` where each piece of each segment went.
+fn wrap_marked(
+    segs: Vec<Span<'static>>,
+    width: usize,
+    first: Vec<Span<'static>>,
+    rest: Vec<Span<'static>>,
+    mark: &mut dyn FnMut(Piece),
+) -> Vec<Line<'static>> {
     let prefix_w = |p: &[Span<'static>]| p.iter().map(|s| s.content.width()).sum::<usize>();
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut cur: Vec<Span<'static>> = first.clone();
     let mut w = prefix_w(&first);
     let rest_w = prefix_w(&rest);
     let width = width.max(rest_w + 8);
-    let mut pending_space: Option<Style> = None;
+    let mut pending_space: Option<(Style, usize)> = None;
     let push_line = |lines: &mut Vec<Line<'static>>, cur: &mut Vec<Span<'static>>| {
         lines.push(Line::from(std::mem::take(cur)));
     };
-    for seg in segs {
+    for (si, seg) in segs.into_iter().enumerate() {
         let style = seg.style;
+        let mut put = |line: usize, col: usize, width: usize| {
+            if width > 0 {
+                mark(Piece {
+                    seg: si,
+                    line,
+                    col,
+                    width,
+                })
+            }
+        };
         let text = untab(seg.content.into_owned());
         for (li, logical) in text.split('\n').enumerate() {
             if li > 0 {
@@ -51,33 +83,41 @@ pub fn wrap(
                     w = rest_w;
                     pending_space = None;
                 }
-                if let Some(ps) = pending_space.take() {
+                if let Some((ps, from)) = pending_space.take() {
                     cur.push(Span::styled(" ", ps));
+                    if from == si {
+                        put(lines.len(), w, 1);
+                    }
                     w += 1;
                 }
                 if ww > width.saturating_sub(rest_w) {
                     // Hard-split very long words.
                     let mut chunk = String::new();
+                    let mut start = w;
                     for ch in trimmed.chars() {
                         let cw = ch.width().unwrap_or(0);
                         if w + cw > width {
                             cur.push(Span::styled(std::mem::take(&mut chunk), style));
+                            put(lines.len(), start, w - start);
                             push_line(&mut lines, &mut cur);
                             cur = rest.clone();
                             w = rest_w;
+                            start = w;
                         }
                         chunk.push(ch);
                         w += cw;
                     }
                     if !chunk.is_empty() {
                         cur.push(Span::styled(chunk, style));
+                        put(lines.len(), start, w - start);
                     }
                 } else if !trimmed.is_empty() {
                     cur.push(Span::styled(trimmed.to_string(), style));
+                    put(lines.len(), w, ww);
                     w += ww;
                 }
                 if has_space {
-                    pending_space = Some(style);
+                    pending_space = Some((style, si));
                 }
             }
         }
@@ -102,6 +142,37 @@ fn untab(text: String) -> String {
 }
 
 fn md_lines(blocks: &[MdBlock], width: usize, pal: &Palette) -> Vec<Line<'static>> {
+    md_lines_marked(blocks, width, pal, &mut Vec::new())
+}
+
+/// A link in an answer's lines: its line, its columns there (one piece of it; a link that
+/// wraps has a spot on each line) and where it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkSpot {
+    pub line: usize,
+    pub cols: std::ops::Range<usize>,
+    pub href: String,
+}
+
+/// Where a span of an answer goes when clicked: a link's target, or a `path:line`
+/// reference's `low:file:` href.
+fn span_href(sp: &low_view::markdown::Span) -> Option<String> {
+    use low_view::markdown::RefKind;
+    sp.href.clone().or_else(|| {
+        sp.reference
+            .as_ref()
+            .filter(|r| r.kind == RefKind::Path)
+            .map(|r| r.href())
+    })
+}
+
+/// [`md_lines`], with each link's place in them added to `links`.
+fn md_lines_marked(
+    blocks: &[MdBlock],
+    width: usize,
+    pal: &Palette,
+    links: &mut Vec<LinkSpot>,
+) -> Vec<Line<'static>> {
     let mut out = Vec::new();
     let mut first_block = true;
     let mut prev_item = false;
@@ -141,6 +212,20 @@ fn md_lines(blocks: &[MdBlock], width: usize, pal: &Palette) -> Vec<Line<'static
                 })
                 .collect()
         };
+        let hrefs: Vec<Option<String>> = b.spans.iter().map(span_href).collect();
+        let at = out.len();
+        // Prose blocks wrap with their links marked.
+        let mut wrap = |segs, width, first, rest| {
+            wrap_marked(segs, width, first, rest, &mut |p| {
+                if let Some(Some(href)) = hrefs.get(p.seg) {
+                    links.push(LinkSpot {
+                        line: at + p.line,
+                        cols: p.col..p.col + p.width,
+                        href: href.clone(),
+                    });
+                }
+            })
+        };
         match &b.kind {
             BlockKind::Paragraph => out.extend(wrap(
                 spans(b, pal.text()),
@@ -160,7 +245,7 @@ fn md_lines(blocks: &[MdBlock], width: usize, pal: &Palette) -> Vec<Line<'static
                 }
                 for sp in &b.spans {
                     let gutter = s("  ▏ ", pal.border());
-                    out.extend(wrap(
+                    out.extend(crate::render::wrap(
                         vec![s(sp.text.clone(), pal.code())],
                         width,
                         vec![gutter.clone()],
@@ -1033,6 +1118,31 @@ pub struct RenderCache {
     cells: Vec<Option<Wrapped>>,
     /// `starts[i]`: the first line of cell `i`; the last entry is the total.
     starts: Vec<usize>,
+}
+
+/// The link at column `col` of transcript line `line`, as last drawn: where it goes (a URL,
+/// or a `low:file:` href for a link to a local file and for a `path:line` reference). Only
+/// answers have links. The answer is laid out again to find them, only on a click.
+pub fn link_at(app: &App, line: usize, col: usize) -> Option<String> {
+    if line >= app.cache.total() {
+        return None;
+    }
+    let (ci, li) = app.cache.locate(line);
+    let wrapped = app.cache.cells.get(ci)?.as_ref()?;
+    let cell = app.state.cells.get(ci)?;
+    let mut links = Vec::new();
+    let md = md_lines_marked(cell.md(), wrapped.width as usize, &app.pal, &mut links);
+    if links.is_empty() {
+        return None;
+    }
+    // Where the answer's lines start among the cell's (after a step's head, a blank line).
+    let start = (0..=wrapped.lines.len().checked_sub(md.len())?)
+        .find(|&k| wrapped.lines[k..k + md.len()] == md[..])?;
+    let li = li.checked_sub(start)?;
+    links
+        .into_iter()
+        .find(|l| l.line == li && l.cols.contains(&col))
+        .map(|l| l.href)
 }
 
 impl RenderCache {

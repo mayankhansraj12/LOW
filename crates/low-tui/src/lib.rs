@@ -158,6 +158,55 @@ pub struct TuiSession {
     /// The settings area closed while an update downloads or waits for a restart: its
     /// job's events still reach it, and it hands the update to the area opened next.
     kept: Option<Box<Screen>>,
+    /// Opens what a click on a link names ([`TuiSession::set_link_opener`]).
+    opener: LinkOpener,
+}
+
+/// What a click on a link in an answer opens, outside LOW.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// A local file or folder, by its full path: with the system's default application for
+    /// it, a folder in the file manager ([`low_core::open::open_path`]).
+    File(PathBuf),
+    /// A web or mail address, in the browser ([`low_core::open::open_url`]).
+    Url(String),
+}
+
+/// Opens a [`LinkTarget`]; `Err` is what went wrong, in words.
+pub type LinkOpener = std::sync::Arc<dyn Fn(&LinkTarget) -> Result<(), String> + Send + Sync>;
+
+/// The system's own opener for links.
+fn system_opener() -> LinkOpener {
+    std::sync::Arc::new(|t: &LinkTarget| match t {
+        LinkTarget::File(p) => low_core::open::open_path(p),
+        LinkTarget::Url(u) => low_core::open::open_url(u),
+    })
+}
+
+/// What a click on a link to `href` opens, for a session in `cwd` with `home` as the home
+/// folder: a local file (a `low:file:` href) found in `cwd` or under `~` and there; an
+/// `http:`, `https:` or `mailto:` address. `Ok(None)`: nothing (`low:#6.3`, another
+/// scheme). `Err`: the note when the file is not there.
+pub fn link_target(
+    href: &str,
+    cwd: &std::path::Path,
+    home: Option<&std::path::Path>,
+) -> Result<Option<LinkTarget>, String> {
+    if let Some(f) = low_view::markdown::file_of_href(href) {
+        let full = low_core::open::resolve(cwd, home, &f.path);
+        if !full.exists() {
+            return Err(format!(
+                "Could not open {}: it is not there any more",
+                f.path
+            ));
+        }
+        return Ok(Some(LinkTarget::File(full)));
+    }
+    let lower = href.to_ascii_lowercase();
+    let web = ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|p| lower.starts_with(p));
+    Ok(web.then(|| LinkTarget::Url(href.to_string())))
 }
 
 impl TuiSession {
@@ -167,7 +216,11 @@ impl TuiSession {
         for item in &snapshot.items {
             app.known.note(item);
         }
-        Self { app, kept: None }
+        Self {
+            app,
+            kept: None,
+            opener: system_opener(),
+        }
     }
 
     /// The interface for a session whose state another view already holds, so it can take
@@ -178,6 +231,44 @@ impl TuiSession {
         Self {
             app: app::App::with_state(state, pal, &opts),
             kept: None,
+            opener: system_opener(),
+        }
+    }
+
+    /// Open links with `opener` instead of the system's (tests).
+    pub fn set_link_opener(&mut self, opener: LinkOpener) {
+        self.opener = opener;
+    }
+
+    /// The link under the terminal cell at `column`, `row` in the transcript, as last
+    /// drawn: where it goes ([`render::link_at`]).
+    pub fn link_at(&self, column: u16, row: u16) -> Option<String> {
+        let view = self.app.view_info;
+        let at = ratatui::layout::Position::new(column, row);
+        if !view.area.contains(at) {
+            return None;
+        }
+        let line = view.top + usize::from(row - view.area.y);
+        render::link_at(&self.app, line, usize::from(column - view.area.x))
+    }
+
+    /// Open what a click on a link to `href` names ([`link_target`]); a note says why not.
+    fn open_link(&mut self, href: &str) {
+        let cwd = PathBuf::from(&self.app.state.session.cwd);
+        let home = std::env::home_dir();
+        let said = match link_target(href, &cwd, home.as_deref()) {
+            Ok(Some(t)) => (self.opener)(&t).err().map(|e| {
+                let what = match &t {
+                    LinkTarget::File(p) => p.display().to_string(),
+                    LinkTarget::Url(u) => u.clone(),
+                };
+                format!("Could not open {what}: {e}")
+            }),
+            Ok(None) => None,
+            Err(text) => Some(text),
+        };
+        if let Some(text) = said {
+            self.app.state.note(low_types::Level::Warn, text);
         }
     }
 
@@ -472,7 +563,8 @@ impl TuiSession {
 
     /// A mouse report (with [`mouse::EnableMouse`] on: buttons and the wheel, SGR
     /// coordinates). The wheel scrolls the transcript ([`TuiSession::on_scroll`]); a click
-    /// on the "lines below" label follows the end again. `ops` gets what acts on the
+    /// on the "lines below" label follows the end again, and one on a link in an answer
+    /// opens it (a file with its default application, a web address in the browser). `ops` gets what acts on the
     /// engine (nothing yet).
     pub fn on_mouse(&mut self, event: MouseEvent, ops: &dyn OpSender) {
         self.on_mouse_inner(event, ops);
@@ -547,10 +639,13 @@ impl TuiSession {
                     }
                 }
             }
+            // The "lines below" label follows the end again; a link opens.
             MouseEventKind::Down(MouseButton::Left) => {
                 let at = ratatui::layout::Position::new(event.column, event.row);
                 if self.app.below_label.is_some_and(|r| r.contains(at)) {
                     self.app.follow();
+                } else if let Some(href) = self.link_at(event.column, event.row) {
+                    self.open_link(&href);
                 }
             }
             _ => {}
