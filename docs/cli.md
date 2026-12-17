@@ -468,8 +468,12 @@ apps:
 - the shell commands run in, with its version and path (`shell: Git Bash 2.47.1 ·
   C:\Program Files\Git\bin\bash.exe`), and a line when the shell `[shell] windows`
   chose was not found;
-- the OS sandbox, checked again every time, with each failing probe and what to do, and
-  how the attached-file readers are held (`readers: …`);
+- how the attached-file readers are held (`readers: …`);
+- the OS sandbox: first whether commands run inside it now (`sandbox: on · commands run
+  inside seatbelt · network off`, `sandbox: off · commands run unsandboxed …`, `sandbox:
+  unavailable · …`, or that commands are refused because the check failed), then what
+  its check found (`check: …`), which runs every time, as if it were on when it is off,
+  with each failing probe and what to do ([sandbox.md](sandbox.md));
 - the usage history: its folder, size and requests, and problems in your `[[prices]]`;
 - the last requests that read less from the provider's cache than expected, for no
   reason LOW knows of;
