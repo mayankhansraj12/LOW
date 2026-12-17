@@ -235,6 +235,12 @@ are laid out.
   a few lines, with "Show all 84 lines".
 - **Answers.** The menu: Copy reply, Copy reference, Quote in reply, Fork from here, Copy
   link. The end of a turn has a Copy reply button and, on the latest turn, its totals.
+- **Links in answers.** A web address opens in the browser. A link to a file (a path
+  relative to the session's folder, an absolute path, `~/…` or a `file:` URL) and a
+  `path:line` chip open the file with the system's default application for it, never the
+  browser; a file the session changed opens in Review instead. A folder opens in the file
+  manager, and a file no application opens is shown there. A file that is gone says so:
+  "Could not open out/clip.mp4: it is not there any more".
 - **Reasoning** reads "Thinking · 96 words" while it streams and "Thought 14 s" after.
   **Show reasoning** (Ctrl+T, or `/thinking`) decides whether it starts open.
 - **Tool steps.** A tool call is a row: what it did, its argument, and details such as

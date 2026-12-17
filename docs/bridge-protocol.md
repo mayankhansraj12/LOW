@@ -1348,7 +1348,7 @@ and `spans`, a list of `Span`:
 | `t` | string | The text. |
 | `s` | int, left out when 0 | Style bits: 1 bold, 2 italic, 4 code, 8 link, 16 strikethrough, 32 reference (a `path:line` or `#6.3` in prose, drawn as a chip; `href` is `low:#6.3` or `low:file:src/x.rs:40`). |
 | `c` | string? | Syntax class in highlighted code: `keyword`, `string`, `comment`, `number`, `type`, `func`, `punct`. The app maps classes to theme colours. |
-| `href` | string? | Link target. |
+| `href` | string? | Link target: a URL as written (`https:`, `mailto:`, …), or, for a link to a local file (a relative or absolute path, `~/…`, a `file:` URL of this machine), the file's reference `low:file:<path>[:<line>[-<end>]]`. The path is decoded from the link once and percent-encoded as UTF-8, every byte but ASCII letters, digits, `-`, `.`, `_`, `~` and `/` as `%XX` (so a `:` in it is `%3A`); the line comes from `#L12`, `#L12-L20`, `:12` or `:12-20` in the link. A relative path is in the session's folder. |
 
 The host classes code blocks of up to 400 lines in a known language (`low_view::highlight`);
 the app colours a block only once it is complete and not in low-memory mode. Every such

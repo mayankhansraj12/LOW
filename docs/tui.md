@@ -389,6 +389,12 @@ LOW turns mouse reporting on when it starts, so the wheel scrolls the chat:
 
 - The wheel scrolls the chat, 3 lines a notch. A click on the "lines below" label follows
   the end again, and a click picks a row of the command menu.
+- A click on a link in an answer opens it. A link to a file (a path relative to the
+  session's folder, an absolute path, `~/…` or a `file:` URL) and a `path:line` reference
+  open the file with the system's default application for it; a folder opens in the file
+  manager, and a file no application opens is shown there. An `http:`, `https:` or
+  `mailto:` address opens in the browser. A file that is gone is said in a note. With
+  reporting off, links are only underlined.
 - To select text while reporting is on, hold the terminal's bypass modifier. It is Shift
   in most terminals and Option in iTerm2 ([table below](#selecting-text-and-the-wheel-in-your-terminal)).
 - `/mouse` switches reporting off and on for the run; `/mouse off` and `/mouse on` set it.
