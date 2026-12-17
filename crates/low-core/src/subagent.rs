@@ -124,6 +124,16 @@ pub fn parallel_for(cfg: &Config, model: &ModelRef, kind: ProviderKind) -> u32 {
     cfg.agents.parallel()
 }
 
+/// Whether a sub-agent on `model` (of `kind`) reads its prompt into the conversation's own
+/// cache: on a local server, unless it is LOW's own with a slot for each sub-agent
+/// ([`crate::local::server_slots`]).
+pub fn shares_cache(model: &ModelRef, kind: ProviderKind) -> bool {
+    kind.is_local()
+        && !(kind == ProviderKind::LlamaServer
+            && model.provider == "local"
+            && crate::local::server_slots(&model.model) > 1)
+}
+
 /// Whether `url`'s host is this computer or a private network: loopback (`localhost`,
 /// 127/8, `::1`), 10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local, or a
 /// `.local` name. A URL without a scheme is read as `http://`.
@@ -878,6 +888,19 @@ mod tests {
         }
         let cfg = with_provider("chatgpt", "chatgpt", None, Some(6));
         assert_eq!(parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses), 6);
+    }
+
+    #[test]
+    fn only_a_server_without_slots_of_their_own_shares_the_conversations_cache() {
+        let claude = ModelRef::new("anthropic", "claude");
+        assert!(!shares_cache(&claude, ProviderKind::Anthropic));
+        let ollama = ModelRef::new("ollama", "qwen");
+        assert!(shares_cache(&ollama, ProviderKind::Ollama));
+        let local = ModelRef::new("local", "shares-cache-qwen");
+        assert!(shares_cache(&local, ProviderKind::LlamaServer));
+        crate::local::note_slots("shares-cache-qwen", 3);
+        assert!(!shares_cache(&local, ProviderKind::LlamaServer));
+        crate::local::forget_slots("shares-cache-qwen");
     }
 
     #[test]

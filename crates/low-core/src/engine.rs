@@ -6133,7 +6133,10 @@ impl Engine {
         self.live = None;
         stats.tool_ms += started.elapsed().as_millis() as u64;
         let ran = b.subs.iter().any(|s| s.log.is_some());
-        if ran && self.cfg.kind.is_local() && !self.shutdown {
+        if ran
+            && crate::subagent::shares_cache(&self.cfg.model_ref, self.cfg.kind)
+            && !self.shutdown
+        {
             let secs = self.ctx.meter().full_reread_secs;
             let cost = if secs.is_finite() && secs > 0.0 {
                 format!(" (about {})", duration_words(secs))
