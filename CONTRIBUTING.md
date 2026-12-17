@@ -72,6 +72,17 @@ cargo build -p low && LOW_HOST_BIN="$PWD/target/debug/low" scripts/swift.sh test
 
 Run the tests for what you changed, not the whole suite each time; CI runs everything on
 Linux, macOS and Windows (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
+Tests run in the background: nothing appears on the screen, nothing takes focus, and no
+other app is launched. The desktop app's tests draw with `egui_kittest`, without a window.
+The Mac app's UI tests host their views in windows that are never ordered in
+(`TestWindow`, in `apps/macos/Tests/LowUITests/OffScreen.swift`), and the test process
+never becomes an active app. `LOW_UI_TESTS=1` opts into windows on screen: the Swift UI
+tests then order their windows in, a test with the `.shownWindow` trait runs, and
+`scripts/smoke-mac.sh` and `scripts/smoke-app.sh` run the app's self-test, which opens its
+window. CI sets it; a local run does not need it. Files and links open through a recording
+opener in tests (`AppEnvironment.testing()` in Swift, `SessionUi::set_opener` in the
+desktop app), never the system's.
 [docs/architecture.md](docs/architecture.md#tests) says how each layer is tested.
 
 ## Before opening a pull request

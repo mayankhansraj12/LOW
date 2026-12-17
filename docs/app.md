@@ -931,7 +931,8 @@ checked against their SHA-256, and NSIS from Chocolatey when the runner lacks it
 that fails to make an installer never stops the release. The macOS archives are built with
 `MACOSX_DEPLOYMENT_TARGET=11.0`, and the Linux ones on Ubuntu 22.04 to keep the glibc
 requirement low. `scripts/smoke-app.sh` checks built programs: `low-app --version`, `low
-app --dry-run`, and `low-app --self-test` (under `xvfb-run` on Linux without a display).
+app --dry-run`, and `low-app --self-test` (under `xvfb-run` on Linux without a display;
+on a screen only with `LOW_UI_TESTS=1` or where `CI` is set, as the window would show).
 [app-perf.md](app-perf.md) describes the self-test.
 
 On Windows with the MSVC toolchain, `crates/low-app/build.rs` gives `low-app.exe` its

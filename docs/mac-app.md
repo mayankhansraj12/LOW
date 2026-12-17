@@ -368,7 +368,9 @@ scripts/swift.sh run LowApp --demo      # the app on a recorded conversation, no
 `scripts/swift.sh` runs `swift` in `apps/macos` with the full Xcode. The package and its
 targets are described in [architecture.md](architecture.md#the-mac-apps-swift-package).
 `--no-parallel` is how CI runs the tests: the UI tests drive the main run loop, and in
-parallel they wait on each other.
+parallel they wait on each other. A local run shows no window and takes no focus: the UI
+tests lay their views out in windows that are never ordered in. `LOW_UI_TESTS=1` orders
+them in, as CI does, and runs the tests marked `.shownWindow`.
 
 `--demo` replays `tests/fixtures/bridge/chat_basic.jsonl` through FakeHost (`--fixture
 NAME|PATH` picks another, `--pace-ms N` sets the speed, 30 by default). The app finds the
@@ -562,6 +564,8 @@ The self-test never posts notifications and keeps its preferences in memory.
 `scripts/smoke-mac.sh` does what CI does: bundles (passing on flags such as `--release`),
 checks the plist and the signature, and runs the demo self-test; `--app PATH` and
 `--dmg PATH` test something already built, `--host` adds the self-test on the real host.
+The self-test opens the app's window, so it runs only with `LOW_UI_TESTS=1` or where `CI`
+is set; otherwise the script skips it and says so.
 It points `LOW_HOME` at an empty temporary folder for everything it starts.
 
 The self-test's `attach` and `attach_drop` cases hold a tray of three files with a
@@ -620,9 +624,9 @@ of the Apple Developer Program.
 ### CI and releases
 
 - **CI** (`.github/workflows/ci.yml`, job `swift`, on `macos-26` with the runner's default
-  Xcode): `scripts/swift.sh build`, `scripts/swift.sh test --no-parallel` and
-  `scripts/swift.sh format lint --strict -r Sources Tests Package.swift`; `cargo build -p
-  low`; the Swift integration tests against that `low`
+  Xcode and `LOW_UI_TESTS=1`): `scripts/swift.sh build`, `scripts/swift.sh test
+  --no-parallel` and `scripts/swift.sh format lint --strict -r Sources Tests
+  Package.swift`; `cargo build -p low`; the Swift integration tests against that `low`
   (`LOW_HOST_BIN="$PWD/target/debug/low" scripts/swift.sh test --filter Integration`);
   `cargo xtask bundle-mac --sign -`; then `plutil -lint` on its `Info.plist`, the demo
   self-test of the bundle, and the `switch` and `history` cases on the bundled host with
