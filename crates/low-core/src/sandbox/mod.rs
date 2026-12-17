@@ -125,6 +125,27 @@ pub fn own_secrets(paths: &Paths) -> Vec<PathBuf> {
     ]
 }
 
+/// The folder where sandboxed commands of the project in `cwd` keep the caches LOW points
+/// their tools to ([`CACHE_VARS`]): `<cache>/commands/<project>`. It is the project's own,
+/// so a command can spoil only what later runs in the same project, which it could change
+/// anyway.
+pub fn command_cache(paths: &Paths, cwd: &Path) -> PathBuf {
+    paths
+        .cache
+        .join("commands")
+        .join(crate::engine::project_key(&canonical(cwd)))
+}
+
+/// The caches tools would write in the user's own cache folders, which sandboxed commands
+/// cannot write, and the folder under [`command_cache`] each is pointed to instead when
+/// LOW's own environment does not set it. Without `CLANG_MODULE_CACHE_PATH`, `clang
+/// -fmodules` and `swiftc` fail on a cold module cache (in `getconf
+/// DARWIN_USER_CACHE_DIR`); without `GOCACHE`, `go build` cannot start.
+pub const CACHE_VARS: &[(&str, &str)] = &[
+    ("CLANG_MODULE_CACHE_PATH", "clang"),
+    ("GOCACHE", "go-build"),
+];
+
 /// The canonical temporary folders: `$TMPDIR` (or the system's), and `/tmp`.
 fn temp_roots() -> Vec<PathBuf> {
     low_jail::temp_roots()
@@ -621,6 +642,8 @@ fn refusal(what: &str) -> String {
 pub struct Sandbox {
     kind: SandboxKind,
     policy: Policy,
+    /// The project's folder for tool caches ([`command_cache`]), a root of `policy`.
+    cache: Option<PathBuf>,
     gate: Arc<Gate>,
     input: CheckInput,
     prepared: Mutex<Option<(Mech, Arc<Prepared>)>>,
@@ -683,6 +706,9 @@ impl Sandbox {
         if let Some(t) = self.policy.temp_dir() {
             c.env("TMPDIR", t);
         }
+        if let Some(cache) = &self.cache {
+            c.envs(env(cache, &|k| std::env::var_os(k).is_some()));
+        }
         if let Some(p) = &proxy {
             for (k, v) in netproxy::env(p.port) {
                 c.env(k, v);
@@ -692,8 +718,8 @@ impl Sandbox {
     }
 
     /// Start `line` in `dir` inside the sandbox, as a process tree ([`crate::proc`]): the
-    /// wrapped command with the shell's variables and the sandbox's own environment
-    /// ([`env`]), then `setup` (the caller's environment and pipes). Call
+    /// wrapped command with the sandbox's own environment ([`env`]) and the shell's
+    /// variables, then `setup` (the caller's environment and pipes). Call
     /// [`Sandbox::ready`] and [`Sandbox::prepare`] first. On Windows the shell's arguments
     /// go as one command line, quoted the way that shell reads them back.
     pub fn spawn(
@@ -712,9 +738,6 @@ impl Sandbox {
         #[cfg(windows)]
         cmd.raw_arg(line.windows_args());
         for (k, v) in line.env() {
-            cmd.env(k, v);
-        }
-        for (k, v) in env(&self.policy) {
             cmd.env(k, v);
         }
         setup(&mut cmd);
@@ -855,14 +878,16 @@ pub enum SpawnError {
     Start(std::io::Error),
 }
 
-/// The environment sandboxed commands get besides the caller's, under `policy`: on every
-/// OS, caches that tools write in the profile redirected under LOW's cache folder when
-/// the user has not set them (`GOCACHE`, `npm_config_cache`, …) and git that never
-/// prompts. None yet: lane A3 fills it. In allowlist mode the proxy's variables
-/// ([`netproxy::env`]) are added by [`Sandbox::command`], which knows the started
+/// The caches of [`CACHE_VARS`] in `cache` (the project's [`command_cache`]), each where
+/// `set` (LOW's own environment) does not name one already. In allowlist mode the proxy's
+/// variables ([`netproxy::env`]) are added by [`Sandbox::command`], which knows the started
 /// proxy's port.
-pub fn env(_policy: &Policy) -> Vec<(OsString, OsString)> {
-    Vec::new()
+pub fn env(cache: &Path, set: &dyn Fn(&str) -> bool) -> Vec<(OsString, OsString)> {
+    CACHE_VARS
+        .iter()
+        .filter(|(k, _)| !set(k))
+        .map(|(k, dir)| (OsString::from(k), cache.join(dir).into_os_string()))
+        .collect()
 }
 
 /// How a session runs shell commands.
@@ -941,10 +966,17 @@ pub fn for_session(
     policy
         .deny_read
         .extend(own_secrets(paths).iter().map(|p| canonical(p)));
+    // The project's tool caches: made here, so the policy can name the folder.
+    let cache = command_cache(paths, cwd);
+    let cache = std::fs::create_dir_all(&cache)
+        .ok()
+        .map(|_| canonical(&cache));
+    policy.roots.extend(cache.clone());
     policy.tidy();
     Session::Wrapped(Arc::new(Sandbox {
         kind: c.mechs[0].kind(),
         policy,
+        cache,
         gate,
         input,
         prepared: Mutex::new(None),
@@ -1401,11 +1433,34 @@ mod tests {
     }
 
     #[test]
+    fn tool_caches_go_to_the_project_unless_set() {
+        let paths = home("caches");
+        let a = command_cache(&paths, Path::new("/p/a"));
+        assert!(a.starts_with(paths.cache.join("commands")));
+        assert_ne!(
+            a,
+            command_cache(&paths, Path::new("/p/b")),
+            "one per project"
+        );
+        let all = env(&a, &|_| false);
+        assert_eq!(
+            all,
+            [
+                ("CLANG_MODULE_CACHE_PATH".into(), a.join("clang").into()),
+                ("GOCACHE".into(), a.join("go-build").into())
+            ]
+        );
+        let some = env(&a, &|k| k == "GOCACHE");
+        assert_eq!(some.len(), 1, "the user's own setting wins");
+    }
+
+    #[test]
     fn hints_name_denials_only_on_failure() {
         let paths = home("hint");
         let sb = Sandbox {
             kind: SandboxKind::Seatbelt,
             policy: Policy::default(),
+            cache: None,
             gate: Arc::new(Gate {
                 state: Mutex::new(GateState::Unknown),
                 run: tokio::sync::Mutex::new(()),
@@ -1526,6 +1581,7 @@ mod tests {
                 net: NetMode::Allowlist,
                 ..Default::default()
             },
+            cache: None,
             gate: Arc::new(Gate {
                 state: Mutex::new(GateState::Unknown),
                 run: tokio::sync::Mutex::new(()),

@@ -219,3 +219,46 @@ async fn the_session_s_control_files_cannot_be_written() {
         assert!(out.contains("Operation not permitted"), "{name}: {out}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_caches_go_to_the_project_s_cache_and_home_stays_closed() {
+    let _g = ONE.lock().await;
+    let Some(f) = fixture("caches", |home, _| {
+        std::fs::create_dir_all(home.join("Library/Caches")).unwrap();
+    })
+    .await
+    else {
+        return;
+    };
+    let cache = low_types::fs::canonicalize(&sandbox::command_cache(&f.paths, &f.project)).unwrap();
+    let (_, out) = run(&f, "echo \"$CLANG_MODULE_CACHE_PATH|$GOCACHE\"").await;
+    if std::env::var_os("CLANG_MODULE_CACHE_PATH").is_none() {
+        assert!(
+            out.starts_with(&format!("{}|", cache.join("clang").display())),
+            "{out}"
+        );
+    }
+    let (_, out) = run(
+        &f,
+        "mkdir -p \"$CLANG_MODULE_CACHE_PATH\" && echo m > \"$CLANG_MODULE_CACHE_PATH/m\" && echo cache-ok",
+    )
+    .await;
+    assert!(out.contains("cache-ok"), "{out}");
+    for away in ["~/x", "~/Library/Caches/x", "~/.cache-x"] {
+        let (code, out) = run(&f, &format!("echo x > {away}")).await;
+        assert_ne!(code, Some(0), "{away}: {out}");
+        assert!(out.contains("Operation not permitted"), "{away}: {out}");
+    }
+    assert!(!f.home.join("x").exists());
+    // A compiler's module cache, cold: it builds in the project's cache.
+    if cfg!(target_os = "macos") && Path::new("/usr/bin/clang").exists() {
+        std::fs::write(
+            f.project.join("m.m"),
+            "@import Darwin;\nint main(void) { return 0; }\n",
+        )
+        .unwrap();
+        let (code, out) = run(&f, "/usr/bin/clang -fmodules m.m -o m && ./m && echo built").await;
+        assert!(out.contains("built"), "{code:?} {out}");
+        assert!(std::fs::read_dir(cache.join("clang")).is_ok_and(|mut d| d.next().is_some()));
+    }
+}
