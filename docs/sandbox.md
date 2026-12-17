@@ -337,6 +337,10 @@ Known limits on macOS:
 - **cargo cannot update `~/.cargo`, and npm cannot write `~/.npm`.** Builds that need no
   download still work.
 - **Setuid programs do not start.** This includes `ps` and `sudo`.
+- **With the network on, Unix sockets are open too.** A command can then connect to any
+  local socket it can name: the SSH agent's (and use the keys it holds), Docker's, and
+  LOW's own `<state>/app.sock` (which can ask the running app to open a folder or a
+  session). With the network off or the allowlist, they are refused.
 
 ### Tool caches
 
