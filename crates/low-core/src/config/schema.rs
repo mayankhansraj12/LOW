@@ -1164,8 +1164,10 @@ impl From<SandboxConfig> for SandboxToml {
 #[serde(default)]
 pub struct AgentsConfig {
     pub enabled: bool,
-    /// Offer it to local models too. Off: one llama-server slot, so the child would evict
-    /// the parent's cache.
+    /// Offer it to local models too. On, LOW's own llama-server gets a slot for each
+    /// sub-agent the computer can run beside the conversation (`low_local::fit::
+    /// local_parallel`); off, it keeps one slot, which a sub-agent would share with the
+    /// conversation and push it out of the cache.
     pub local: bool,
     /// Sub-agents at once on a cloud model, 1 to 24 ([`AgentsConfig::parallel`] clamps). A
     /// local model's number comes from the computer, never from this.

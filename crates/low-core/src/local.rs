@@ -184,8 +184,50 @@ pub struct Prepared {
     pub model: ResolvedModel,
     pub shape: ModelShape,
     pub probe: BinaryProbe,
+    /// The memory plan, for every slot of the server ([`Prepared::slots`]).
     pub plan: FitPlan,
     pub gpu_free_mib: u64,
+    /// The server's slots (`-np`), each with `plan.n_ctx`: one for the conversation, and
+    /// with `[agents] local` one for each sub-agent this computer can run beside it
+    /// ([`fit::local_parallel`]). 1 otherwise.
+    pub slots: u32,
+}
+
+/// The slots of each local model's server this process started or found running with its
+/// own configuration ([`start_watched`]), latest last. One process runs one server per
+/// model, so this is what the model's server has.
+static SLOTS: std::sync::Mutex<Vec<(String, u32)>> = std::sync::Mutex::new(Vec::new());
+
+fn slots_table() -> std::sync::MutexGuard<'static, Vec<(String, u32)>> {
+    SLOTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `model`'s server has `slots` slots.
+pub fn note_slots(model: &str, slots: u32) {
+    let mut t = slots_table();
+    t.retain(|(m, _)| m != model);
+    t.push((model.to_string(), slots.max(1)));
+}
+
+/// `model`'s server was stopped.
+pub fn forget_slots(model: &str) {
+    slots_table().retain(|(m, _)| m != model);
+}
+
+/// The slots of `model`'s server; 1 when this process does not know it.
+pub fn server_slots(model: &str) -> u32 {
+    slots_table()
+        .iter()
+        .find(|(m, _)| m == model)
+        .map_or(1, |(_, n)| *n)
+}
+
+/// The local model loaded last and how many sub-agents its server runs beside the
+/// conversation (its slots less one): what Settings shows as "On this computer".
+pub fn agents_now() -> Option<(String, u32)> {
+    slots_table()
+        .last()
+        .map(|(m, n)| (m.clone(), n.saturating_sub(1)))
 }
 
 pub async fn prepare(
@@ -198,9 +240,7 @@ pub async fn prepare(
     let bin = find_binary(cfg, &model)?;
     let probe = binary::probe(&bin).await?;
     let hw = low_local::hw::with_devices(low_local::hw::probe(), probe.devices.clone());
-    let gpu_free_mib = hw
-        .gpu_free_mib()
-        .unwrap_or(hw.ram_available / low_local::MIB);
+    let gpu_free_mib = fit::free_mib(&hw);
     let mc = model.config.as_ref();
     let prefs = FitPrefs {
         want_ctx: over.ctx.or_else(|| mc.and_then(|c| c.ctx.fixed())),
@@ -217,13 +257,34 @@ pub async fn prepare(
         .and_then(|p| std::fs::metadata(p).ok())
         .map_or(0, |m| m.len());
     let plan = fit::plan_with(&shape, gpu_free_mib, &prefs, projector);
+    let (plan, slots) = with_agents(cfg, &hw, &shape, plan);
     Ok(Prepared {
         model,
         shape,
         probe,
         plan,
         gpu_free_mib,
+        slots,
     })
+}
+
+/// The plan and the slots of a server for `plan`'s model on `hw`: with `[agents] local`
+/// (and sub-agents on), one slot for the conversation and one for each sub-agent that
+/// fits beside it with the same context and KV cache ([`fit::local_parallel`]); else the
+/// one-slot plan as it is.
+pub fn with_agents(
+    cfg: &Config,
+    hw: &low_local::hw::Hardware,
+    shape: &ModelShape,
+    plan: FitPlan,
+) -> (FitPlan, u32) {
+    if !(cfg.agents.enabled && cfg.agents.local) {
+        return (plan, 1);
+    }
+    match fit::local_parallel(hw, shape, &plan) {
+        0 => (plan, 1),
+        agents => (plan.with_slots(shape, agents + 1), agents + 1),
+    }
 }
 
 /// A running local model, ready for an OpenAI-compatible client.
@@ -395,10 +456,11 @@ pub async fn start_watched(
         .config
         .as_ref()
         .and_then(|c| c.mmproj.clone());
-    let mut args = prepared.plan.server_args_with(
+    let mut args = prepared.plan.server_args_slots(
         &prepared.model.path,
         mmproj.as_deref(),
         Some(&prepared.probe),
+        prepared.slots,
     );
     if let Some(extra) = prepared.model.config.as_ref().map(|c| c.extra_args.clone()) {
         args.extend(extra);
@@ -416,7 +478,12 @@ pub async fn start_watched(
         Err(low_local::LocalError::Other(m)) if m == low_local::server::CANCELLED => {
             Err(LocalSetupError::Cancelled)
         }
-        r => Ok(r?),
+        r => {
+            let r = r?;
+            // Started, or running with these same arguments: it has these slots.
+            note_slots(&prepared.model.id, prepared.slots);
+            Ok(r)
+        }
     }
 }
 
@@ -508,6 +575,8 @@ pub async fn ensure_local(
             let shape = gguf::read_meta(&rec.model_path)
                 .ok()
                 .map(|m| ModelShape::from_meta(&m));
+            // Started elsewhere with arguments LOW does not know: one at a time.
+            note_slots(&rec.model_id, 1);
             on_event(ServerEvent::Ready {
                 ctx: rec.n_ctx.unwrap_or(0),
                 port: rec.port,
@@ -584,6 +653,114 @@ mod tests {
         std::fs::write(again.path(), "[loads\n").unwrap();
         assert_eq!(again.last("bonsai-2.5-27b", "a1b2"), None);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A dense 3B-like model: 36 full-attention layers, 2 KV heads of 128, 1.8 GiB.
+    fn three_b() -> ModelShape {
+        let weights = 1_932_735_283;
+        ModelShape {
+            arch: "llama".into(),
+            name: None,
+            n_layer: 36,
+            n_ctx_train: 131_072,
+            n_embd: 2048,
+            n_head: 16,
+            n_head_kv: vec![2; 36],
+            key_len: 128,
+            val_len: 128,
+            key_len_swa: 128,
+            val_len_swa: 128,
+            layers: vec![low_local::shape::LayerKind::Full; 36],
+            passes: vec![1; 36],
+            swa_window: None,
+            recurrent_state_bytes: 0,
+            expert_count: None,
+            expert_used: None,
+            weights_bytes: weights,
+            gpu_weights_bytes: weights - 300 * low_local::MIB,
+            file_size: weights,
+            template: Default::default(),
+        }
+    }
+
+    fn mac(ram_gib: u64, threads: usize) -> low_local::hw::Hardware {
+        let free = ram_gib * 1024 * 3 / 4;
+        low_local::hw::Hardware {
+            os: "macos".into(),
+            os_version: String::new(),
+            arch: "aarch64".into(),
+            cpu: String::new(),
+            cpu_threads: threads,
+            ram_total: ram_gib * low_local::GIB,
+            ram_available: ram_gib * low_local::GIB / 2,
+            swap_total: 0,
+            swap_used: 0,
+            apple_silicon: true,
+            gpus: vec![low_local::hw::Gpu {
+                id: "MTL0".into(),
+                name: "Apple".into(),
+                backend: low_local::hw::Backend::Metal,
+                total_mib: free,
+                free_mib: free,
+                unified: true,
+            }],
+        }
+    }
+
+    #[test]
+    fn sub_agents_on_a_local_model_get_server_slots_only_when_asked() {
+        let shape = three_b();
+        let hw = mac(36, 12);
+        let prefs = FitPrefs {
+            want_ctx: Some(32_768),
+            ..base_prefs(&Config::default())
+        };
+        let one = fit::plan(&shape, fit::free_mib(&hw), &prefs);
+        let model = Path::new("/m/three-b.gguf");
+        let args = |plan: &FitPlan, slots: u32| plan.server_args_slots(model, None, None, slots);
+
+        // `[agents] local` off (the default): the server starts exactly as before.
+        let mut cfg = Config::default();
+        assert!(!cfg.agents.local);
+        let (plan, slots) = with_agents(&cfg, &hw, &shape, one.clone());
+        assert_eq!((&plan, slots), (&one, 1));
+        assert_eq!(args(&plan, slots), one.server_args(model, None));
+        assert!(
+            args(&plan, slots)
+                .windows(2)
+                .any(|w| w[0] == "-np" && w[1] == "1")
+        );
+
+        // On: a slot for the conversation and one for each sub-agent that fits, each
+        // with the conversation's window.
+        cfg.agents.local = true;
+        let (plan, slots) = with_agents(&cfg, &hw, &shape, one.clone());
+        assert_eq!(slots, 7, "six sub-agents beside the conversation");
+        assert_eq!(plan.n_ctx, one.n_ctx);
+        assert_eq!(plan.verdict, Verdict::Fits);
+        let a = args(&plan, slots);
+        let at = |flag: &str| a[a.iter().position(|x| x == flag).unwrap() + 1].clone();
+        assert_eq!(at("-np"), "7");
+        assert_eq!(at("-c"), (32_768 * 7).to_string());
+
+        // Sub-agents off: one slot again.
+        cfg.agents.enabled = false;
+        assert_eq!(with_agents(&cfg, &hw, &shape, one.clone()).1, 1);
+    }
+
+    #[test]
+    fn the_slots_of_a_server_are_known_until_it_stops() {
+        assert_eq!(server_slots("slots-test-model"), 1);
+        note_slots("slots-test-model", 5);
+        assert_eq!(server_slots("slots-test-model"), 5);
+        assert!(
+            agents_now().is_some(),
+            "the model loaded last and its sub-agents"
+        );
+        note_slots("slots-test-model", 0);
+        assert_eq!(server_slots("slots-test-model"), 1);
+        forget_slots("slots-test-model");
+        assert_eq!(server_slots("slots-test-model"), 1);
     }
 
     #[test]

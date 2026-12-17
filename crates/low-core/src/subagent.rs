@@ -95,17 +95,24 @@ impl ChildOf {
     }
 }
 
-/// How many sub-agents run at once for a session on `model` (of `kind`): 1 for a local
-/// model, `[providers.<id>] parallel` when set, 1 for an OpenAI-compatible server on a
-/// private address, `[agents] parallel` otherwise (the ChatGPT plan too: its rate limits
-/// halve the number while a batch runs, as any provider's do).
+/// How many sub-agents run at once for a session on `model` (of `kind`): on LOW's own
+/// llama-server (`local/<id>`), one for each slot its server has beside the
+/// conversation's ([`crate::local::server_slots`], which the computer decides), at least
+/// 1; else `[providers.<id>] parallel` when set; 1 for another local server (Ollama, a
+/// llama-server LOW did not start) and for an OpenAI-compatible server on a private
+/// address; `[agents] parallel` otherwise (the ChatGPT plan too: its rate limits halve the
+/// number while a batch runs, as any provider's do).
 pub fn parallel_for(cfg: &Config, model: &ModelRef, kind: ProviderKind) -> u32 {
-    if kind.is_local() {
-        return 1;
+    if kind == ProviderKind::LlamaServer && model.provider == "local" {
+        let slots = crate::local::server_slots(&model.model);
+        return slots.saturating_sub(1).clamp(1, PARALLEL_MAX);
     }
     let pc = cfg.providers.get(&model.provider);
     if let Some(n) = pc.and_then(|p| p.parallel) {
         return n.clamp(1, PARALLEL_MAX);
+    }
+    if kind.is_local() {
+        return 1;
     }
     if kind == ProviderKind::OpenAiCompat
         && pc
@@ -806,12 +813,22 @@ mod tests {
         cfg.agents.parallel = 0;
         assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 1);
 
-        // A local model: one, whatever is set.
+        // LOW's own local server: a slot each beside the conversation's, whatever is set;
+        // one until its server is known.
         let mut cfg = with_provider("local", "llama-server", None, Some(4));
         cfg.agents.parallel = 8;
-        let local = ModelRef::new("local", "qwen");
+        let local = ModelRef::new("local", "parallel-for-qwen");
         assert_eq!(parallel_for(&cfg, &local, ProviderKind::LlamaServer), 1);
-        assert_eq!(parallel_for(&cfg, &local, ProviderKind::Ollama), 1);
+        crate::local::note_slots("parallel-for-qwen", 4);
+        assert_eq!(parallel_for(&cfg, &local, ProviderKind::LlamaServer), 3);
+        crate::local::note_slots("parallel-for-qwen", 1);
+        assert_eq!(parallel_for(&cfg, &local, ProviderKind::LlamaServer), 1);
+        crate::local::forget_slots("parallel-for-qwen");
+        // Another local server: one, unless its provider says.
+        let ollama = ModelRef::new("ollama", "qwen");
+        assert_eq!(parallel_for(&cfg, &ollama, ProviderKind::Ollama), 1);
+        let cfg_ollama = with_provider("ollama", "ollama", None, Some(3));
+        assert_eq!(parallel_for(&cfg_ollama, &ollama, ProviderKind::Ollama), 3);
 
         // The ChatGPT plan: `[agents] parallel`, as on any cloud model.
         let plan = ModelRef::new("chatgpt", "gpt-6.2-sol");
