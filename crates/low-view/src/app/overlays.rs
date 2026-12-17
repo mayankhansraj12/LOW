@@ -183,6 +183,11 @@ impl AppModel {
                 .map(|c| c.iter().map(|(n, d)| (n.as_str(), d.as_str())).collect())
                 .unwrap_or_default(),
             models: offer.models.iter().map(String::as_str).collect(),
+            efforts: self
+                .active
+                .as_ref()
+                .filter(|_| self.route == Route::Workspace)
+                .and_then(|id| self.facts(id).efforts),
             themes,
             auto_allowed: offer.auto_allowed,
         }
@@ -753,6 +758,34 @@ mod tests {
         // Closed, the session's commands go with it.
         ui(&mut m, UiAction::CloseSession(sid("a1")));
         assert!(m.user_commands.is_empty());
+    }
+
+    #[test]
+    fn set_effort_offers_the_session_models_levels() {
+        use crate::app::{EffortSet, SessionFacts};
+        use low_types::{ReasoningControl, ReasoningLevel::*};
+        let mut m = workspace();
+        open(&mut m, "a", "a1");
+        let titles = |m: &AppModel| -> Vec<String> {
+            let r = m.palette_results();
+            r.outline()[0].1.iter().map(|t| t.to_string()).collect()
+        };
+        pal(&mut m, PaletteAction::Open(Some(Step::Effort)));
+        assert_eq!(titles(&m).len(), 7, "not known yet: every level");
+        let facts = SessionFacts {
+            efforts: Some(EffortSet::of(&ReasoningControl::levels([
+                Low, Medium, High,
+            ]))),
+            ..Default::default()
+        };
+        reduce(
+            &mut m,
+            AppAction::SessionFacts {
+                id: sid("a1"),
+                facts,
+            },
+        );
+        assert_eq!(titles(&m), ["Default", "Low", "Medium", "High"]);
     }
 
     #[test]

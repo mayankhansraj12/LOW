@@ -2,7 +2,7 @@
 //! [`build_body`] produces (OpenAI's "Preview limitations" for this route).
 
 use low_providers::ChatRequest;
-use low_providers::responses::{BodyOptions, FORBIDDEN_FIELDS, NAMESPACE, build_body};
+use low_providers::responses::{BodyOptions, Efforts, FORBIDDEN_FIELDS, NAMESPACE, build_body};
 use low_types::{
     ContentBlock, Message, ProviderKind, ReasoningConfig, ReasoningLevel, ResultPart, Role,
     Sampling, ToolSpec,
@@ -811,4 +811,57 @@ fn an_effort_change_is_a_configuration_update_on_gpt_6() {
             "no empty developer message"
         );
     }
+}
+
+/// [`full_request`] on `model` at `level`.
+fn at_level(model: &str, level: Option<ReasoningLevel>) -> ChatRequest {
+    let mut r = full_request();
+    r.model = model.into();
+    r.reasoning.level = level;
+    r
+}
+
+#[test]
+fn a_model_gets_the_efforts_its_plan_entry_lists() {
+    use ReasoningLevel::*;
+    let sent = |level, efforts| {
+        let opts = BodyOptions {
+            efforts,
+            ..Default::default()
+        };
+        build_body(&at_level("gpt-6.2-sol", Some(level)), &opts)
+    };
+    let effort = |b: &Value| b["reasoning"]["effort"].as_str().map(str::to_string);
+
+    // Unknown: low, medium and high, higher clamped to high, and no off.
+    assert_eq!(effort(&sent(XHigh, None)).as_deref(), Some("high"));
+    assert_eq!(effort(&sent(Max, None)).as_deref(), Some("high"));
+    assert!(sent(Off, None).get("reasoning").is_none());
+
+    // Listed: what it takes as it is, `off` as `none` without a summary.
+    let wide = Some(Efforts::of([Off, Low, Medium, High, XHigh]));
+    assert_eq!(effort(&sent(XHigh, wide)).as_deref(), Some("xhigh"));
+    assert_eq!(effort(&sent(Max, wide)).as_deref(), Some("xhigh"));
+    let none = sent(Off, wide);
+    assert_eq!(none["reasoning"], json!({"effort": "none"}));
+    let max = Some(Efforts::of([Medium, High, Max]));
+    assert_eq!(effort(&sent(Max, max)).as_deref(), Some("max"));
+    assert_eq!(effort(&sent(XHigh, max)).as_deref(), Some("high"));
+    // Below its lowest: its lowest. `off` it does not take: no reasoning settings.
+    assert_eq!(effort(&sent(Low, max)).as_deref(), Some("medium"));
+    assert!(sent(Off, max).get("reasoning").is_none());
+}
+
+#[test]
+fn an_effort_change_item_sends_a_level_the_model_takes() {
+    use ReasoningLevel::*;
+    let opts = BodyOptions {
+        efforts: Some(Efforts::of([Medium, High])),
+        ..Default::default()
+    };
+    let b = build_body(&with_effort_change("gpt-6.2-sol"), &opts);
+    assert_eq!(
+        input(&b).last().unwrap(),
+        &json!({"type": "configuration_update", "reasoning": {"effort": "medium"}})
+    );
 }

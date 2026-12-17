@@ -173,7 +173,11 @@ async fn chatgpt_target(
     };
     let provider = low_providers::responses::OpenAiResponses::plan_route(id, &ep.api, auth)
         .with_body_encoding(encoding)
-        .with_refusals(refusals(keys.paths()));
+        .with_refusals(refusals(keys.paths()))
+        .with_efforts({
+            let (paths, slot) = (keys.paths().clone(), id.to_string());
+            move |model| chatgpt::efforts(&paths, &slot, model)
+        });
     Ok(Target {
         provider: Arc::new(provider),
         label: format!("{id}/{model}"),

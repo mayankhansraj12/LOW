@@ -448,6 +448,9 @@ pub struct Sources<'a> {
     pub themes: Vec<&'a str>,
     /// The `auto` permission mode may be chosen.
     pub auto_allowed: bool,
+    /// The efforts the session on screen's model takes: "Set effort" offers Default and
+    /// these. `None` when that is not known: every level.
+    pub efforts: Option<crate::app::EffortSet>,
 }
 
 impl Sources<'_> {
@@ -953,6 +956,10 @@ fn choices(src: &Sources<'_>, step: Step) -> Vec<Row> {
             .collect(),
         Step::Effort => EFFORTS
             .iter()
+            .filter(|(level, _)| match (level, src.efforts) {
+                (Some(l), Some(taken)) => taken.contains(*l),
+                _ => true,
+            })
             .map(|&(level, title)| choice(Choice::Effort(level), title))
             .collect(),
         Step::Mode => MODES
@@ -1156,6 +1163,7 @@ mod tests {
                 models: self.models.iter().map(String::as_str).collect(),
                 themes: self.themes.iter().map(String::as_str).collect(),
                 auto_allowed: false,
+                efforts: None,
             }
         }
     }
@@ -1426,6 +1434,26 @@ mod tests {
             Target::Choice(Choice::Effort(None))
         );
         assert_eq!(efforts.len(), 7);
+        // A model that says what it takes: Default and those.
+        use ReasoningLevel::*;
+        let control = low_types::ReasoningControl::levels([Off, Medium, XHigh]);
+        let taken = Sources {
+            efforts: Some(crate::app::EffortSet::of(&control)),
+            ..f.sources(None)
+        };
+        let efforts = results(&taken, "", Some(Step::Effort));
+        assert_eq!(
+            efforts.outline()[0].1,
+            ["Default", "Off", "Medium", "Extra high"]
+        );
+        // One whose effort cannot be set: Default alone.
+        let fixed = Sources {
+            efforts: Some(crate::app::EffortSet::of(
+                &low_types::ReasoningControl::fixed(),
+            )),
+            ..f.sources(None)
+        };
+        assert_eq!(results(&fixed, "", Some(Step::Effort)).len(), 1);
         let none = results(&src, "zzz", Some(Step::Theme));
         assert_eq!(none.nothing.as_deref(), Some("Nothing matches 'zzz'"));
     }

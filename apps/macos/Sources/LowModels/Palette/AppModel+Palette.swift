@@ -30,7 +30,7 @@ extension AppModel {
         catalog.options[.mode] = PaletteOption.modes(
             auto: status?.autoAllowed ?? env.info.hello?.autoAllowed ?? false,
             current: status?.mode)
-        catalog.options[.effort] = PaletteOption.efforts.map {
+        catalog.options[.effort] = PaletteOption.efforts(for: status?.reasoningControl).map {
             var option = $0
             option.isCurrent =
                 status.map { ($0.reasoning?.rawValue ?? "default") == option.value } ?? false
