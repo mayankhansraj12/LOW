@@ -1499,7 +1499,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect, size: crate::mark::Size) {
         spans.push(s(format!("· effort {r} "), pal.muted()));
     }
     let used: usize = spans.iter().map(|s| s.content.width()).sum();
-    let chip = mode_chip(app);
+    let chip = mode_chip(app, (area.width as usize).saturating_sub(used));
     let width: usize = chip.iter().map(|s| s.content.width()).sum();
     let pad = (area.width as usize).saturating_sub(used + width);
     spans.push(s(" ".repeat(pad), pal.text()));
@@ -1553,7 +1553,7 @@ fn draw_big_header(
         second.push(s(format!(" · effort {r}"), pal.muted()));
     }
     let used: usize = first.iter().map(|s| s.content.width()).sum();
-    let chip = mode_chip(app);
+    let chip = mode_chip(app, (words.width as usize).saturating_sub(used + 1));
     let width: usize = chip.iter().map(|s| s.content.width()).sum();
     let pad = (words.width as usize).saturating_sub(used + width).max(1);
     first.push(s(" ".repeat(pad), pal.text()));
@@ -1566,10 +1566,15 @@ fn draw_big_header(
 
 /// The header's mode (ui-spec.md 5.17's calm chip): the mode's name on the surface with a
 /// dot in its state's colour. Allow everything alone stays loud (plan 3.1.3). After it, in
-/// every mode, how the session runs its commands ([`sandbox_chip`]).
-pub fn mode_chip(app: &App) -> Vec<Span<'static>> {
+/// every mode, how the session runs its commands ([`sandbox_chip`]), when both fit in
+/// `room` columns.
+pub fn mode_chip(app: &App, room: usize) -> Vec<Span<'static>> {
     let mut spans = mode_only(app);
-    spans.extend(sandbox_chip(app));
+    let sandbox = sandbox_chip(app);
+    let width = |v: &[Span<'static>]| v.iter().map(|s| s.content.width()).sum::<usize>();
+    if width(&spans) + width(&sandbox) <= room {
+        spans.extend(sandbox);
+    }
     spans
 }
 
