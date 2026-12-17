@@ -144,6 +144,7 @@ struct LaunchDockTests {
     /// Whether the test's sidebar is shown.
     @Observable @MainActor final class Shown {
         var sidebar = true
+        var inspector = false
     }
 
     /// The sidebar while `shown.sidebar`, beside an empty pane.
@@ -232,6 +233,85 @@ struct LaunchDockTests {
         #expect(view.landed == nil)
         await until(2) { stage.live == 0 }
         #expect(!stage.playing && stage.live == 0)
+    }
+
+    /// The window's panes as the workspace has them: the sidebar (260) when shown, the
+    /// chat pane below the title bar with a banner on top, and in it the session's screen
+    /// beside an inspector (300) when shown.
+    struct Panes: View {
+        let shown: Shown
+        let app: AppModel
+
+        var body: some View {
+            HStack(spacing: 0) {
+                if shown.sidebar { SidebarView(model: app).frame(width: 260) }
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: 30)
+                    HStack(spacing: 0) {
+                        Color.clear.launchPane(.content)
+                        if shown.inspector { Color.clear.frame(width: 300) }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .launchPane(.column)
+            }
+        }
+    }
+
+    @Test("the mark stands in the middle of the chat pane: sidebar open, closed, inspector")
+    func centredOnPane() async throws {
+        let shown = Shown()
+        let stage = LaunchStage()
+        stage.start()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let app = AppModel(client: FakeHost(), env: .testing())
+        let look = Look()
+        let root = Panes(shown: shown, app: app)
+            .lowRoot(look)
+            .environment(stage)
+            .overlay { LaunchOverlay(stage: stage, look: look) }
+            .environment(\.systemReduceMotionPin, false)
+        let host = NSHostingView(rootView: root)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        await until(2) { stage.view?.layer?.sublayers?.isEmpty == false && stage.paneFrame != nil }
+        let view = try #require(stage.view)
+        let top = host.safeAreaInsets.top
+
+        /// The mark's centre in the host, against the pane's: x from `left` to `right`,
+        /// y from the safe area's top to the window's bottom.
+        func expectCentred(left: CGFloat, right: CGFloat, _ what: String) async {
+            let want = CGPoint(x: (left + right) / 2, y: (top + 640) / 2)
+            await until(2) {
+                host.layoutSubtreeIfNeeded()
+                let at = host.convert(view.markCentre, from: view)
+                return abs(at.x - want.x) <= 0.5 && abs(at.y - want.y) <= 0.5
+            }
+            let at = host.convert(view.markCentre, from: view)
+            #expect(
+                abs(at.x - want.x) <= 0.5 && abs(at.y - want.y) <= 0.5,
+                "\(what): the mark at \(at), the pane's middle \(want)")
+            // Not the window's middle, where it stood before.
+            if left > 0 || right < 1000 { #expect(abs(at.x - 500) > 10, "\(what)") }
+        }
+
+        await expectCentred(left: 260, right: 1000, "sidebar open")
+        shown.inspector = true
+        await expectCentred(left: 260, right: 700, "sidebar and inspector open")
+        shown.sidebar = false
+        await expectCentred(left: 0, right: 700, "inspector open, sidebar closed")
+        shown.inspector = false
+        await expectCentred(left: 0, right: 1000, "sidebar closed")
+        // The dots fly in the pane, about the same middle.
+        let dots = try #require(view.layer?.sublayers?.first { ($0.sublayers?.count ?? 0) > 100 })
+        #expect(abs(dots.position.x - view.markCentre.x) <= 0.5)
+        stage.skip()
+        await until(2) { stage.live == 0 }
+        #expect(stage.live == 0)
     }
 
     @Test("the still frames' timing functions are Core Animation's, ends exact")

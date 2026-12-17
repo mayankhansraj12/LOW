@@ -4,8 +4,9 @@ import QuartzCore
 import SwiftUI
 
 /// The launch animation (ui-spec 6.14, plan-frontier 2.5): the mark's 910 dots spiral in
-/// from the corners (the 2x map; `LaunchFlight`, the algorithm `intro-vectors.json` pins),
-/// lock into the solid mark while the hole gives one ring pulse in `accent`, then mark and
+/// from the chat pane's corners (the 2x map; `LaunchFlight`, the algorithm
+/// `intro-vectors.json` pins) to its middle, beside the sidebar and the inspector rather
+/// than in the window's, lock into the solid mark while the hole gives one ring pulse in `accent`, then mark and
 /// wordmark dock into the sidebar's brand row on `gentle` while the interface fades in
 /// beneath. The dock lands exactly on the brand row's lockup, as laid out in the window;
 /// the row then shows its own beneath, and the overlay's copy fades out over it.
@@ -58,6 +59,15 @@ public struct LaunchOverlay: View {
     @ObservationIgnored public var onPlayed: (@MainActor () -> Void)?
     /// The brand row's lockup in SwiftUI's global space: the window's content view's.
     @ObservationIgnored var dockFrame: CGRect?
+    /// The detail column (below the toolbar, beside the sidebar) and the part of it the
+    /// session's screen takes (beside the inspector), in SwiftUI's global space; see
+    /// `paneFrame`.
+    @ObservationIgnored var columnFrame: CGRect? {
+        didSet { if columnFrame != oldValue { view?.recentre() } }
+    }
+    @ObservationIgnored var contentFrame: CGRect? {
+        didSet { if contentFrame != oldValue { view?.recentre() } }
+    }
     @ObservationIgnored weak var view: LaunchLayerView?
     @ObservationIgnored private var began: CFTimeInterval?
     @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -76,6 +86,17 @@ public struct LaunchOverlay: View {
         shown = true
         let limit = Double(Tokens.Motion.introMaxMs) / 1000 + LaunchStage.grace
         fallback = Timer.once(after: limit) { [weak self] in self?.skip() }
+    }
+
+    /// The chat pane, where the mark stands in the middle: the detail column's height and,
+    /// while a session is on screen, its screen's width, so neither the sidebar nor the
+    /// inspector moves the mark off the pane's centre. Nil until the column is laid out.
+    var paneFrame: CGRect? {
+        guard let column = columnFrame, column.width > 0, column.height > 0 else { return nil }
+        guard let content = contentFrame, content.width > 0,
+            content.minX >= column.minX - 0.5, content.maxX <= column.maxX + 0.5
+        else { return column }
+        return CGRect(x: content.minX, y: column.minY, width: content.width, height: column.height)
     }
 
     /// How long past `intro_max_ms` the fallback waits.
@@ -239,6 +260,43 @@ struct LaunchColors {
     }
 }
 
+/// The parts of the window the launch's mark is centred on (`LaunchStage.paneFrame`).
+enum LaunchPanePart {
+    /// The detail column: the chat area, below the toolbar.
+    case column
+    /// The session's screen in it, beside the inspector.
+    case content
+}
+
+extension View {
+    /// Tells the launch where this part of the chat pane is, while it is on screen.
+    func launchPane(_ part: LaunchPanePart) -> some View {
+        modifier(LaunchPaneReporter(part: part))
+    }
+}
+
+private struct LaunchPaneReporter: ViewModifier {
+    let part: LaunchPanePart
+    @Environment(LaunchStage.self) private var launch: LaunchStage?
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .global)
+            } action: {
+                set($0)
+            }
+            .onDisappear { set(nil) }
+    }
+
+    private func set(_ frame: CGRect?) {
+        switch part {
+        case .column: launch?.columnFrame = frame
+        case .content: launch?.contentFrame = frame
+        }
+    }
+}
+
 /// The mark and the wordmark side by side, as the brand row and the launch draw them: in
 /// the mark's unit, from the mark's left edge to the w's right, from the l's top to the
 /// wordmark's foot.
@@ -344,6 +402,8 @@ final class LaunchLayerView: NSView {
     private var docking = false
     /// Where the mark stands in the middle, and its width there.
     private var lockupFrame = CGRect.zero
+    /// The mark's centre in the lockup, from the lockup's corner.
+    private var markOffset = CGPoint.zero
     /// Where the lockup landed, in this view's coordinates: the brand row's lockup.
     private(set) var landed: CGRect?
     /// Where the lockup is on screen now, in this view's coordinates.
@@ -393,16 +453,17 @@ final class LaunchLayerView: NSView {
         background.frame = bounds
         background.backgroundColor = colors.background
         root.addSublayer(background)
-        dots.frame = bounds
+        // The field covers the window; the dots and the mark are the chat pane's.
+        let field = paneRect() ?? bounds
+        dots.frame = field
         root.addSublayer(dots)
-        let p = LaunchTimeline.pitch(bounds.size)
+        let p = LaunchTimeline.pitch(field.size)
         let markWidth = p * CGFloat(Brand.dots2x.first?.count ?? 54)
         let size = BrandLockup.size(markWidth: markWidth)
         // The mark (not the lockup) stands in the middle.
-        let markCentre = CGPoint(
-            x: markWidth / 2, y: (-BrandLockup.box.minY + Brand.aspect / 2) * markWidth)
+        markOffset = LaunchLayerView.markOffset(markWidth: markWidth)
         lockupFrame = CGRect(
-            x: bounds.midX - markCentre.x, y: bounds.midY - markCentre.y, width: size.width,
+            x: field.midX - markOffset.x, y: field.midY - markOffset.y, width: size.width,
             height: size.height)
         lockup.frame = lockupFrame
         root.addSublayer(lockup)
@@ -462,7 +523,7 @@ final class LaunchLayerView: NSView {
     }
 
     private func buildFull(pitch p: CGFloat, scale: CGFloat) {
-        let flight = LaunchTimeline.flight(field: bounds.size)
+        let flight = LaunchTimeline.flight(field: dots.bounds.size)
         let lockEnd = LaunchTimeline.lockEnd
         let assemble = LaunchTimeline.assemble
         let travel = Double(flight.travelTime)
@@ -668,6 +729,36 @@ final class LaunchLayerView: NSView {
         CATransaction.commit()
         let left = LaunchTimeline.handoffDelay + LaunchTimeline.handoff
         timers.append(Timer.once(after: left) { [weak self] in self?.finish() })
+    }
+
+    /// The mark's centre in a lockup whose mark is `markWidth` wide, from its corner.
+    static func markOffset(markWidth: CGFloat) -> CGPoint {
+        CGPoint(x: markWidth / 2, y: (-BrandLockup.box.minY + Brand.aspect / 2) * markWidth)
+    }
+
+    /// The mark's centre in this view's coordinates, where it stands before the dock.
+    var markCentre: CGPoint {
+        CGPoint(x: lockupFrame.minX + markOffset.x, y: lockupFrame.minY + markOffset.y)
+    }
+
+    /// The chat pane in this view's coordinates (`LaunchStage.paneFrame`), the part of it
+    /// inside the overlay; nil before the pane is laid out.
+    func paneRect() -> CGRect? {
+        guard let pane = stage.paneFrame, let host = window?.contentView else { return nil }
+        let rect = convert(pane, from: host).intersection(bounds)
+        return rect.isNull || rect.width < 1 || rect.height < 1 ? nil : rect
+    }
+
+    /// The chat pane moved or was laid out after the overlay (the sidebar or the inspector
+    /// came in): the dots and the mark move to its middle, until the dock.
+    func recentre() {
+        guard built != nil, !docking, !finished, let field = paneRect() else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dots.position = CGPoint(x: field.midX, y: field.midY)
+        lockupFrame.origin = CGPoint(x: field.midX - markOffset.x, y: field.midY - markOffset.y)
+        lockup.frame = lockupFrame
+        CATransaction.commit()
     }
 
     /// The brand row's lockup in this view's coordinates, if it is on screen in this

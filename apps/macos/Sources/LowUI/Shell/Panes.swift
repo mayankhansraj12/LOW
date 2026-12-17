@@ -119,6 +119,8 @@ struct WorkspaceDetail: View {
                     if let session = model.sessions.model(for: id) {
                         SessionBannerView(model: model, session: id)
                         KeptScreens(sessions: model.sessions, shown: id)
+                            // Beside the inspector: the launch's mark is centred on it.
+                            .launchPane(.content)
                             .onChange(of: Activity(session), initial: true) { _, now in
                                 model.window.noteActivity(
                                     session: id, changes: now.changes, plan: now.plan)
@@ -140,6 +142,8 @@ struct WorkspaceDetail: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The chat pane, below the toolbar: the launch's mark stands in its middle.
+        .launchPane(.column)
         // The band's one bottom hairline, from the sidebar's edge to the window's (4.1).
         .overlay(alignment: .top) { CardDivider() }
         .background(look.color(.background))
