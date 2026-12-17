@@ -933,9 +933,7 @@ fn options<'a>(words: &[&'a str], flags: &[&str], valued: &[&str]) -> Option<Vec
             out.push(w);
         } else if flags.contains(&w) {
         } else if valued.contains(&w) {
-            if words.get(k).is_none() {
-                return None;
-            }
+            words.get(k)?;
             k += 1;
         } else if w
             .split_once('=')
