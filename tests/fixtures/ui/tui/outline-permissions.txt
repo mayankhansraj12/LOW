@@ -7,6 +7,7 @@ heading Default mode
 radio Plan
 radio Ask
 radio Accept edits
+radio Allow everything
 heading Sandbox
 toggle Run commands in the OS sandbox
 menu-button Network for sandboxed commands

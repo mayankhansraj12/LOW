@@ -715,6 +715,11 @@
             "detail": "Edits inside the project run. Commands still ask.",
             "label": "Accept edits",
             "value": "accept-edits"
+          },
+          {
+            "detail": "Applies only in folders where it was confirmed.",
+            "label": "Allow everything",
+            "value": "allow-all"
           }
         ],
         "kind": "radio_cards"

@@ -786,6 +786,11 @@ pub const MODES: &[Choice] = &[
         label: "Accept edits",
         detail: Some("Edits inside the project run. Commands still ask."),
     },
+    Choice {
+        value: V::Str("allow-all"),
+        label: "Allow everything",
+        detail: Some("Applies only in folders where it was confirmed."),
+    },
 ];
 
 const PERCENT: Control = Control::Number {
