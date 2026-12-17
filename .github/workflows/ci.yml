@@ -34,6 +34,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
+      # Seatbelt is on every Mac: its sandbox tests run and fail without it, never skip.
+      # Not set on the other two, which have their own sandbox jobs below.
+      - name: Require the sandbox (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: echo "LOW_SANDBOX_REQUIRE=1" >> "$GITHUB_ENV"
       # The app's window needs extra system libraries on Linux; the `app` job covers it.
       # Its UI code is plain egui and is tested here without a window.
       - run: cargo clippy --workspace --exclude low-app --all-targets -- -D warnings
