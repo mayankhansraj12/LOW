@@ -6,6 +6,10 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-17
+
+ChatGPT plan models offer the effort levels they take.
+
 ### Fixed
 - **ChatGPT plan models offer the efforts they take.** Every plan model offered low,
   medium and high, and a higher level sent high. Each model now offers the levels OpenAI's
@@ -1018,7 +1022,8 @@ was built; read them as a detailed description of how 0.1.0 behaves.
 - gpt-oss, Gemma 2/3 and other models whose sliding-window layout llama.cpp hard-codes
   are sized correctly (half of gpt-oss's layers use full attention, not none).
 
-[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/mayankhansraj12/LOW/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/mayankhansraj12/LOW/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/mayankhansraj12/LOW/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/mayankhansraj12/LOW/compare/v0.2.1...v0.2.2
