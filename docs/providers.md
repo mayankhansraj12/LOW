@@ -189,8 +189,9 @@ Requests go to `https://api.venice.ai/api/v1`. LOW asks Venice to leave out its 
 prompt (`venice_parameters.include_venice_system_prompt = false`), so a model gets LOW's
 instructions only. Which models read pictures and how much context each has come from
 Venice's model list. Venice caches prompts by itself, and LOW sends a cache key so a
-session's requests reach the same cache. Models reason at their own default effort: Venice's
-models differ in the efforts they take. A key is tested with Venice's free rate-limits
+session's requests reach the same cache. Each model's effort picker offers the levels
+Venice's model list names for it (Off where it takes `none`); a model whose effort cannot be
+set has no picker and reasons at its own default. A key is tested with Venice's free rate-limits
 endpoint, never by spending tokens. LOW ships no Venice prices: add a `[[prices]]` row to
 see costs ([config.md](config.md#usage-and-prices)).
 
@@ -348,7 +349,7 @@ Every command and flag is in [cli.md](cli.md).
 | PDFs | the PDF, or its text when large | the PDF on models that read images | the PDF when it fits | its text | its text | its text | its text, or the PDF with `pdf = true` | its text |
 | Web search | yes, on by default | no | when you turn it on | no | no | no | no | no |
 | Prompt caching | LOW's markers, `[cache]` lifetimes | automatic, with a cache key | automatic | Claude models: LOW's markers | automatic, with a cache key | none from LOW | none from LOW | the server's KV cache |
-| Reasoning effort | low to max | only without tools | the levels each model takes | yes | the model's default | no control | no control | through the chat template |
+| Reasoning effort | low to max | only without tools | the levels each model takes | yes | the levels each model takes | no control | no control | through the chat template |
 | Cost shown | LOW's prices | LOW's prices for listed models | "Included in your plan" | your `[[prices]]` | your `[[prices]]` | "Local" | your `[[prices]]`; "Local" on `127.0.0.1` | "Local" |
 
 - **Tools.** Every route gets LOW's tools. llama-server and Ollama models get shorter
