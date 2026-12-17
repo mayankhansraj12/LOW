@@ -1175,7 +1175,8 @@ pub struct AgentsConfig {
     pub timeout_secs: u64,
     /// Prompt tokens over the child's run; 0 for no limit.
     pub max_tokens: u64,
-    /// Input tokens of all the sub-agents one message starts; 0 for no limit.
+    /// Input tokens of all the sub-agents one message starts; 0 for no limit. Three million
+    /// by default, so 24 at once each have room for more than a short job.
     pub turn_max_tokens: u64,
     /// Their time together, not counting time spent waiting for the user; 0 for no limit.
     pub turn_timeout_secs: u64,
@@ -1201,7 +1202,7 @@ impl Default for AgentsConfig {
             max_steps: 40,
             timeout_secs: 900,
             max_tokens: 300_000,
-            turn_max_tokens: 1_000_000,
+            turn_max_tokens: 3_000_000,
             turn_timeout_secs: 1800,
             turn_max_cost_usd: 0.0,
             tools: ["bash", "fetch", "glob", "grep", "read"]
@@ -1622,7 +1623,7 @@ sound = true
         let c: Config = toml::from_str("").unwrap();
         assert_eq!(c.agents.parallel, 8);
         assert_eq!(c.agents.parallel(), 8);
-        assert_eq!(c.agents.turn_max_tokens, 1_000_000);
+        assert_eq!(c.agents.turn_max_tokens, 3_000_000);
         assert_eq!(c.agents.turn_timeout_secs, 1800);
         assert_eq!(c.agents.turn_max_cost_usd, 0.0);
 
