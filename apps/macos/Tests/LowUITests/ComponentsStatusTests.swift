@@ -129,6 +129,53 @@ struct ComponentsStatusTests {
         #expect(!mark.isGliding)
     }
 
+    @Test("the working mark reads clearly: text-coloured bars, a larger light with a glow")
+    func workingMarkStrength() throws {
+        #expect(WorkingIndicator.barsRole == .text)
+        for name in ["low-dark", "low-light"] {
+            let palette = try #require(Palette.builtin[name])
+            let glow = WorkingIndicator.glow(palette)
+            #expect(glow.color == palette.layer(.glow).color)
+            #expect(glow.alpha == min(1, palette.layer(.glow).alpha * 2), "\(name)")
+            #expect(palette.rgb(WorkingIndicator.barsRole) != palette.rgb(.textMuted), "\(name)")
+        }
+        // The light is larger than the brand's hole, and its hole stays inside the lower bar.
+        let w: CGFloat = 16
+        let light = WorkingMarkView.lightRadius(width: w)
+        #expect(light > Brand.holeRadius * w * 1.3)
+        #expect(light * WorkingMarkView.holeScale < Brand.lower.height * w / 2)
+
+        let (window, hosting) = host(
+            Spinner(.statusLine, isAnimating: true), look: Look(palette: .lowLight))
+        defer { window.close() }
+        let mark = try #require(find(WorkingMarkView.self, in: hosting).first)
+        #expect(mark.lightLayer.shadowOpacity >= 0.8)
+        #expect(mark.lightLayer.shadowRadius > 1.5)
+        #expect(mark.lightLayer.shadowPath != nil)
+        #expect(mark.barsLayer.fillColor == Palette.lowLight.rgb(.text).cgColor)
+    }
+
+    @Test("the working mark glides after a first layout at zero width and after a re-attach")
+    func workingMarkRestarts() throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 100, height: 40), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let container = try #require(window.contentView)
+        let mark = WorkingMarkView(frame: .zero)
+        container.addSubview(mark)
+        mark.layoutSubtreeIfNeeded()
+        #expect(!mark.isGliding)
+        mark.setFrameSize(NSSize(width: 16, height: 16 * Brand.aspect))
+        mark.layoutSubtreeIfNeeded()
+        #expect(mark.isGliding)
+        mark.removeFromSuperview()
+        #expect(!mark.isGliding)
+        container.addSubview(mark)
+        #expect(mark.isGliding)
+    }
+
     @Test("the light's phase runs from the hole mirrored at the left end to the hole")
     func workingPhase() {
         #expect(abs(WorkingIndicator.lightX(phase: 1) - Double(Brand.hole.x)) < 1e-9)

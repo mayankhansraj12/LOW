@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 
 /// The working indicator (ui-spec 5.9, 3.8; plan-frontier 1.7 #11): the mark at 16 pt in
-/// `text_muted`, its light (the hole of the lower bar) lit in `accent` in a ring of `glow`,
-/// gliding along the lower bar and back every `working_ms` (1.6 s) on `in_out`. Phase 0 is
-/// the left end, the hole mirrored; phase 1 is the hole (`low_view::motion::working_phase`).
+/// `text`, its light (the hole of the lower bar) lit in `accent`, larger than the brand's
+/// hole, in a ring of `glow` at twice its alpha and a soft `accent` glow around it, gliding
+/// along the lower bar and back every `working_ms` (1.6 s) on `in_out`. Phase 0 is the left
+/// end, the hole mirrored; phase 1 is the hole (`low_view::motion::working_phase`).
 ///
 /// It is the one ambient indicator. A `CAKeyframeAnimation` on `CAShapeLayer`s runs it, so
 /// the render server draws every frame and the app applies no updates: SwiftUI's body is
@@ -24,13 +25,22 @@ public struct WorkingIndicator: View {
             SteppedSpinner(interval: WorkingIndicator.steppedInterval)
         } else {
             WorkingMark(
-                bars: look.palette.rgb(.textMuted), light: look.palette.rgb(.accent),
-                glow: look.palette.layer(.glow)
+                bars: look.palette.rgb(WorkingIndicator.barsRole),
+                light: look.palette.rgb(.accent), glow: WorkingIndicator.glow(look.palette)
             )
             .frame(
                 width: look.scaled(WorkingIndicator.width),
                 height: look.scaled(WorkingIndicator.width) * Brand.aspect)
         }
+    }
+
+    /// The bars' colour: `text`, so the mark reads at a glance in every theme.
+    public static let barsRole = ColorRole.text
+
+    /// The ring around the light: the palette's `glow` at twice its alpha.
+    public static func glow(_ palette: Palette) -> Layer {
+        let glow = palette.layer(.glow)
+        return Layer(color: glow.color, alpha: min(1, glow.alpha * 2))
     }
 
     /// Seconds between the reduced tier's steps: `spinner_fps_reading` (4) a second.
@@ -85,8 +95,13 @@ struct WorkingMark: NSViewRepresentable {
 final class WorkingMarkView: NSView {
     /// The animations' key on both layers.
     static let key = "working"
-    /// The moving hole's radius over the light's.
-    static let holeScale: CGFloat = 1.45
+    /// The light's radius over the brand's hole's: larger, so it reads at 16 pt.
+    static let lightScale: CGFloat = 1.4
+    /// The moving hole's radius over the light's; it stays inside the lower bar.
+    static let holeScale: CGFloat = 1.3
+    /// The soft glow around the light, in the mark's unit, and how strong it is.
+    static let shadowRadius: CGFloat = 0.12
+    static let shadowOpacity: Float = 0.9
 
     let barsLayer = CAShapeLayer()
     let lightLayer = CAShapeLayer()
@@ -113,6 +128,7 @@ final class WorkingMarkView: NSView {
         CATransaction.setDisableActions(true)
         barsLayer.fillColor = bars.cgColor
         lightLayer.fillColor = light.cgColor
+        lightLayer.shadowColor = light.cgColor
         haloLayer.fillColor = glow.color.cgColor(alpha: glow.alpha)
         CATransaction.commit()
     }
@@ -125,9 +141,14 @@ final class WorkingMarkView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         barsLayer.frame = bounds
-        let r = Brand.holeRadius * w
+        let r = WorkingMarkView.lightRadius(width: w)
         lightLayer.path = CGPath(
             ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r), transform: nil)
+        // A soft glow of the light's colour; the path spares the render server a pass.
+        lightLayer.shadowPath = lightLayer.path
+        lightLayer.shadowOffset = .zero
+        lightLayer.shadowRadius = WorkingMarkView.shadowRadius * w
+        lightLayer.shadowOpacity = WorkingMarkView.shadowOpacity
         // The glow fills the hole around the light.
         let halo = WorkingMarkView.holeScale * r
         haloLayer.path = CGPath(
@@ -138,6 +159,12 @@ final class WorkingMarkView: NSView {
         lightLayer.position = WorkingMarkView.light(width: w, phase: 1)
         CATransaction.commit()
         restart()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        // A first frame of zero width lays out nothing; the real one must glide.
+        if newSize.width != laidOutWidth { needsLayout = true }
     }
 
     override func viewDidMoveToWindow() {
@@ -190,6 +217,11 @@ final class WorkingMarkView: NSView {
         return a
     }
 
+    /// The light's radius for a mark `width` wide.
+    static func lightRadius(width w: CGFloat) -> CGFloat {
+        Brand.holeRadius * w * lightScale
+    }
+
     /// The light's centre at a phase, for a mark `width` wide.
     static func light(width w: CGFloat, phase: Double) -> CGPoint {
         CGPoint(x: CGFloat(WorkingIndicator.lightX(phase: phase)) * w, y: Brand.hole.y * w)
@@ -210,7 +242,7 @@ final class WorkingMarkView: NSView {
             cornerHeight: Brand.lowerRadius * w)
         let c = light(width: w, phase: phase)
         // The hole is a little wider than the light; the glow fills the ring between.
-        let r = Brand.holeRadius * w * holeScale
+        let r = lightRadius(width: w) * holeScale
         path.addEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
         return path
     }
