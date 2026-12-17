@@ -1540,8 +1540,37 @@ fn draw_big_header(
 }
 
 /// The header's mode (ui-spec.md 5.17's calm chip): the mode's name on the surface with a
-/// dot in its state's colour. Allow everything alone stays loud (plan 3.1.3).
+/// dot in its state's colour. Allow everything alone stays loud (plan 3.1.3). After it, in
+/// every mode, how the session runs its commands ([`sandbox_chip`]).
 pub fn mode_chip(app: &App) -> Vec<Span<'static>> {
+    let mut spans = mode_only(app);
+    spans.extend(sandbox_chip(app));
+    spans
+}
+
+/// The session's own sandbox, quiet ("sandbox on", "sandbox off"), in the warning colour
+/// only when its commands are refused or there is no sandbox here; nothing while the host
+/// has not said.
+pub fn sandbox_chip(app: &App) -> Vec<Span<'static>> {
+    let Some(sb) = &app.state.sandbox else {
+        return Vec::new();
+    };
+    let chip = low_view::sandbox::chip(sb);
+    let st = if chip.warn {
+        app.pal.warning()
+    } else {
+        app.pal.muted()
+    };
+    // The calm chip ends with a space of its own; Allow everything's block does not.
+    let gap = if app.state.mode == low_types::PermissionMode::AllowAll {
+        " "
+    } else {
+        ""
+    };
+    vec![s(gap, app.pal.text()), s(format!("{} ", chip.text), st)]
+}
+
+fn mode_only(app: &App) -> Vec<Span<'static>> {
     use low_types::PermissionMode as M;
     let pal = &app.pal;
     let mode = app.state.mode;
@@ -2758,29 +2787,26 @@ fn draw_allow_all(f: &mut Frame, app: &App, body: Rect, info: Option<&low_types:
             vec![s("  ", st)],
         ));
     };
-    match info {
-        Some(i) if i.sandbox => item(
-            "◆",
-            pal.accent(),
-            format!(
-                "Sandbox on: commands can write only inside this project{}. Leaving the \
-                 sandbox still asks.",
-                if i.network {
-                    ""
-                } else {
-                    " and cannot use the network"
-                }
-            ),
-        ),
-        Some(_) => item(
-            "!",
-            pal.warning(),
-            "Sandbox off: commands can change anything you can.".into(),
-        ),
+    // The session's own sandbox; while the host has not said, what Settings says.
+    use low_view::sandbox::AllowAllLine;
+    let fallback = info.map(|i| low_types::SessionSandbox {
+        state: if i.sandbox {
+            low_types::SandboxState::Verified
+        } else {
+            low_types::SandboxState::Off
+        },
+        net: low_types::NetMode::from_bool(i.network),
+        ..Default::default()
+    });
+    match app.state.sandbox.as_ref().or(fallback.as_ref()) {
+        Some(sb) => match low_view::sandbox::allow_all_line(sb) {
+            AllowAllLine::Shield(words) => item("◆", pal.accent(), words),
+            AllowAllLine::Warning(words) => item("!", pal.warning(), format!("{words}.")),
+        },
         None => item(
             "◆",
             pal.accent(),
-            "Commands run inside the sandbox when it is on; leaving it still asks.".into(),
+            "Commands start inside the sandbox when it is on.".into(),
         ),
     }
     let asks = info.map_or(0, |i| i.ask_rules.len());

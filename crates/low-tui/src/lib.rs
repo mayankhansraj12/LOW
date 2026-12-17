@@ -672,6 +672,12 @@ impl TuiSession {
 
     /// Draw the whole interface into the frame.
     pub fn draw(&mut self, frame: &mut Frame) {
+        // How the session runs its commands, as this process's host keeps it: the header,
+        // the Allow everything confirmation and the command rows say the session's own.
+        let own = low_core::sandbox::session_report(&self.app.state.session.id.0);
+        if self.app.state.sandbox != own {
+            self.app.state.set_sandbox(own);
+        }
         render::draw(frame, &mut self.app);
     }
 
@@ -2181,7 +2187,9 @@ mod tests {
         for words in [
             "Allow everything in app?",
             "LOW will edit files and run commands in this session without asking.",
-            "Sandbox on: commands can write only inside this project and cannot use the network.",
+            "Sandbox on: commands start inside it and can write only inside this project and \
+             cannot use the",
+            "network. One the sandbox stops may run again outside it without asking.",
             "Still asked: erasing a disk or your home folder; your 2 \"ask first\" rules.",
             "Still blocked: keys and credentials; your deny rules.",
             "It lasts until you change the mode or this session closes. It is never a default.",
@@ -2216,6 +2224,50 @@ mod tests {
                 mode: PermissionMode::Ask
             })
         );
+    }
+
+    /// A session opened with the sandbox off says so beside its mode and in the Allow
+    /// everything confirmation, although Settings has it on now (the hook says so).
+    #[test]
+    fn the_session_says_its_own_sandbox_not_settings() {
+        let mut snap = snapshot();
+        let id = format!("tui-own-sandbox-{}", std::process::id());
+        snap.session.id = SessionId(id.clone());
+        let d = std::env::temp_dir().join(&id);
+        let home = d.clone();
+        let paths = low_core::config::Paths::from_env(
+            move |k| (k == "LOW_HOME").then(|| home.clone()),
+            None,
+        );
+        let off = low_core::sandbox::for_session(
+            &low_core::config::Config::default(),
+            &paths,
+            &d,
+            &d.join(&id),
+            &[],
+        );
+        let mut tui = TuiSession::new(&snap, options());
+        tui.set_allow_all(Box::new(Confirmations {
+            sandbox: true,
+            ..Default::default()
+        }));
+        let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(
+            screen(&term).contains("● ask sandbox off"),
+            "{}",
+            screen(&term)
+        );
+        tui.set_draft("/mode allow-all");
+        tui.on_key(key(KeyCode::Enter), &Sent::default());
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(
+            s.contains("Sandbox off: commands can change anything you can."),
+            "{s}"
+        );
+        assert!(!s.contains("Sandbox on"), "{s}");
+        drop(off);
     }
 
     #[test]
