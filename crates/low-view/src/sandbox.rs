@@ -135,6 +135,20 @@ pub fn outside_mark(s: Option<&SessionSandbox>, outside: bool) -> Option<&'stati
     (outside && s.is_some_and(SessionSandbox::on)).then_some(words::OUTSIDE_SANDBOX)
 }
 
+/// The state Settings › Permissions › Sandbox says under "Run commands in the OS
+/// sandbox": with the switch on and no sandbox here, that commands run unsandboxed, so
+/// the switch's "on" is not read as "sandboxed".
+pub fn status_word(s: &SandboxStatus) -> &'static str {
+    match s.state {
+        SandboxState::Off => words::SANDBOX_OFF,
+        SandboxState::Checking => words::SANDBOX_CHECKING,
+        SandboxState::Verified => words::SANDBOX_VERIFIED,
+        SandboxState::Failed => words::SANDBOX_FAILED,
+        SandboxState::Unavailable if s.enabled => words::SANDBOX_SWITCH_UNAVAILABLE,
+        SandboxState::Unavailable => words::SANDBOX_UNAVAILABLE,
+    }
+}
+
 /// A row's details with the mark after them: `exit 1 · 3.2 s · outside the sandbox`.
 pub fn with_mark(details: String, mark: Option<&str>) -> String {
     match mark {
@@ -292,5 +306,22 @@ mod tests {
         );
         assert_eq!(with_mark(String::new(), Some("m")), "m");
         assert_eq!(with_mark("exit 0".into(), None), "exit 0");
+    }
+
+    #[test]
+    fn settings_say_on_but_unsandboxed_with_no_sandbox_here() {
+        let mut s = SandboxStatus {
+            state: SandboxState::Unavailable,
+            enabled: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            status_word(&s),
+            "On, but there is no sandbox on this computer: commands run unsandboxed"
+        );
+        s.enabled = false;
+        assert_eq!(status_word(&s), "Not available on this computer");
+        s.state = SandboxState::Verified;
+        assert_eq!(status_word(&s), "Verified");
     }
 }
