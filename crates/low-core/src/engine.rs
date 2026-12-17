@@ -6219,7 +6219,18 @@ impl Engine {
             }
             return;
         }
-        let id = self.request_id();
+        // The same request another sub-agent asks already (the same tool, the same
+        // command or target) is shown once: this one waits for that answer.
+        let same = b
+            .subs
+            .iter()
+            .flat_map(|s| s.relayed.iter())
+            .find(|x| same_request(&x.req.call, &r.call))
+            .map(|x| x.id);
+        let id = match same {
+            Some(id) => id,
+            None => self.request_id(),
+        };
         let s = &mut b.subs[i];
         let req = ApprovalRequest {
             id,
@@ -6250,8 +6261,10 @@ impl Engine {
             req: req.clone(),
         });
         let slot = s.slot;
-        self.pending.push(Pending::Approval(req.clone()));
-        self.emit(Event::ApprovalRequested(req));
+        if same.is_none() {
+            self.pending.push(Pending::Approval(req.clone()));
+            self.emit(Event::ApprovalRequested(req));
+        }
         if let Some(slot) = slot {
             let n = &mut self.turn_agents[slot].node;
             n.status = low_types::AgentStatus::Waiting;
@@ -6264,16 +6277,20 @@ impl Engine {
         }
     }
 
-    /// The user answered a request a sub-agent of the batch asked: it is granted here as
-    /// the session's own would be, and the sub-agent is told to go on once (or not at all).
-    /// A rule granted answers the other sub-agents' requests it now allows.
+    /// The user answered a request sub-agents of the batch asked: it is granted here as
+    /// the session's own would be, and each sub-agent that waits for it (one, or several
+    /// that asked the same) is told to go on once (or not at all). A rule granted answers
+    /// the other sub-agents' requests it now allows.
     fn sub_answered(&mut self, b: &mut Batch, request: RequestId, decision: Decision) {
-        let Some((i, k)) = b.subs.iter().enumerate().find_map(|(i, s)| {
-            s.relayed
-                .iter()
-                .position(|r| r.id == request)
-                .map(|k| (i, k))
-        }) else {
+        let waiting = |b: &Batch| {
+            b.subs.iter().enumerate().find_map(|(i, s)| {
+                s.relayed
+                    .iter()
+                    .position(|r| r.id == request)
+                    .map(|k| (i, k))
+            })
+        };
+        let Some((i, k)) = waiting(b) else {
             return;
         };
         let req = b.subs[i].relayed[k].req.clone();
@@ -6289,7 +6306,9 @@ impl Engine {
             Decision::Deny { .. } => given,
             _ => Decision::AllowOnce,
         };
-        self.answer_relayed(b, i, k, to_child);
+        while let Some((i, k)) = waiting(b) {
+            self.answer_relayed(b, i, k, to_child.clone());
+        }
         if !matches!(decision, Decision::AllowOnce | Decision::Deny { .. }) {
             self.settle_relayed(b);
         }
@@ -6312,12 +6331,17 @@ impl Engine {
                 }
             }
         }
+        let mut told: Vec<RequestId> = Vec::new();
         for (i, id) in allowed {
             let Some(k) = b.subs[i].relayed.iter().position(|r| r.id == id) else {
                 continue;
             };
-            let call = b.subs[i].call.id.clone();
-            self.decided(id, &call, Some(&Decision::AllowOnce));
+            // Sub-agents that asked the same wait for one request: it is decided once.
+            if !told.contains(&id) {
+                told.push(id);
+                let call = b.subs[i].relayed[k].req.call.id.clone();
+                self.decided(id, &call, Some(&Decision::AllowOnce));
+            }
             self.answer_relayed(b, i, k, Decision::AllowOnce);
         }
     }
@@ -6405,12 +6429,20 @@ impl Engine {
         s.grace
             .get_or_insert(tokio::time::Instant::now() + CHILD_GRACE);
         let call = s.call.id.clone();
+        let slot = s.slot;
         for r in std::mem::take(&mut s.relayed) {
+            // Another sub-agent that asked the same still waits for it.
+            if b.subs
+                .iter()
+                .any(|o| o.relayed.iter().any(|x| x.id == r.id))
+            {
+                continue;
+            }
             self.pending
                 .retain(|p| !matches!(p, Pending::Approval(a) if a.id == r.id));
             self.decided(r.id, &call, Some(&Decision::Deny { feedback: None }));
         }
-        if let Some(slot) = s.slot {
+        if let Some(slot) = slot {
             let n = &mut self.turn_agents[slot].node;
             n.pending.clear();
             if n.status == low_types::AgentStatus::Waiting {
@@ -6553,8 +6585,14 @@ impl Engine {
         let call = s.call.clone();
         let (stopped, slot, spill) = (s.stopped, s.slot, s.spill);
         for r in std::mem::take(&mut s.relayed) {
-            self.pending
-                .retain(|p| !matches!(p, Pending::Approval(a) if a.id == r.id));
+            if !b
+                .subs
+                .iter()
+                .any(|o| o.relayed.iter().any(|x| x.id == r.id))
+            {
+                self.pending
+                    .retain(|p| !matches!(p, Pending::Approval(a) if a.id == r.id));
+            }
         }
         // The node as it ends, kept with the call's summary.
         let node = slot.map(|slot| {
@@ -6978,8 +7016,22 @@ impl Sub {
 }
 
 /// A sub-agent's request, as its parent asked it.
+/// Two sub-agents' calls ask the same: the same tool with the same input, the model's
+/// `description` of it aside.
+fn same_request(a: &ToolCall, b: &ToolCall) -> bool {
+    let bare = |v: &Value| match v {
+        Value::Object(m) => {
+            let mut m = m.clone();
+            m.remove("description");
+            Value::Object(m)
+        }
+        other => other.clone(),
+    };
+    a.name == b.name && bare(&a.input) == bare(&b.input)
+}
+
 struct Relayed {
-    /// The parent's request.
+    /// The parent's request; sub-agents that asked the same share it.
     id: RequestId,
     /// The child's.
     theirs: RequestId,

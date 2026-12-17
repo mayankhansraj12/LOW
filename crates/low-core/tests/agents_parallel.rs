@@ -614,13 +614,15 @@ async fn allowing_for_the_session_answers_the_other_sub_agents_request_too() {
         answer(&[task("t3", "Third", "Job three: and again.")]),
         MockReply::text("All made."),
     ]));
-    let make = |t: &str| Scripted::new([Step::Reply(bash("touch made.txt")), text(t)]);
+    // Two commands of one pattern: the same request would be asked once anyway.
+    let make =
+        |f: &str, t: &str| Scripted::new([Step::Reply(bash(&format!("touch -c {f}"))), text(t)]);
     let model = by_task(
         parent.clone(),
         vec![
-            ("Job one", make("Made it.")),
-            ("Job two", make("Made it again.")),
-            ("Job three", make("Made it a third time.")),
+            ("Job one", make("made.txt", "Made it.")),
+            ("Job two", make("again.txt", "Made it again.")),
+            ("Job three", make("third.txt", "Made it a third time.")),
         ],
     );
     let handle = spawn(config(model, &dir, false));
@@ -704,43 +706,119 @@ async fn a_mode_change_during_a_batch_settles_what_it_allows() {
     handle.send(Op::Shutdown);
 }
 
+/// Both sub-agents wait on a request: their nodes say so.
+fn both_waiting(seen: &[Event]) -> bool {
+    ["t1", "t2"].iter().all(|c| {
+        nodes_of(seen, c)
+            .pop()
+            .is_some_and(|n| n.status == AgentStatus::Waiting && !n.pending.is_empty())
+    })
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_risk_is_asked_for_each_sub_agent() {
-    let dir = tmp("risk");
+async fn the_same_request_from_two_sub_agents_is_asked_once() {
+    let dir = tmp("same");
     let (parent, _model, handle) = two_asking(&dir, "cat /etc/hosts", "cat /etc/hosts");
     let (_snap, mut rx) = handle.attach().await.unwrap();
-    let mut answered: Vec<low_types::RequestId> = Vec::new();
-    let mut early = None;
+    let mut answered = false;
     let events = drive(&handle, &mut rx, "Read it twice", |_, seen| {
         let asked = requests(seen);
-        if asked.len() < 2 {
+        if answered || asked.is_empty() || !both_waiting(seen) {
             return Vec::new();
         }
-        let (first, second) = (asked[0].id, asked[1].id);
-        if answered.is_empty() {
-            answered.push(first);
-            return vec![Op::Approval {
-                request: first,
-                decision: Decision::AllowSession,
-            }];
-        }
-        // The second is still asked once the first was answered for the session.
-        let first_done = decided(seen, first).is_some();
-        if decided(seen, second).is_some() && !answered.contains(&second) {
-            early = Some(second);
-        }
-        if first_done && !answered.contains(&second) {
-            answered.push(second);
-            return vec![Op::Approval {
-                request: second,
-                decision: Decision::AllowOnce,
-            }];
-        }
-        Vec::new()
+        answered = true;
+        // Once: it lets both through, and grants nothing.
+        vec![Op::Approval {
+            request: asked[0].id,
+            decision: Decision::AllowOnce,
+        }]
     })
     .await;
-    assert_eq!(early, None, "a risk is never answered by a grant");
-    assert_eq!(requests(&events).len(), 2);
+    let asked = requests(&events);
+    assert_eq!(asked.len(), 1, "asked once for both: {asked:#?}");
+    assert_eq!(decided(&events, asked[0].id), Some(true));
+    let told = events
+        .iter()
+        .filter(|e| matches!(e, Event::ApprovalDecided { .. }))
+        .count();
+    assert_eq!(told, 1, "decided once");
+    assert_eq!(result_of(&parent, 1, "t1").1, "Made one.");
+    assert_eq!(result_of(&parent, 1, "t2").1, "Made two.");
+    assert!(last_node(&events, "t1").pending.is_empty());
+    assert!(last_node(&events, "t2").pending.is_empty());
+    assert!(handle.attach().await.unwrap().0.pending.is_empty());
+    handle.send(Op::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_denial_of_the_same_request_reaches_both_sub_agents() {
+    let dir = tmp("same-deny");
+    let (parent, _model, handle) = two_asking(&dir, "touch same.txt", "touch same.txt");
+    let (_snap, mut rx) = handle.attach().await.unwrap();
+    let mut answered = false;
+    let events = drive(&handle, &mut rx, "Make it twice", |_, seen| {
+        let asked = requests(seen);
+        if answered || asked.is_empty() || !both_waiting(seen) {
+            return Vec::new();
+        }
+        answered = true;
+        vec![Op::Approval {
+            request: asked[0].id,
+            decision: Decision::Deny { feedback: None },
+        }]
+    })
+    .await;
+    assert_eq!(requests(&events).len(), 1);
+    assert_eq!(result_of(&parent, 1, "t1").1, "Made one.");
+    assert_eq!(result_of(&parent, 1, "t2").1, "Made two.");
+    assert!(!dir.join("same.txt").exists(), "denied for both");
+    handle.send(Op::Shutdown);
+}
+
+/// "Once" lets the request through once: the same request from a sub-agent that asks
+/// after the answer is asked again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_request_after_an_answer_once_is_asked_again() {
+    let dir = tmp("same-later");
+    let parent = Arc::new(MockProvider::new([
+        answer(&[
+            task("t1", "Make one", "Job one: make it."),
+            task("t2", "Make two", "Job two: make it."),
+        ]),
+        MockReply::text("Both done."),
+    ]));
+    let second = Scripted::new([
+        Step::After(Duration::from_millis(400), bash("cat /etc/hosts")),
+        text("Made two."),
+    ]);
+    let model = by_task(
+        parent.clone(),
+        vec![
+            (
+                "Job one",
+                Scripted::new([Step::Reply(bash("cat /etc/hosts")), text("Made one.")]),
+            ),
+            ("Job two", second),
+        ],
+    );
+    let handle = spawn(config(model, &dir, false));
+    let (_snap, mut rx) = handle.attach().await.unwrap();
+    let mut answered: Vec<low_types::RequestId> = Vec::new();
+    let events = drive(&handle, &mut rx, "Read it twice", |_, seen| {
+        let mut ops = Vec::new();
+        for r in requests(seen) {
+            if !answered.contains(&r.id) {
+                answered.push(r.id);
+                ops.push(Op::Approval {
+                    request: r.id,
+                    decision: Decision::AllowOnce,
+                });
+            }
+        }
+        ops
+    })
+    .await;
+    assert_eq!(requests(&events).len(), 2, "asked again after once");
     assert_eq!(result_of(&parent, 1, "t1").1, "Made one.");
     assert_eq!(result_of(&parent, 1, "t2").1, "Made two.");
     handle.send(Op::Shutdown);
