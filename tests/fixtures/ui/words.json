@@ -55,6 +55,7 @@
     "ALLOWED_DOMAIN": "Allowed {domain} for this session. To always allow it: Settings › Permissions › Sandbox.",
     "ALLOWLIST_NEEDS_BWRAP": "The allowlist needs bubblewrap.",
     "ALLOWLIST_NOT_ON_WINDOWS": "The allowlist is not available on Windows yet: this sandbox cannot hold commands to the proxy.",
+    "ALLOW_ALL_DEFAULT_USER_ONLY": "Only your settings can make Allow everything the default mode.",
     "ALLOW_ALL_LEAVE": "One the sandbox stops may run again outside it without asking, unless it reads credentials, runs as administrator or runs what LOW cannot read.",
     "ALLOW_ALL_LEAVE_ASKS": "Leaving the sandbox still asks.",
     "ALLOW_ALL_NET_ALLOWLIST": " and reach only the allowed domains",

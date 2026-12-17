@@ -2921,13 +2921,20 @@ impl Settings {
 
     /// Why a choice cannot be made. "Default" (effort) can always be: it takes the key out
     /// of config.toml ([`SettingsEffect::Unset`]). The network's Allowlist cannot where the
-    /// sandbox cannot hold commands to LOW's proxy ([`allowlist_reason`]).
+    /// sandbox cannot hold commands to LOW's proxy ([`allowlist_reason`]). Allow everything
+    /// is the default mode only in config.toml: a project's file that sets it is refused.
     pub fn choice_reason(&self, row: &Row, choice: &Choice) -> Option<String> {
         self.choice_reason_on(Os::current(), row, choice)
     }
 
     /// [`Settings::choice_reason`] on `os`.
     pub fn choice_reason_on(&self, os: Os, row: &Row, choice: &Choice) -> Option<String> {
+        if row.id == "permissions.default_mode"
+            && choice.value == V::Str("allow-all")
+            && self.scope != Scope::User
+        {
+            return Some(words::ALLOW_ALL_DEFAULT_USER_ONLY.to_string());
+        }
         (row.id == "sandbox.network" && choice.value == V::Str(ALLOWLIST))
             .then(|| allowlist_reason(os, self.facts.sandbox.as_ref()))
             .flatten()
@@ -5160,6 +5167,25 @@ mod tests {
                 .unwrap()
                 .contains("next time a model loads")
         );
+    }
+
+    /// Allow everything is not offered as a project's default mode: the engine refuses a
+    /// project's file that sets it.
+    #[test]
+    fn allow_everything_is_the_default_only_in_your_settings() {
+        let mut m = loaded();
+        let row = row_by_id("permissions.default_mode").unwrap();
+        let all = MODES.last().unwrap();
+        assert_eq!(all.value, V::Str("allow-all"));
+        assert_eq!(m.settings.choice_reason(row, all), None);
+        m.settings.layers.folder = Some("/work/api".into());
+        act(&mut m, SettingsAction::Scope(Scope::ProjectLocal));
+        assert_eq!(m.settings.scope, Scope::ProjectLocal);
+        assert_eq!(
+            m.settings.choice_reason(row, all).as_deref(),
+            Some(words::ALLOW_ALL_DEFAULT_USER_ONLY)
+        );
+        assert_eq!(m.settings.choice_reason(row, &MODES[2]), None);
     }
 
     #[test]

@@ -571,6 +571,8 @@ words! { SHARED:
     NETWORK_HELP = "Off: none. On: any address. Allowlist: only the domains chosen below, through LOW's proxy; a program that does not use the proxy cannot connect.";
     /// The tag of a choice that cannot be made here, in the terminal's list of choices.
     NOT_HERE = "not available here";
+    /// Why Allow everything is not a choice for a project's default mode.
+    ALLOW_ALL_DEFAULT_USER_ONLY = "Only your settings can make Allow everything the default mode.";
     /// The rows of the allowlist, `[shell]` and `[rewind]`.
     ALLOW_SETS_ROW = "Sites commands may reach";
     OTHER_DOMAINS_ROW = "Other domains";
