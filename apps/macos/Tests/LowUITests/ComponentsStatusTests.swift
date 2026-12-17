@@ -96,7 +96,7 @@ struct ComponentsStatusTests {
         return (window, hosting)
     }
 
-    @Test("the working indicator glides by a layer animation, only while in a window (1.7 #11)")
+    @Test("the working indicator glides by layer animations, only while in a window (1.7 #11)")
     func workingIndicator() throws {
         let (window, hosting) = host(Spinner(.statusLine, isAnimating: true))
         defer { window.close() }
@@ -110,50 +110,70 @@ struct ComponentsStatusTests {
             "\(mark.bounds.height) at \(window.backingScaleFactor)x")
         #expect(mark.isGliding)
         let glide = try #require(
-            mark.lightLayer.animation(forKey: WorkingMarkView.key) as? CAKeyframeAnimation)
+            mark.headLayer.animation(forKey: WorkingMarkView.key) as? CAKeyframeAnimation)
         #expect(glide.duration == 1.6)
         #expect(glide.repeatCount == .infinity)
-        #expect(glide.keyTimes == [0, 0.5, 1])
         let points = (glide.values ?? []).compactMap { ($0 as? NSValue)?.pointValue }
-        // Left end, the hole, the left end; along the lower bar's middle.
-        #expect(points.count == 3)
-        #expect(abs(points[1].x - Brand.hole.x * 16) < 0.01)
+        // From the left end (the hole mirrored) to the hole and back, along the lower bar's
+        // middle, sampled from the `in_out` curve.
+        #expect(points.count == WorkingMarkView.samples + 1)
         #expect(abs(points[0].x - (1 - Brand.hole.x) * 16) < 0.01)
-        #expect(points[0] == points[2])
+        #expect(abs(points[WorkingMarkView.samples / 2].x - Brand.hole.x * 16) < 0.01)
+        #expect(points.first == points.last)
         #expect(points.allSatisfy { abs($0.y - Brand.hole.y * 16) < 0.01 })
-        // Both layers start together, so the hole and the light stay one.
-        let bars = try #require(mark.barsLayer.animation(forKey: WorkingMarkView.key))
-        #expect(bars.beginTime == glide.beginTime)
+        // The halo and the trail start with the light, so they stay one.
+        let halo = try #require(mark.haloLayer.animation(forKey: WorkingMarkView.key))
+        let trail = try #require(mark.trailLayer.animation(forKey: WorkingMarkView.key))
+        #expect(halo.beginTime == glide.beginTime && trail.beginTime == glide.beginTime)
 
         // Out of the window: no animation is left.
         mark.removeFromSuperview()
         #expect(!mark.isGliding)
     }
 
-    @Test("the working mark reads clearly: text-coloured bars, a larger light with a glow")
-    func workingMarkStrength() throws {
+    @Test("the working mark as 5.9 draws it: bars in text, the light in accent in a ring")
+    func workingMarkParts() throws {
         #expect(WorkingIndicator.barsRole == .text)
-        for name in ["low-dark", "low-light"] {
-            let palette = try #require(Palette.builtin[name])
-            let glow = WorkingIndicator.glow(palette)
-            #expect(glow.color == palette.layer(.glow).color)
-            #expect(glow.alpha == min(1, palette.layer(.glow).alpha * 2), "\(name)")
-            #expect(palette.rgb(WorkingIndicator.barsRole) != palette.rgb(.textMuted), "\(name)")
-        }
-        // The light is larger than the brand's hole, and its hole stays inside the lower bar.
-        let w: CGFloat = 16
-        let light = WorkingMarkView.lightRadius(width: w)
-        #expect(light > Brand.holeRadius * w * 1.3)
-        #expect(light * WorkingMarkView.holeScale < Brand.lower.height * w / 2)
-
         let (window, hosting) = host(
             Spinner(.statusLine, isAnimating: true), look: Look(palette: .lowLight))
         defer { window.close() }
         let mark = try #require(find(WorkingMarkView.self, in: hosting).first)
-        #expect(mark.lightLayer.shadowOpacity >= 0.8)
-        #expect(mark.lightLayer.shadowRadius > 1.5)
-        #expect(mark.lightLayer.shadowPath != nil)
-        #expect(mark.barsLayer.fillColor == Palette.lowLight.rgb(.text).cgColor)
+        let p = Palette.lowLight
+        #expect(mark.barsLayer.fillColor == p.rgb(.text).cgColor)
+        #expect(mark.lightLayer.fillColor == p.rgb(.accent).cgColor)
+        #expect(mark.ringLayer.fillColor == p.rgb(.background).cgColor)
+        let glow = p.layer(.glow)
+        #expect(mark.haloLayer.fillColor == glow.color.cgColor(alpha: glow.alpha))
+        #expect(mark.trailLayer.backgroundColor == p.rgb(.accent).cgColor(alpha: 0.45))
+        // The light is the brand's hole; the halo 2.4 times it; the ring stays inside the
+        // lower bar.
+        let w: CGFloat = 16
+        let r = WorkingMarkView.lightRadius(width: w)
+        #expect(abs(r - Brand.holeRadius * w) < 1e-6)
+        #expect(abs((mark.haloLayer.path?.boundingBox.width ?? 0) - 2 * 2.4 * r) < 1e-4)
+        #expect(WorkingMarkView.ringRadius(width: w) < Brand.lower.height * w / 2)
+    }
+
+    @Test("the light's trail runs from where it was 200 ms before to where it is")
+    func workingTrail() {
+        let w: CGFloat = 16
+        // At rest the light is at the hole and its trail lies under the ring.
+        let rest = WorkingMarkView.frame(width: w, t: nil)
+        #expect(abs(rest.light.x - Brand.hole.x * w) < 1e-6)
+        #expect(rest.trail.width < 2 * WorkingMarkView.ringRadius(width: w))
+        // Mid-glide the trail spans from the light 200 ms before to the light now.
+        let t = 0.5
+        let (trail, light) = WorkingMarkView.frame(width: w, t: t)
+        let was = WorkingMarkView.light(width: w, phase: WorkingIndicator.phase(at: t - 0.2))
+        #expect(abs(trail.minX - min(was.x, light.x)) < 1e-6)
+        #expect(abs(trail.maxX - max(was.x, light.x)) < 1e-6)
+        #expect(trail.height == 2 * 0.7 * WorkingMarkView.lightRadius(width: w))
+        // The phase: 0 at the start, the hole halfway, back by the end; `in_out` eases it.
+        #expect(abs(WorkingIndicator.phase(at: 0)) < 1e-6)
+        #expect(abs(WorkingIndicator.phase(at: 0.8) - 1) < 1e-6)
+        #expect(abs(WorkingIndicator.phase(at: 1.6)) < 1e-6)
+        #expect(abs(WorkingIndicator.phase(at: 0.4) - 0.5) < 1e-6)
+        #expect(WorkingIndicator.phase(at: 0.1) < 0.125)
     }
 
     @Test("the working mark glides after a first layout at zero width and after a re-attach")
@@ -174,6 +194,11 @@ struct ComponentsStatusTests {
         mark.removeFromSuperview()
         #expect(!mark.isGliding)
         container.addSubview(mark)
+        #expect(mark.isGliding)
+        // Still, it does not glide.
+        mark.moving = false
+        #expect(!mark.isGliding)
+        mark.moving = true
         #expect(mark.isGliding)
     }
 
@@ -230,18 +255,32 @@ struct ComponentsStatusTests {
         #expect(WorkingIndicator.steppedInterval == 0.25)
     }
 
-    @Test("other spinners are not the indicator; in the reduced tier it is the stepped glyph")
-    func stillSpinners() {
+    @Test("reduced motion stills the mark at the hole; low memory steps the glyph")
+    func indicatorForms() throws {
         #expect(Spinner(.statusLine, isAnimating: true).isWorkingIndicator)
         #expect(!Spinner(.row, isAnimating: true).isWorkingIndicator)
         #expect(!Spinner(.statusLine).isWorkingIndicator)
+        var reduced = Look()
+        reduced.motionSetting = .reduced
+        #expect(WorkingIndicator.form(Look()) == .gliding)
+        #expect(WorkingIndicator.form(Look(reduceMotion: true)) == .still)
+        #expect(WorkingIndicator.form(reduced) == .still)
+        #expect(WorkingIndicator.form(Look(lowMemory: true)) == .stepped)
+        #expect(WorkingIndicator.form(Look(reduceMotion: true, lowMemory: true)) == .still)
+
         let (window, hosting) = host(
             Spinner(.statusLine, isAnimating: true), look: Look(reduceMotion: true))
         defer { window.close() }
-        #expect(find(WorkingMarkView.self, in: hosting).isEmpty)
-        let (w2, h2) = host(Spinner(.row, isAnimating: true))
+        let still = try #require(find(WorkingMarkView.self, in: hosting).first)
+        #expect(!still.isGliding)
+        #expect(abs(still.headLayer.position.x - Brand.hole.x * still.bounds.width) < 0.01)
+        let (w2, h2) = host(
+            Spinner(.statusLine, isAnimating: true), look: Look(lowMemory: true))
         defer { w2.close() }
         #expect(find(WorkingMarkView.self, in: h2).isEmpty)
+        let (w3, h3) = host(Spinner(.row, isAnimating: true))
+        defer { w3.close() }
+        #expect(find(WorkingMarkView.self, in: h3).isEmpty)
     }
 
     @Test("a skeleton shimmers by a layer animation on the beat, and not in the reduced tier")
