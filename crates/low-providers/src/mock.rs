@@ -68,6 +68,8 @@ pub struct MockProvider {
     pub pdf: bool,
     /// What it takes of attached files, when not the default of [`MockProvider::input_limits`].
     pub inputs: Option<InputLimits>,
+    /// The effort levels its model takes ([`Provider::efforts`]); `None`: not said.
+    pub efforts: Option<Vec<low_types::ReasoningLevel>>,
 }
 
 impl MockProvider {
@@ -83,6 +85,7 @@ impl MockProvider {
             vision: false,
             pdf: false,
             inputs: None,
+            efforts: None,
         }
     }
 
@@ -96,6 +99,15 @@ impl MockProvider {
     /// What the model takes of attached files: exactly `limits`.
     pub fn with_inputs(mut self, limits: InputLimits) -> Self {
         self.inputs = Some(limits);
+        self
+    }
+
+    /// Its model takes these effort levels, as a provider's model list would say.
+    pub fn with_efforts(
+        mut self,
+        levels: impl IntoIterator<Item = low_types::ReasoningLevel>,
+    ) -> Self {
+        self.efforts = Some(levels.into_iter().collect());
         self
     }
 
@@ -163,6 +175,10 @@ impl Provider for MockProvider {
 
     fn kind(&self) -> ProviderKind {
         ProviderKind::Mock
+    }
+
+    fn efforts(&self, _model: &str) -> Option<Vec<low_types::ReasoningLevel>> {
+        self.efforts.clone()
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {

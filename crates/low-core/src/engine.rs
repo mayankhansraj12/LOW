@@ -367,12 +367,18 @@ pub fn reasoning_control(cfg: &EngineConfig) -> Option<ReasoningControl> {
                 Some(p) => p.kind == ProviderType::Openrouter,
                 None => cfg.model_ref.provider == "openrouter",
             };
+            let venice = match cfg.config.providers.get(&cfg.model_ref.provider) {
+                Some(p) => p.kind == ProviderType::Venice,
+                None => cfg.model_ref.provider == "venice",
+            };
             // OpenRouter takes an effort of low, medium or high (higher levels send high)
-            // and can turn reasoning off; other servers get no portable control. Venice
-            // neither: each model takes its own efforts and refuses others with a 400, so
-            // its models reason at their own default.
+            // and can turn reasoning off. A Venice model takes the efforts Venice's model
+            // list names for it (none when the list says its effort cannot be set, or did
+            // not answer). Other servers get no portable control.
             Some(if openrouter {
                 ReasoningControl::levels([Off, Low, Medium, High])
+            } else if venice {
+                ReasoningControl::levels(cfg.provider.efforts(&cfg.model).unwrap_or_default())
             } else {
                 ReasoningControl::fixed()
             })
@@ -8489,6 +8495,35 @@ mod tests {
         c.model = "gpt-6.2-sol".into();
         assert_eq!(reasoning_control(&c).unwrap().levels, [Low, Medium, High]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_venice_model_offers_the_efforts_its_list_names() {
+        use ReasoningLevel::*;
+        let on = |provider: MockProvider, slot: &str| {
+            let mut c = config(
+                Arc::new(provider),
+                PathBuf::from("/nowhere"),
+                true,
+                PermissionMode::Ask,
+            );
+            c.kind = ProviderKind::OpenAiCompat;
+            c.model = "kimi-k3".into();
+            c.model_ref = ModelRef::new(slot, "kimi-k3");
+            reasoning_control(&c)
+        };
+        let kimi = || MockProvider::new([]).with_efforts([Off, Low, High, Max]);
+        assert_eq!(
+            on(kimi(), "venice"),
+            Some(ReasoningControl::levels([Off, Low, High, Max]))
+        );
+        // Not listed, or its effort cannot be set: no picker.
+        assert_eq!(
+            on(MockProvider::new([]), "venice"),
+            Some(ReasoningControl::fixed())
+        );
+        // Another server's list is not read.
+        assert_eq!(on(kimi(), "lab"), Some(ReasoningControl::fixed()));
     }
 
     #[test]
