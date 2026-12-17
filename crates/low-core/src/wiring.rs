@@ -6,12 +6,15 @@ use crate::config::{
     Config, Paths, ProviderConfig, ProviderType, SamplingProfiles, ThinkingProfile,
 };
 use crate::engine::EngineConfig;
+use crate::local_provider::Slots;
 use crate::secrets::{self, Keys};
 use anyhow::{Context, bail};
-use low_providers::Provider;
 use low_providers::http::Secret;
 use low_providers::openai_chat::{Dialect, OpenAiCompat};
-use low_types::{ModelRef, PermissionMode, ProviderKind, ReasoningLevel, ServerEvent};
+use low_providers::{
+    CacheProfile, CancellationToken, ChatRequest, EventStream, Provider, ProviderError, ServerInfo,
+};
+use low_types::{ModelRef, PermissionMode, ProviderKind, ReasoningLevel, ServerEvent, StreamEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -378,6 +381,7 @@ pub async fn resolve_in(
                 p.set_read_tps(tps);
             }
             let mut t = from_compat(p, None).await?;
+            t.provider = Arc::new(Slotted::new(t.provider, &lt.record.model_id));
             t.label = format!("local/{}", lt.record.model_id);
             t.thinking = lt.thinking;
             t.sampling = lt.sampling;
@@ -405,6 +409,103 @@ pub async fn resolve_in(
         other => {
             bail!("unknown provider `{other}`; add it under [providers.{other}] in config.toml")
         }
+    }
+}
+
+/// A `local/<id>` server reached without the local models hub (`low -p`, a model the hub
+/// does not serve). On a server of several slots ([`crate::local::server_slots`]) each
+/// request is pinned to a slot and may ask for several tools at once, as
+/// [`crate::local_provider::LocalProvider`] does: the conversation keeps slot 0 and its
+/// prompt cache while sub-agents read in the others. With one slot the request is as before.
+struct Slotted {
+    inner: Arc<dyn Provider>,
+    /// The local model id, whose server's slots are looked up at each request.
+    model: String,
+    slots: Arc<std::sync::Mutex<Slots>>,
+}
+
+impl Slotted {
+    fn new(inner: Arc<dyn Provider>, model: &str) -> Self {
+        Self {
+            inner,
+            model: model.to_string(),
+            slots: Arc::default(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for Slotted {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn kind(&self) -> ProviderKind {
+        self.inner.kind()
+    }
+
+    async fn list_models(&self) -> Result<Vec<low_types::ModelInfo>, ProviderError> {
+        self.inner.list_models().await
+    }
+
+    async fn stream(
+        &self,
+        mut req: ChatRequest,
+        cancel: CancellationToken,
+    ) -> Result<EventStream, ProviderError> {
+        let conversation = req.tools.iter().any(|t| t.name == "task");
+        let slot = self.slots.lock().unwrap().pick(
+            crate::local::server_slots(&self.model),
+            req.cache_key.as_deref(),
+            conversation,
+        );
+        let Some(n) = slot else {
+            return self.inner.stream(req, cancel).await;
+        };
+        req.extra.insert("id_slot".into(), serde_json::json!(n));
+        req.extra
+            .insert("parallel_tool_calls".into(), serde_json::json!(true));
+        let agent = req.cache_key.clone().filter(|_| n > 0);
+        let stream = self.inner.stream(req, cancel).await?;
+        let Some(key) = agent else {
+            return Ok(stream);
+        };
+        // A sub-agent whose answer asks for no tool ended: its slot is free for the next.
+        let slots = self.slots.clone();
+        Ok(Box::pin(futures_util::StreamExt::inspect(
+            stream,
+            move |ev| {
+                if let Ok(StreamEvent::Finished { stop, .. }) = ev
+                    && *stop != low_types::StopReason::ToolUse
+                {
+                    slots.lock().unwrap().ended(&key);
+                }
+            },
+        )))
+    }
+
+    async fn count_tokens(&self, req: &ChatRequest) -> Result<Option<u32>, ProviderError> {
+        self.inner.count_tokens(req).await
+    }
+
+    async fn server_info(&self) -> Result<ServerInfo, ProviderError> {
+        self.inner.server_info().await
+    }
+
+    fn cache_profile(&self) -> CacheProfile {
+        self.inner.cache_profile()
+    }
+
+    fn efforts(&self, model: &str) -> Option<Vec<ReasoningLevel>> {
+        self.inner.efforts(model)
+    }
+
+    fn input_limits(
+        &self,
+        model: &str,
+        caps: Option<&low_types::Capabilities>,
+    ) -> low_types::InputLimits {
+        self.inner.input_limits(model, caps)
     }
 }
 
@@ -739,6 +840,47 @@ mod tests {
             owned_server: None,
             pricing: None,
         }
+    }
+
+    #[tokio::test]
+    async fn the_local_route_pins_each_request_to_a_slot_of_a_server_of_several() {
+        use low_providers::mock::MockReply;
+        async fn ask(p: &Slotted, key: &str) {
+            let mut req = ChatRequest::simple("m", vec![]);
+            req.cache_key = Some(key.into());
+            let s = p.stream(req, CancellationToken::new()).await.unwrap();
+            let _: Vec<_> = futures_util::StreamExt::collect(s).await;
+        }
+        let tool = || MockReply::tool("t", "read", serde_json::json!({}));
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("one slot"),
+            MockReply::text("parent"),
+            tool(),
+            tool(),
+            MockReply::text("agent-a is done"),
+            MockReply::text("agent-c"),
+        ]));
+        let p = Slotted::new(mock.clone(), "wiring-slotted-model");
+        let sent = |i: usize| mock.requests.lock().unwrap()[i].extra.clone();
+
+        // One slot (a server LOW does not know): the request is as before.
+        ask(&p, "parent").await;
+        assert!(sent(0).is_empty(), "{:?}", sent(0));
+
+        crate::local::note_slots("wiring-slotted-model", 3);
+        ask(&p, "parent").await;
+        ask(&p, "agent-a").await;
+        ask(&p, "agent-b").await;
+        let slot = |i: usize| sent(i)["id_slot"].as_u64();
+        assert_eq!((slot(1), slot(2), slot(3)), (Some(0), Some(1), Some(2)));
+        assert_eq!(sent(1)["parallel_tool_calls"], serde_json::json!(true));
+        // Each keeps its slot while it asks for tools.
+        ask(&p, "agent-a").await;
+        assert_eq!(slot(4), Some(1));
+        // "agent-a" answered without asking for a tool: its slot is the next sub-agent's.
+        ask(&p, "agent-c").await;
+        assert_eq!(slot(5), Some(1));
+        crate::local::forget_slots("wiring-slotted-model");
     }
 
     #[tokio::test]
