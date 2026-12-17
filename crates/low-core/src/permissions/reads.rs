@@ -554,19 +554,85 @@ fn plutil(args: &[&str]) -> bool {
             .all(|a| !a.starts_with('-') || matches!(*a, "-p" | "-lint" | "-s" | "--"))
 }
 
-/// `ffprobe` on files: no `-o` or `-report` (which write), no URL or network protocol.
+/// `ffprobe` showing what is in files: every option one that only chooses what is shown
+/// and how, and every input a plain file path. No `-f` (`-f lavfi` builds a filter graph
+/// that can write files), no protocol or URL (`async:rtmp:…`, `concat:a|b`): an input with
+/// `:` (but a Windows drive's) or `=` is not a plain path. Any other option is refused.
 fn ffprobe(args: &[&str]) -> bool {
-    const NET: &[&str] = &[
-        "http", "https", "ftp", "sftp", "rtmp", "rtmps", "rtsp", "rtp", "srt", "tcp", "udp", "tls",
-        "mms", "mmsh", "hls", "smb", "gopher", "icecast", "unix", "ipfs", "ipns",
+    const FLAGS: &[&str] = &[
+        "-show_format",
+        "-show_streams",
+        "-show_packets",
+        "-show_frames",
+        "-show_chapters",
+        "-show_programs",
+        "-show_stream_groups",
+        "-show_error",
+        "-show_data",
+        "-show_private_data",
+        "-show_versions",
+        "-show_program_version",
+        "-show_library_versions",
+        "-show_pixel_formats",
+        "-count_frames",
+        "-count_packets",
+        "-pretty",
+        "-unit",
+        "-prefix",
+        "-byte_binary_prefix",
+        "-sexagesimal",
+        "-hide_banner",
+        "-bitexact",
     ];
-    args.iter().all(|a| {
-        let lower = a.to_ascii_lowercase();
-        let proto = lower.split([':', '+']).next().unwrap_or("");
-        !matches!(*a, "-o" | "-report")
-            && !a.contains("://")
-            && !(lower.len() > proto.len() && NET.contains(&proto))
-    })
+    const VALUED: &[&str] = &[
+        "-v",
+        "-loglevel",
+        "-of",
+        "-print_format",
+        "-output_format",
+        "-select_streams",
+        "-show_entries",
+        "-read_intervals",
+        "-show_data_hash",
+        "-show_log",
+        "-show_optional_fields",
+        "-probesize",
+        "-analyzeduration",
+    ];
+    let plain = |a: &str| {
+        let drive = a.len() > 2
+            && a.as_bytes()[0].is_ascii_alphabetic()
+            && a[1..].starts_with(':')
+            && a[2..].starts_with(['\\', '/']);
+        let rest = if drive { &a[2..] } else { a };
+        !a.is_empty() && !a.starts_with('-') && !rest.contains([':', '='])
+    };
+    let mut inputs = 0;
+    let mut k = 0;
+    while let Some(&a) = args.get(k) {
+        k += 1;
+        if FLAGS.contains(&a) {
+        } else if VALUED.contains(&a) {
+            if args.get(k).is_none() {
+                return false;
+            }
+            k += 1;
+        } else if a == "-i" || !a.starts_with('-') {
+            let input = if a == "-i" {
+                k += 1;
+                args.get(k - 1).copied()
+            } else {
+                Some(a)
+            };
+            if !input.is_some_and(plain) {
+                return false;
+            }
+            inputs += 1;
+        } else {
+            return false;
+        }
+    }
+    inputs > 0
 }
 
 /// git's global options that change nothing (`-C <dir>`, `--no-pager`, `-P`), then its
@@ -917,6 +983,34 @@ mod tests {
         assert!(!reads("ffprobe", &["https://example.com/a.mp4"]));
         assert!(!reads("ffprobe", &["rtmp:host/x"]));
         assert!(!reads("ffprobe", &["-report", "a.mp4"]));
+        assert!(reads(
+            "ffprobe",
+            &["-v", "error", "-show_format", "-of", "json=c=1", "clip.mp4"]
+        ));
+        assert!(reads(
+            "ffprobe",
+            &["-i", r"C:\clips\a.mp4", "-show_streams"]
+        ));
+        for a in [
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "sine,ametadata=mode=print:file=/tmp/ffpwn",
+            ][..],
+            &["async:rtmp:host/x"],
+            &["concat:a.mp4|b.mp4"],
+            &["file:a.mp4"],
+            &["-i", "subfile,,start,0,end,9,,:a.iso"],
+            &["a=b.mp4"],
+            &["-o", "out.json", "a.mp4"],
+            &["-dump_attachment", "t:0", "a.mkv"],
+            &["-v"],
+            &["-show_format"],
+            &["-"],
+        ] {
+            assert!(!reads("ffprobe", a), "{a:?}");
+        }
         assert!(reads("python3.12", &["--version"]));
         assert!(reads("node", &["-v"]));
         assert!(!reads("python3", &["-v"]));

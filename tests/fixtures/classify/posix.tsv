@@ -95,6 +95,9 @@ plutil -convert json Info.plist	-	no	no	*
 mdls a.png	-	no	yes	-
 ffprobe -v error -show_format a.mp4	-	no	yes	-
 ffprobe https://example.com/a.mp4	-	no	no	*
+ffprobe -v error -show_format clip.mp4	-	no	yes	-
+ffprobe -f lavfi -i 'sine,ametadata=mode=print:file=/tmp/ffpwn'	-	no	no	*
+ffprobe async:rtmp:host/x	-	no	no	*
 node --version	-	no	yes	-
 python3 -V	-	no	yes	-
 cargo --version && rustc -V	-	no	yes	-
