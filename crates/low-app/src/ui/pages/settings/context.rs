@@ -88,7 +88,12 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         p,
         rows_of(
             Section::Context,
-            &["cache.stable_ttl", "cache.tail_ttl", "agent.narrate"],
+            &[
+                "cache.stable_ttl",
+                "cache.tail_ttl",
+                "agent.narrate",
+                "agent.max_steps",
+            ],
         ),
     );
 }

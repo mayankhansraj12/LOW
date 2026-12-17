@@ -642,6 +642,12 @@ fn every_row_writes_its_key_and_value() {
             c("agent.narrate", json!("off")),
         ),
         (
+            Section::Context,
+            "agent.max_steps",
+            vec![Number("Most steps for one message", "300")],
+            c("agent.max_steps", json!(300)),
+        ),
+        (
             Section::Permissions,
             "sandbox.enabled",
             vec![Toggle("Run commands in the OS sandbox")],
@@ -771,8 +777,8 @@ fn every_row_writes_its_key_and_value() {
         (
             Section::Advanced,
             "agents.max_steps",
-            vec![Number("Most steps", "40")],
-            c("agents.max_steps", json!(40)),
+            vec![Number("Most steps", "60")],
+            c("agents.max_steps", json!(60)),
         ),
         (
             Section::Advanced,
@@ -789,8 +795,8 @@ fn every_row_writes_its_key_and_value() {
         (
             Section::Advanced,
             "agents.parallel",
-            vec![Number("Run at once", "2")],
-            c("agents.parallel", json!(2)),
+            vec![Number("Run at once", "24")],
+            c("agents.parallel", json!(24)),
         ),
         (
             Section::Advanced,
