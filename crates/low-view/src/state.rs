@@ -1910,6 +1910,34 @@ mod tests {
         }
     }
 
+    /// A background command that runs outside the sandbox says so in its detail, in a
+    /// session whose commands start inside it.
+    #[test]
+    fn a_background_command_outside_the_sandbox_is_marked() {
+        let node = |id: &str, sandboxed: bool| low_types::ProcessNode {
+            id: id.into(),
+            command: "npm run dev".into(),
+            sandboxed,
+            ..Default::default()
+        };
+        let mut snap = snap();
+        snap.processes = vec![node("b1", true), node("b2", false)];
+        let mut s = AppState::new(&snap, false);
+        let status =
+            |s: &AppState, id: &str| crate::procs::detail(s, id, 0).unwrap().facts[0].1.clone();
+        assert!(!status(&s, "b2").contains("outside the sandbox"));
+        s.set_sandbox(Some(low_types::SessionSandbox {
+            state: low_types::SandboxState::Verified,
+            ..Default::default()
+        }));
+        assert!(!status(&s, "b1").contains("outside the sandbox"));
+        assert!(
+            status(&s, "b2").ends_with(" · outside the sandbox"),
+            "{}",
+            status(&s, "b2")
+        );
+    }
+
     #[test]
     fn replayed_cells_carry_their_handles_and_a_steered_message_follows_its_step() {
         let mut user = item(Origin::User, Message::user_text("Read the files"));

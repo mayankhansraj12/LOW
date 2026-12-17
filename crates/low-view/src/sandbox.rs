@@ -135,6 +135,15 @@ pub fn outside_mark(s: Option<&SessionSandbox>, outside: bool) -> Option<&'stati
     (outside && s.is_some_and(SessionSandbox::on)).then_some(words::OUTSIDE_SANDBOX)
 }
 
+/// A row's details with the mark after them: `exit 1 · 3.2 s · outside the sandbox`.
+pub fn with_mark(details: String, mark: Option<&str>) -> String {
+    match mark {
+        Some(m) if details.is_empty() => m.to_string(),
+        Some(m) => format!("{details} · {m}"),
+        None => details,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,5 +286,11 @@ mod tests {
         assert_eq!(outside_mark(Some(&s), false), None);
         assert_eq!(outside_mark(Some(&SessionSandbox::default()), true), None);
         assert_eq!(outside_mark(None, true), None);
+        assert_eq!(
+            with_mark("exit 1".into(), Some(words::OUTSIDE_SANDBOX)),
+            "exit 1 · outside the sandbox"
+        );
+        assert_eq!(with_mark(String::new(), Some("m")), "m");
+        assert_eq!(with_mark("exit 0".into(), None), "exit 0");
     }
 }
