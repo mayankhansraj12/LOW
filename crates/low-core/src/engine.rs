@@ -6522,7 +6522,8 @@ impl Engine {
     /// The user answered a request sub-agents of the batch asked: it is granted here as
     /// the session's own would be, and each sub-agent that waits for it (one, or several
     /// that asked the same) is told to go on once (or not at all). A rule granted answers
-    /// the other sub-agents' requests it now allows.
+    /// the other sub-agents' requests it now allows. Any other answer goes where it would
+    /// outside the batch: to a domain's card, if one waits for it.
     fn sub_answered(&mut self, b: &mut Batch, request: RequestId, decision: Decision) {
         let waiting = |b: &Batch| {
             b.subs.iter().enumerate().find_map(|(i, s)| {
@@ -6533,6 +6534,7 @@ impl Engine {
             })
         };
         let Some((i, k)) = waiting(b) else {
+            self.domain_answer(request, decision);
             return;
         };
         let req = b.subs[i].relayed[k].req.clone();
