@@ -1391,6 +1391,11 @@ pub fn describe(
             )
         );
     }
+    if now.state == SandboxState::Off && check.state == SandboxState::Checking {
+        // Off, nothing checks it: only `low doctor` runs the check then.
+        out.push_str("  check: not run yet (low doctor runs it)\n");
+        return out;
+    }
     if now.state == SandboxState::Off && check.state != SandboxState::Unavailable {
         found.push_str(" (as if it were on)");
     }
@@ -1952,6 +1957,10 @@ mod tests {
         let mut checking = verified.clone();
         checking.state = SandboxState::Checking;
         assert!(headline(&checking).starts_with("on · not checked yet"));
+        assert!(
+            describe(&off, &checking, &cfg)
+                .ends_with("  check: not run yet (low doctor runs it)\n")
+        );
     }
 
     /// A test's hole reaches every mechanism through the policy it is built from: bwrap's
