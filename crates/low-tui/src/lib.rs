@@ -3395,7 +3395,7 @@ mod tests {
         term.draw(|f| tui.draw(f)).unwrap();
         let shown = screen(&term);
         let header = shown.lines().next().unwrap();
-        assert!(header.ends_with(" ● accept-edits "), "{header}");
+        assert!(header.ends_with(" ○ accept-edits "), "{header}");
         let buf = term.backend().buffer();
         let at = header.chars().count() as u16 - 14;
         assert!(

@@ -81,8 +81,8 @@ With `LOW_ASCII=1`, or a locale that does not name UTF-8 (`LC_ALL`, `LC_CTYPE` o
 the first one set), the mark is `=-o low`. With no locale set at all, LOW assumes UTF-8.
 
 The mode chip sits at the right: the mode's name on the surface colour with a dot in its
-state's colour (`●` accent for plan, muted for ask, warning for accept-edits, error for
-auto; `*` in ASCII). Only Allow everything is loud: it reads ` ALLOW ALL `, reversed, in
+state's colour (`●` accent for plan, muted for ask, error for auto; `*` in ASCII); accept-edits
+is a setting, not a caution, and has a hollow `○` in the text colour (`o` in ASCII). Only Allow everything is loud: it reads ` ALLOW ALL `, reversed, in
 `warning`, and the message box's border turns `warning` too.
 
 **The to-do line** under the transcript shows the model's plan while it has one, and ends

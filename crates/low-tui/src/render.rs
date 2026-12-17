@@ -1409,13 +1409,19 @@ pub fn mode_chip(app: &App) -> Vec<Span<'static>> {
         Some(bg) => st.bg(bg),
         None => st,
     };
+    // Accept edits is a setting, not a caution: a neutral ring.
     let dot = match mode {
         M::Plan => pal.accent(),
         M::Ask => pal.muted(),
-        M::AcceptEdits => pal.warning(),
+        M::AcceptEdits => pal.text(),
         M::Auto | M::AllowAll => pal.error(),
     };
-    let mark = if app.ascii { "*" } else { "●" };
+    let mark = match (mode, app.ascii) {
+        (M::AcceptEdits, true) => "o",
+        (M::AcceptEdits, false) => "○",
+        (_, true) => "*",
+        (_, false) => "●",
+    };
     vec![
         s(" ", on(pal.text())),
         s(mark, on(dot)),
