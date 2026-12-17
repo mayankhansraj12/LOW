@@ -661,7 +661,7 @@ add_dirs = ["../shared-lib"]   # folders outside the project the agent may write
 
 | Key | Default | Meaning |
 |---|---|---|
-| `default_mode` | `"ask"` | The mode new sessions start in: `plan` (read-only), `ask`, `accept-edits` or `auto`. `auto` needs the OS sandbox on and checked, or `--dangerously-auto`; without either a session in it does not start. `allow-all` applies only where it was confirmed (below) |
+| `default_mode` | `"ask"` | The mode new sessions start in: `plan` (read-only), `ask`, `accept-edits` or `auto`. `auto` needs the OS sandbox on and checked, or `--dangerously-auto`; without either a session in it does not start. `allow-all` is read only from this file (a project's settings that set it are refused) and applies only where it was confirmed (below) |
 | `allow` | `[]` | Rules that let a call through without asking |
 | `ask` | `[]` | Rules that ask every time, whatever was allowed before |
 | `deny` | `[]` | Rules that refuse the call |
@@ -889,7 +889,7 @@ network = false    # sandboxed commands' network: false, true or "allowlist"
 | `network` | `false` | What sandboxed commands may reach: `false` (or `"off"`) nothing, `true` (or `"on"`) any address, or `"allowlist"`: only the domains of `allow_sets` and `allow_domains`, through LOW's own proxy. An older file's `true` or `false` reads as before |
 | `allow_sets` | `[]` | With the allowlist, LOW's named sets of domains, all off until chosen: `rust` (crates.io, static.crates.io, index.crates.io, static.rust-lang.org), `npm` (registry.npmjs.org), `python` (pypi.org, files.pythonhosted.org), `go` (proxy.golang.org, sum.golang.org), `maven` (repo.maven.apache.org, repo1.maven.org), `rubygems` (rubygems.org), `nuget` (api.nuget.org, globalcdn.nuget.org) and `github` (github.com, githubusercontent.com; GitHub can also receive data) |
 | `allow_domains` | `[]` | With the allowlist, more domains, such as `internal.example.com`, or an address with a port, `10.1.2.3:8443`. Each domain covers its subdomains; ports 80 and 443 unless the entry names one; an address needs its own entry |
-| `always_ask_to_leave` | `false` | A `bash` call that leaves the sandbox (`outside_sandbox`) asks every time, in every mode, Allow everything included, and "this pattern" is not offered. With `false`, Allow everything runs it without asking, and the other modes can allow its pattern for the session ([sandbox.md](sandbox.md#leaving-the-sandbox)) |
+| `always_ask_to_leave` | `false` | A `bash` call that leaves the sandbox (`outside_sandbox`) asks every time, in every mode, Allow everything included, and "this pattern" is not offered. With `false`, Allow everything runs it without asking (but once for a command flagged with a risk that is asked every time, such as a credential store or administrator), and the other modes can allow its pattern for the session ([sandbox.md](sandbox.md#leaving-the-sandbox)) |
 
 The allowlist works where the sandbox can hold commands to the proxy: Seatbelt on macOS
 and bubblewrap on Linux. With Landlock Settings says "The allowlist needs bubblewrap.",

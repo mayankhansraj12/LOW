@@ -53,7 +53,9 @@ Anything else (`[ui]`, `[app]`, `[local]`, `[providers]`, `[keys]`, `[sandbox]`,
 `[agents]`, `[secrets]` and the other tables, or a misspelt one) is an error that names the
 file and the table, and a trusted folder's sessions do not start until it is fixed. So is
 a value of the wrong type. Those settings belong to you or to this computer, so they stay
-in `config.toml` ([config.md](config.md)).
+in `config.toml` ([config.md](config.md)). So does `[permissions] default_mode =
+"allow-all"`: a project's file may set another default mode, but one that makes Allow
+everything the default is refused the same way, since the repository would choose it.
 
 ## Which setting wins
 

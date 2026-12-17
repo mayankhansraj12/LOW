@@ -273,7 +273,10 @@ before any allow rule:
 > runs outside the sandbox: it can write wherever you can and use the network
 
 - **Allow everything** runs it without asking: you confirmed that mode for the folder. What
-  cannot be undone and your own `ask` rules still ask there.
+  cannot be undone and your own `ask` rules still ask there, and so, once, does a command
+  flagged with a risk the sandbox keeps out: administrator, a credential store or saved
+  passwords, a download piped into a shell, a script or program LOW cannot see, the
+  registry, Windows settings, tasks and services, a command LOW cannot parse.
 - **Ask, Accept edits and Auto** ask, and offer **this pattern, for this session**: one
   `bash-outside(…)` rule per part of the command (`bash-outside(npm install*)`), and the
   exact command line too when the command is flagged. Commands that match then leave the
