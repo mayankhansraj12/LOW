@@ -532,7 +532,9 @@ pub struct SessionOptions {
     /// Whether Allow everything is confirmed in the project, as a flag shared with the
     /// host (`crate::acks::Acked`); `None` reads `acks.toml` now (the terminal).
     pub allow_all_acked: Option<crate::acks::Acked>,
-    pub max_output: u32,
+    /// `--max-tokens`: output tokens per request; `None` is the route's
+    /// ([`default_output`]).
+    pub max_output: Option<u32>,
     /// Reasoning effort; `None` uses `default_effort`, else the model's own default.
     pub reasoning: Option<ReasoningLevel>,
     /// `--max-steps`: model requests per message; `None` reads `[agent] max_steps` (200)
@@ -550,6 +552,26 @@ pub struct SessionOptions {
     pub profile: Option<String>,
 }
 
+/// The most output tokens a request asks for where nothing else says: 8192.
+pub const DEFAULT_OUTPUT: u32 = 8192;
+
+/// What a Claude model on Anthropic's API may write in one request by default: enough for a
+/// long `write`. The API takes it for every Claude model (each writes at least 64,000) and
+/// the provider clamps it to the model's own limit.
+pub const CLAUDE_OUTPUT: u32 = 32_000;
+
+/// The output tokens a request asks for when `--max-tokens` is not given: [`CLAUDE_OUTPUT`]
+/// for a Claude model on the Anthropic route, else [`DEFAULT_OUTPUT`]. Other routes keep
+/// the lower number: an OpenAI-compatible server can refuse a value over its model's limit,
+/// which LOW does not know, and the ChatGPT plan's route sends none.
+pub fn default_output(kind: ProviderKind, model: &str) -> u32 {
+    if kind == ProviderKind::Anthropic && model.starts_with("claude-") {
+        CLAUDE_OUTPUT
+    } else {
+        DEFAULT_OUTPUT
+    }
+}
+
 impl SessionOptions {
     pub fn new(cwd: PathBuf) -> Self {
         Self {
@@ -559,7 +581,7 @@ impl SessionOptions {
             auto_allowed: false,
             allow_all: false,
             allow_all_acked: None,
-            max_output: 8192,
+            max_output: None,
             reasoning: None,
             max_steps: None,
             system_extra: None,
@@ -673,7 +695,7 @@ pub fn engine_config(
         model_ref,
         kind: target.kind,
         window: target.window,
-        max_output: opts.max_output,
+        max_output: opts.max_output.unwrap_or(0),
         thinking: target.thinking.clone(),
         sampling: target.sampling.clone(),
         reasoning: opts.reasoning.or(config.default_effort),
@@ -976,6 +998,39 @@ mod tests {
         };
         assert!(engine_config(&asked, &cfg, &paths, &mock_target(), None).is_err());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_output_budget_is_the_routes_unless_one_is_asked_for() {
+        assert_eq!(
+            default_output(ProviderKind::Anthropic, "claude-opus-5-5"),
+            32_000
+        );
+        for (kind, model) in [
+            (ProviderKind::Anthropic, "some-other-model"),
+            (ProviderKind::OpenAiCompat, "claude-opus-5-5"),
+            (ProviderKind::OpenAi, "gpt-6"),
+            (ProviderKind::LlamaServer, "qwen"),
+        ] {
+            assert_eq!(default_output(kind, model), 8_192, "{kind:?} {model}");
+        }
+        let paths = Paths::from_env(|_| None, Some(PathBuf::from("/nowhere")));
+        let cfg = Config::default();
+        let opts = SessionOptions::new(PathBuf::from("/p"));
+        assert_eq!((opts.max_output, opts.max_steps), (None, None));
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(
+            (ec.max_output, ec.max_steps),
+            (0, 0),
+            "decided by the engine"
+        );
+        let opts = SessionOptions {
+            max_output: Some(4_000),
+            max_steps: Some(7),
+            ..opts
+        };
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!((ec.max_output, ec.max_steps), (4_000, 7));
     }
 
     #[test]

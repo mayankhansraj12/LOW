@@ -39,8 +39,9 @@ pub struct Cli {
     #[arg(long, value_name = "TEXT")]
     pub system: Option<String>,
 
-    /// Maximum output tokens per model request.
-    #[arg(long, value_name = "N", default_value_t = 8192)]
+    /// Maximum output tokens per model request [default: 32000 for a Claude model on
+    /// Anthropic's API, 8192 elsewhere].
+    #[arg(long, value_name = "N", default_value_t = low_core::wiring::DEFAULT_OUTPUT, hide_default_value = true)]
     pub max_tokens: u32,
 
     /// Print the model's reasoning (to stderr) in `-p` text mode.
@@ -346,12 +347,33 @@ impl Cli {
             auto_allowed: self.dangerously_auto || self.dangerously_allow_all,
             allow_all: self.dangerously_allow_all,
             allow_all_acked: None,
-            max_output: self.max_tokens,
+            // The default leaves it to the route (`default_output`).
+            max_output: (self.max_tokens != low_core::wiring::DEFAULT_OUTPUT)
+                .then_some(self.max_tokens),
             reasoning: self.effort,
             max_steps: self.max_steps,
             system_extra: self.system.clone(),
             headless,
             trusted: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser as _;
+
+    #[test]
+    fn steps_and_output_are_left_to_config_and_route_unless_given() {
+        let p = std::path::PathBuf::from("/p");
+        let plain = Cli::parse_from(["low"]).session_options(p.clone(), false);
+        assert_eq!((plain.max_steps, plain.max_output), (None, None));
+        let given = Cli::parse_from(["low", "--max-steps", "300", "--max-tokens", "16000"])
+            .session_options(p, false);
+        assert_eq!(
+            (given.max_steps, given.max_output),
+            (Some(300), Some(16_000))
+        );
     }
 }

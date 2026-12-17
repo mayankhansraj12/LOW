@@ -359,4 +359,25 @@ mod work_through {
             None
         );
     }
+
+    #[tokio::test]
+    async fn a_claude_model_may_write_32000_tokens_and_others_8192_unless_asked() {
+        for (kind, model, asked, sent) in [
+            (ProviderKind::Anthropic, "claude-fable-5-2", 0, 32_000),
+            (ProviderKind::Mock, "mock-model", 0, 8_192),
+            (ProviderKind::Anthropic, "claude-fable-5-2", 4_000, 4_000),
+        ] {
+            let dir = tmp("output");
+            let mock = Arc::new(MockProvider::new([MockReply::text("Hi.")]));
+            let mut cfg = config(mock.clone(), &dir);
+            (cfg.kind, cfg.model, cfg.max_output) = (kind, model.into(), asked);
+            let handle = spawn(cfg);
+            let (_snap, mut rx) = handle.attach().await.unwrap();
+            turn(&handle, &mut rx, "hi").await;
+            handle.send(Op::Shutdown);
+            let req = mock.requests.lock().unwrap()[0].clone();
+            assert_eq!(req.max_output, sent, "{kind:?} asked {asked}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }

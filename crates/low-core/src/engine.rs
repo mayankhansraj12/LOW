@@ -39,6 +39,7 @@ pub struct EngineConfig {
     pub kind: ProviderKind,
     /// Context window the server/model provides.
     pub window: u32,
+    /// Output tokens per request; 0 for the route's ([`crate::wiring::default_output`]).
     pub max_output: u32,
     pub thinking: Option<ThinkingProfile>,
     pub sampling: SamplingProfiles,
@@ -399,6 +400,15 @@ pub fn reasoning_control(cfg: &EngineConfig) -> Option<ReasoningControl> {
     }
 }
 
+/// The output tokens `cfg`'s requests ask for: `--max-tokens`, else the route's
+/// ([`crate::wiring::default_output`], read again after a change of model).
+fn max_output(cfg: &EngineConfig) -> u32 {
+    match cfg.max_output {
+        0 => crate::wiring::default_output(cfg.kind, &cfg.model),
+        n => n,
+    }
+}
+
 /// The context policy for `cfg`'s model, reading at `read_tps` when that is known (else
 /// the configured speed, else a guess by kind).
 fn policy_for(cfg: &EngineConfig, read_tps: Option<f32>) -> ContextPolicy {
@@ -409,7 +419,7 @@ fn policy_for(cfg: &EngineConfig, read_tps: Option<f32>) -> ContextPolicy {
     ContextPolicy::new(
         local,
         cfg.window,
-        cfg.max_output,
+        max_output(cfg),
         read_tps,
         &cfg.config.context,
         cfg.strict_history,
@@ -3813,7 +3823,7 @@ impl Engine {
         let effort = self.request_effort();
         let req = self.ctx.build_request(
             &self.cfg.model,
-            self.cfg.max_output,
+            max_output(&self.cfg),
             self.sampling(),
             effort,
         );
