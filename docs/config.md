@@ -103,9 +103,10 @@ low settings unset KEY [--local]
   `providers.lab.headers.x-team`), an MCP server's `enabled` (`mcp.servers.files.enabled`),
   and `secrets.store`, `usage.record`, `app.editor`, `ui.bell`, the keys of `[shell]` and
   `[rewind]`, and `sandbox.allow_sets` and `allow_domains`, which are left out of the
-  defaults while they are the default. `providers.<id>.parallel` takes a whole number from
-  1 to 8. `low settings set sandbox.network allowlist` turns the allowlist on, and
-  `low settings set sandbox.allow_sets '["rust", "npm"]'` chooses its sets.
+  defaults while they are the default. `agents.parallel` and `providers.<id>.parallel`
+  take a whole number from 1 to 24. `low settings set sandbox.network allowlist` turns
+  the allowlist on, and `low settings set sandbox.allow_sets '["rust", "npm"]'` chooses
+  its sets.
 
 **Scopes.** Without a flag, `set` and `unset` write `config.toml`. `--local` writes this
 project's own file for this computer, `.low/settings.local.toml`, made when missing; it
@@ -448,7 +449,7 @@ models = [{ id = "qwen3-32b", context_window = 32768 }]   # windows the server d
 | `hide` | `[]` | Model ids left out of every model picker |
 | `body_encoding` | `"auto"` | ChatGPT plan only: `"auto"` compresses a request body over 768 KiB with zstd; `"none"` never does |
 | `web_search` | on; off for a ChatGPT plan | Whether this provider's own web search may be offered ([web-search.md](web-search.md)) |
-| `parallel` | none | Sub-agents at once on this provider, 1 to 8 (below) |
+| `parallel` | none | Sub-agents at once on this provider, 1 to 24 (below) |
 
 Then use `default_model = "lab/qwen3-32b"`. LOW asks llama-server for its context size;
 for other servers it uses the model list, then `models`, then a conservative default.
@@ -465,10 +466,12 @@ toggles write it). A built-in provider needs no `type`: its id says it, so this 
 hide = ["claude-haiku-5-5"]    # model ids as the provider lists them
 ```
 
-`parallel` sets how many sub-agents run at once on this provider, 1 to 8, in place of
+`parallel` sets how many sub-agents run at once on this provider, 1 to 24, in place of
 `[agents] parallel`. Without it, a server on this computer or a private network (loopback,
-10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local, `.local`) runs one at a time
-and any other provider gets `[agents] parallel`; a local model always runs one at a time.
+10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local, `.local`) and Ollama run one
+at a time, and any other provider gets `[agents] parallel`. A model LOW runs itself takes
+its number from the computer, whatever this says
+([local-models.md](local-models.md#sub-agents-on-this-computer)).
 It has no row in Settings (`low settings set providers.together.parallel 4` writes it),
 and applies to sessions opened afterwards ([agents.md](agents.md#several-at-once)).
 
@@ -957,12 +960,12 @@ afterwards.
 ```toml
 [agents]                  # config.toml only
 enabled = true
-local = false             # also for local models (a sub-agent would evict the parent's cache)
-parallel = 4              # sub-agents at once on a cloud model, 1 to 8
+local = false             # also for local models (LOW's server then gets a slot per sub-agent)
+parallel = 8              # sub-agents at once on a cloud model, 1 to 24
 max_steps = 40            # of one sub-agent
 timeout_secs = 900        # of one sub-agent
 max_tokens = 300000       # of one sub-agent; 0 for no limit
-turn_max_tokens = 1000000 # input tokens of all the sub-agents one message starts; 0 for no limit
+turn_max_tokens = 3000000 # input tokens of all the sub-agents one message starts; 0 for no limit
 turn_timeout_secs = 1800  # their time together, not counting time spent waiting for you; 0 for no limit
 turn_max_cost_usd = 0     # their cost together, in dollars, on a model paid per token; 0 for no limit
 tools = ["bash", "fetch", "glob", "grep", "read"]
@@ -971,25 +974,30 @@ tools = ["bash", "fetch", "glob", "grep", "read"]
 | Key | Default | Settings row | Meaning |
 |---|---|---|---|
 | `enabled` | `true` | Let the model start sub-agents | Offer the `task` tool |
-| `local` | `false` | Also for local models | Offer it to local models too |
-| `parallel` | `4` | Run at once | Sub-agents at once on a cloud model, read as 1 to 8 |
+| `local` | `false` | Also for local models | Offer it to local models too, and give LOW's own llama-server a slot for each sub-agent this computer can run beside the conversation |
+| `parallel` | `8` | Run at once | Sub-agents at once on a cloud model, read as 1 to 24 |
 | `max_steps` | `40` | Most steps | Model steps of one sub-agent, then one request for its report |
 | `timeout_secs` | `900` | Time limit | Seconds one sub-agent may run |
 | `max_tokens` | `300000` | Most input tokens | Prompt tokens over one sub-agent's run; 0 for no limit |
-| `turn_max_tokens` | `1000000` | Most input tokens per turn | Input tokens of all the sub-agents one message starts; 0 for no limit |
+| `turn_max_tokens` | `3000000` | Most input tokens per turn | Input tokens of all the sub-agents one message starts; 0 for no limit |
 | `turn_timeout_secs` | `1800` | Time limit per turn | Their time together, not counting time spent waiting for you; 0 for no limit |
 | `turn_max_cost_usd` | `0` | Most cost per turn | Their cost together in dollars, on a model paid per token; 0 for no limit |
 | `tools` | `["bash", "fetch", "glob", "grep", "read"]` | Tools | The built-in tools a sub-agent gets |
 
 The `task` tool runs a read-only sub-agent with its own limits, several at once when the
-model asks for several in one step; [agents.md](agents.md) describes it. A local model runs
-one at a time, and a provider can set its own number with `[providers.<id>] parallel`.
+model asks for several in one step; [agents.md](agents.md) describes it. On a model LOW
+runs itself the number comes from the computer: Settings › Advanced › Sub-agents › On this
+computer shows it, and it has no key
+([local-models.md](local-models.md#sub-agents-on-this-computer)). Ollama and other local
+servers run one at a time, and a provider can set its own number with
+`[providers.<id>] parallel`.
 `turn_max_cost_usd` may hold a fraction (`2.5`); Settings shows it as "$2.50" and its field
 takes whole dollars. The three `turn_` keys bound all the sub-agents one message starts
 together: when one is reached, the running ones stop, the queued ones do not start, and the
 turn goes on with what they wrote.
 
-The rows are on Settings › Advanced › Sub-agents, in the order of the table. A 0 in a
+The rows are on Settings › Advanced › Sub-agents, in the order of the table, with On this
+computer after Run at once. A 0 in a
 token, time or cost limit reads "No limit". `enabled` and `local` apply from a session's
 next context epoch; the others apply at once, from the next sub-agent or batch.
 

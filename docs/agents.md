@@ -19,10 +19,13 @@ The model gets the `task` tool when all of these hold:
 - the session is not itself a sub-agent.
 
 Local models do not get it by default. Here a local model is one LOW runs itself
-([local-models.md](local-models.md)) or one served by Ollama. A local server has one slot:
-a sub-agent's prompt would push your conversation out of the server's cache, and the
-conversation is read again after each task. With `local = true` the tool is offered
-anyway, and each task ends with a notice that says how long that re-read takes.
+([local-models.md](local-models.md)) or one served by Ollama. By default a local server
+has one slot: a sub-agent's prompt would push your conversation out of the server's
+cache, and the conversation would be read again after each task. With `local = true` the
+tool is offered, and LOW starts its own llama-server with a slot for each sub-agent this
+computer can run beside the conversation ([Local models](#local-models) below). On
+Ollama, or when no second slot fits, each batch ends with a notice that says how long
+the re-read takes.
 
 Switching a session's model changes this at once: a session moved from a local model to a
 cloud one is offered `task` from its next message. Turning `enabled` or `local` on or off
@@ -49,31 +52,30 @@ is no batch tool and no new parameter.
 - **A batch** is a run of adjacent `task` calls in one answer. They start together; any
   other call keeps its place, so in `read A, task X, task Y, bash Z, task W` the command
   runs after X and Y end and before W starts.
-- **How many run at once** is `[agents] parallel` (4 by default, 1 to 8). A batch larger
-  than that queues in call order: a queued sub-agent shows "queued" and starts when one
-  ends.
-- **At most 16 start from one step.** Past that, each extra call's result is "This
-  sub-agent was not started: one step starts at most 16." and one notice says how many
-  were left out: "Only 16 sub-agents start from one step; 4 were not started."
+- **How many run at once** is `[agents] parallel` on a cloud model (8 by default, 1 to
+  24). A batch larger than that queues in call order: a queued sub-agent shows "queued"
+  and starts when one ends.
+- **At most 24 start from one step.** Past that, each extra call's result is "This
+  sub-agent was not started: one step starts at most 24." and one notice says how many
+  were left out: "Only 24 sub-agents start from one step; 4 were not started."
 - **Results go back in call order**, whichever finished first, so the next request's
   bytes, and the provider's prompt cache, do not depend on timing. Each result is that
   sub-agent's own report.
 
 | The session's model | At once |
 |---|---|
-| A local model (LOW's own, or Ollama) | 1, always |
-| A provider with `[providers.<id>] parallel = n` | n (1 to 8) |
+| A local model LOW runs itself | what this computer allows, 1 to 24 ([Local models](#local-models)); `[agents] parallel` does not apply |
+| A provider with `[providers.<id>] parallel = n` | n (1 to 24) |
+| Ollama, or another local server | 1 |
 | An OpenAI-compatible server on this computer or a private network (`localhost`, loopback, 10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local, a `.local` name) | 1 |
-| The ChatGPT plan | `[agents] parallel`, at most 4 |
-| Any other cloud model | `[agents] parallel` |
+| The ChatGPT plan, and any other cloud model | `[agents] parallel` |
 
 How many requests at once the ChatGPT plan takes from one account depends on the
-provider; LOW caps the plan at 4, and the shared throttle below slows a batch that the plan
-refuses for rate.
+provider; the shared throttle below slows a batch that the plan refuses for rate.
 
 A route that returns one call per answer still works: its sub-agents run one per step.
-A llama-server is told not to return several calls at once, so a local model usually asks
-for one at a time anyway.
+A llama-server with one slot is told not to return several calls at once, so a local
+model there asks for one at a time.
 
 ### Rate limits
 
@@ -97,8 +99,8 @@ A batch shares one throttle:
 ### On the ChatGPT plan
 
 Each sub-agent is its own conversation with its own cache key and affinity headers, so
-each keeps its own prompt cache. Four sub-agents at once use the plan's five-hour and
-weekly allowance about four times as fast as one. When one of them reaches the plan's usage limit, the
+each keeps its own prompt cache. Eight sub-agents at once use the plan's five-hour and
+weekly allowance about eight times as fast as one. When one of them reaches the plan's usage limit, the
 batch starts no more and stops the ones running; each result says so, and the session is
 then held with the usual words.
 
@@ -116,11 +118,11 @@ provider. A route that returns one call per answer runs its sub-agents one per s
 [agents]
 enabled = true
 local = false             # also offer it to local models
-parallel = 4              # sub-agents at once on a cloud model, 1 to 8
+parallel = 8              # sub-agents at once on a cloud model, 1 to 24
 max_steps = 40            # model steps of one sub-agent
 timeout_secs = 900        # wall clock of one sub-agent; time spent waiting on you is not counted
 max_tokens = 300000       # prompt tokens over its run; 0 for no limit
-turn_max_tokens = 1000000 # input tokens of all the sub-agents one message starts; 0 for no limit
+turn_max_tokens = 3000000 # input tokens of all the sub-agents one message starts; 0 for no limit
 turn_timeout_secs = 1800  # their time together, not counting time spent waiting on you; 0 for no limit
 turn_max_cost_usd = 0     # their cost together on a model paid per token; 0 for no limit
 tools = ["bash", "fetch", "glob", "grep", "read"]
@@ -130,7 +132,8 @@ tools = ["bash", "fetch", "glob", "grep", "read"]
 `exit_plan` and `task` are never given, whatever the list says. MCP tools are not given
 either.
 
-`parallel` is read as 1 to 8 whatever the file says. `turn_max_cost_usd` is dollars and may
+`parallel` is read as 1 to 24 whatever the file says; `low settings set agents.parallel`
+refuses a number outside that range. `turn_max_cost_usd` is dollars and may
 hold a fraction (`2.5`). A provider of your own can set its own number at once with
 `[providers.<id>] parallel` ([config.md](config.md#providersid)).
 
@@ -142,6 +145,7 @@ Settings › Advanced › Sub-agents has a row for each key, in the apps and in 
 | Let the model start sub-agents | `enabled` | from a session's next context epoch |
 | Also for local models | `local` | from a session's next context epoch |
 | Run at once | `parallel` | from the next batch, also in an open session |
+| On this computer | none: shown, not set | how many at once on the local model loaded now |
 | Most steps | `max_steps` | from the next sub-agent |
 | Time limit | `timeout_secs` | from the next sub-agent |
 | Most input tokens | `max_tokens` | from the next sub-agent |
@@ -202,19 +206,19 @@ All the sub-agents one message starts share three more:
 
 | Limit | Set by | Default | Counts |
 |---|---|---|---|
-| Input tokens | `turn_max_tokens` | 1,000,000 | the input tokens of all of them |
+| Input tokens | `turn_max_tokens` | 3,000,000 | the input tokens of all of them |
 | Time | `turn_timeout_secs` | 1800 s (30 min) | the time during which at least one runs and is not waiting for you |
 | Cost | `turn_max_cost_usd` | none | their cost on a model paid per token; requests with no price are not counted |
 
 When one of these is reached:
 
 1. The running sub-agents are stopped and give what they wrote, ending `[stopped: this
-   turn's sub-agents reached their token limit of 1000000]` (or `… time limit of 1800 s`,
+   turn's sub-agents reached their token limit of 3000000]` (or `… time limit of 1800 s`,
    `… cost limit of $2.00`).
 2. The queued ones are not started: "This sub-agent was not started: this turn's
-   sub-agents reached their token limit of 1000000."
+   sub-agents reached their token limit of 3000000."
 3. A later `task` call in the same turn is refused with the same sentence.
-4. One notice says so: "Sub-agents stopped: this turn reached its limit of 1M input tokens
+4. One notice says so: "Sub-agents stopped: this turn reached its limit of 3M input tokens
    for sub-agents. Change it in Settings › Advanced › Sub-agents."
 5. **The turn goes on.** The model gets every result and answers with what it has.
 
@@ -293,10 +297,10 @@ The tab is there in a session that has had a sub-agent or a background command.
 
 A sub-agent's status is one of queued, running (also "waiting to retry" and "waiting for a
 command to finish"), waiting for approval, done, failed and stopped. A stopped one says
-why: "step limit of 25", "time limit of 900 s", "token limit of 300K", "the turn's token
-limit of 1M", "the turn's time limit of 30 min", "the turn's cost limit of $2.00", "the
+why: "step limit of 40", "time limit of 900 s", "token limit of 300K", "the turn's token
+limit of 3M", "the turn's time limit of 30 min", "the turn's cost limit of $2.00", "the
 plan's usage limit", "stopped with the turn", or "stopped" when you stopped it. One never
-started says "not started · the turn's token limit of 1M" or "not started · more than 16 in
+started says "not started · the turn's token limit of 3M" or "not started · more than 24 in
 one step".
 
 ### After the turn, and after a resume
@@ -338,14 +342,29 @@ opens it.
 
 With `[agents] local = true`, a sub-agent on a local model uses its parent's turn of the
 model: it never waits in line behind the session that waits for it, and another session
-that wants the model still waits until your turn ends ([local-models.md](local-models.md)). Several `task`
-calls in one answer queue and run one at a time, in call order, and the notice that the
-conversation is read again comes once, after the batch. While a sub-agent's approval waits
-for you, the model may be lent to a session that waits for it, as for any approval; the
-sub-agent then waits its turn again.
+that wants the model still waits until your turn ends ([local-models.md](local-models.md)).
+While a sub-agent's approval waits for you, the model may be lent to a session that waits
+for it, as for any approval; the sub-agent then waits its turn again.
+
+**How many at once** on a model LOW runs itself comes from this computer, never from a
+setting. When the model loads with `local = true`, LOW works out how many sub-agents fit
+beside the conversation, each in a llama-server slot of its own with the conversation's
+context window ([local-models.md](local-models.md#sub-agents-on-this-computer)), and starts
+the server with one slot for the conversation and one for each of them. That many run at
+once, at most 24. Each request names its slot, so the conversation keeps its own slot and
+its prompt cache while they run, and the model may ask for several tools in one answer.
+Settings › Advanced › Sub-agents › On this computer shows the number: "Up to 3 at once
+with qwen3-8b", "One at a time on this computer" when no second slot fits, "Chosen when a
+local model is loaded" before one loads, "Off for local models" with `local` off.
+
+When no second slot fits, the server keeps one slot: several `task` calls in one answer
+queue and run one at a time, in call order, and the notice that the conversation is read
+again comes once, after the batch. Turning `local` on or off takes effect the next time
+the model loads.
 
 Ollama counts as a local model here too: `task` is offered on it only with
-`local = true`, and its sub-agents run one at a time.
+`local = true`, and its sub-agents run one at a time unless its
+`[providers.<id>] parallel` says otherwise.
 
 A server of your own on this computer or a private network runs one sub-agent at a time
 too, unless its `[providers.<id>] parallel` says otherwise. A hosted OpenAI-compatible
