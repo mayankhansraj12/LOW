@@ -167,7 +167,7 @@ struct AgentsViewTests {
         for dark in [true, false] {
             var look = app.look
             look.palette = dark ? Palette.lowDark : Palette.lowLight
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 360, height: 860), styleMask: [.titled],
                 backing: .buffered, defer: true)
             let host = NSHostingView(

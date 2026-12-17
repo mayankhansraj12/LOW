@@ -61,7 +61,7 @@ struct ComponentsGalleryTests {
 
     private func png(_ view: some View) -> Data? {
         let host = NSHostingView(rootView: view)
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.contentView = host

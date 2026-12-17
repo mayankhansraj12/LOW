@@ -255,7 +255,7 @@ struct TerminalViewTests {
     }
 
     private func window(_ view: some View) -> (NSWindow, NSView) {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700), styleMask: [.titled],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -427,7 +427,7 @@ struct TerminalViewTests {
         let look = Look()
         let metrics = TermMetrics.of(look)
         let view = NSHostingView(rootView: TerminalView(model: term).look(look))
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
             backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false

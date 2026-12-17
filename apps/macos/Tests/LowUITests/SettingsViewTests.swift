@@ -73,7 +73,7 @@ struct SettingsViewTests {
 
     /// Lay a view out in an offscreen window, as the app would.
     private func hosted(_ view: some View) -> NSView {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(origin: .zero, size: Tokens.Layout.settingsWindowMacos),
             styleMask: [.titled], backing: .buffered, defer: true)
         let host = NSHostingView(rootView: view)
@@ -243,7 +243,7 @@ struct SettingsViewTests {
 
     private func png(_ view: some View, size: CGSize) -> Data? {
         let host = NSHostingView(rootView: view)
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.contentView = host

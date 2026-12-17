@@ -54,7 +54,7 @@ struct DockViewsTests {
     /// A view in an offscreen window, laid out as the app does, AppKit views included.
     private func hosted(_ view: some View, width: CGFloat = 720) -> NSHostingView<AnyView> {
         let host = NSHostingView(rootView: AnyView(view.frame(width: width)))
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: 800), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.contentView = host

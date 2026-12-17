@@ -128,7 +128,7 @@ struct ProcessesSectionTests {
         for dark in [true, false] {
             var look = Look()
             look.palette = dark ? Palette.lowDark : Palette.lowLight
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 360, height: 700), styleMask: [.titled],
                 backing: .buffered, defer: true)
             let host = NSHostingView(

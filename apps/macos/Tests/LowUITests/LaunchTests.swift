@@ -113,7 +113,7 @@ struct LaunchDockTests {
     /// bar (a safe area at the top, as the app's toolbar makes), and the overlay over it as
     /// the app puts it.
     private func window(stage: LaunchStage, sidebar: Bool = true) -> (NSWindow, NSView) {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
             styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -164,7 +164,7 @@ struct LaunchDockTests {
     func closedSidebar() async throws {
         let stage = LaunchStage()
         let shown = Shown()
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
             styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -263,7 +263,7 @@ struct LaunchDockTests {
         let shown = Shown()
         let stage = LaunchStage()
         stage.start()
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
             styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

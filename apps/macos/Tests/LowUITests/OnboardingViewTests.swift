@@ -204,7 +204,7 @@ struct OnboardingViewTests {
     private func png(_ view: some View, width: CGFloat, height: CGFloat) -> Data? {
         let host = NSHostingView(rootView: view)
         let frame = NSRect(x: 0, y: 0, width: width, height: height)
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         host.frame = frame

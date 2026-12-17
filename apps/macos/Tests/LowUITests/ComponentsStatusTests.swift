@@ -84,7 +84,7 @@ struct ComponentsStatusTests {
     }
 
     private func host(_ view: some View, look: Look = Look()) -> (NSWindow, NSView) {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 200, height: 40), styleMask: [.titled],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -158,7 +158,7 @@ struct ComponentsStatusTests {
 
     @Test("the working mark glides after a first layout at zero width and after a re-attach")
     func workingMarkRestarts() throws {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 100, height: 40), styleMask: [.titled],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

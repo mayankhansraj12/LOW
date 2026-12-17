@@ -16,7 +16,7 @@ import Testing
 struct PaneGripsTests {
     @Test("the sidebar's grip is named and says the sidebar's width")
     func sidebarGrip() throws {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.titled],
             backing: .buffered, defer: true)
         let split = NSSplitView(frame: NSRect(x: 0, y: 0, width: 800, height: 400))
@@ -184,7 +184,7 @@ struct PaneGripsTests {
             PaneGrips.lineRect(divider: CGRect(x: 100, y: 0, width: 1, height: 500))
                 == CGRect(x: 99.5, y: 0, width: 2, height: 500))
         #expect(Tokens.Motion.gripDwellMs == 150)
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 500), styleMask: [.titled],
             backing: .buffered, defer: true)
         let split = NSSplitView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
@@ -277,7 +277,7 @@ enum PaneWindow {
     }
 
     static func window(_ app: AppModel, width: CGFloat, height: CGFloat = 800) -> NSWindow {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
