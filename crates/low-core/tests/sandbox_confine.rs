@@ -262,3 +262,25 @@ async fn tool_caches_go_to_the_project_s_cache_and_home_stays_closed() {
         assert!(std::fs::read_dir(cache.join("clang")).is_ok_and(|mut d| d.next().is_some()));
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_the_network_off_a_connection_out_is_refused() {
+    let _g = ONE.lock().await;
+    let Some(f) = fixture("net", |_, _| {}).await else {
+        return;
+    };
+    // 192.0.2.1 is reserved for documentation (TEST-NET-1): nothing answers there, so only
+    // a refusal ends the attempt within the second given.
+    let t = std::time::Instant::now();
+    let (code, out) = run(
+        &f,
+        "(exec 3<>/dev/tcp/192.0.2.1/9) & p=$!; (sleep 3; kill $p) >/dev/null 2>&1 & wait $p",
+    )
+    .await;
+    assert_ne!(code, Some(0), "{out}");
+    assert!(out.contains("Operation not permitted"), "{out}");
+    assert!(
+        t.elapsed() < std::time::Duration::from_millis(2500),
+        "it waited: {out}"
+    );
+}
