@@ -30,8 +30,6 @@ use tokio_util::sync::CancellationToken;
 
 /// The most sub-agents at once (`[agents] parallel`, `[providers.<id>] parallel`).
 pub const PARALLEL_MAX: u32 = 24;
-/// The most at once on the ChatGPT plan, until a live test says otherwise.
-pub const PLAN_PARALLEL: u32 = 4;
 /// The most `task` calls one answer starts; the rest are refused. As many as may run at
 /// once, so one step can fill every slot.
 pub const BATCH_MAX: usize = PARALLEL_MAX as usize;
@@ -99,8 +97,8 @@ impl ChildOf {
 
 /// How many sub-agents run at once for a session on `model` (of `kind`): 1 for a local
 /// model, `[providers.<id>] parallel` when set, 1 for an OpenAI-compatible server on a
-/// private address, `[agents] parallel` (at most [`PLAN_PARALLEL`] on the ChatGPT plan)
-/// otherwise.
+/// private address, `[agents] parallel` otherwise (the ChatGPT plan too: its rate limits
+/// halve the number while a batch runs, as any provider's do).
 pub fn parallel_for(cfg: &Config, model: &ModelRef, kind: ProviderKind) -> u32 {
     if kind.is_local() {
         return 1;
@@ -116,12 +114,7 @@ pub fn parallel_for(cfg: &Config, model: &ModelRef, kind: ProviderKind) -> u32 {
     {
         return 1;
     }
-    let n = cfg.agents.parallel();
-    if kind == ProviderKind::OpenAiResponses {
-        n.min(PLAN_PARALLEL)
-    } else {
-        n
-    }
+    cfg.agents.parallel()
 }
 
 /// Whether `url`'s host is this computer or a private network: loopback (`localhost`,
@@ -820,12 +813,11 @@ mod tests {
         assert_eq!(parallel_for(&cfg, &local, ProviderKind::LlamaServer), 1);
         assert_eq!(parallel_for(&cfg, &local, ProviderKind::Ollama), 1);
 
-        // The ChatGPT plan: `[agents] parallel`, at most four.
+        // The ChatGPT plan: `[agents] parallel`, as on any cloud model.
         let plan = ModelRef::new("chatgpt", "gpt-6.2-sol");
-        assert_eq!(
-            parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses),
-            PLAN_PARALLEL
-        );
+        assert_eq!(parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses), 8);
+        cfg.agents.parallel = 24;
+        assert_eq!(parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses), 24);
         cfg.agents.parallel = 2;
         assert_eq!(parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses), 2);
 
