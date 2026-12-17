@@ -362,7 +362,6 @@ impl Cli {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::Parser as _;
 
     #[test]
     fn steps_and_output_are_left_to_config_and_route_unless_given() {
