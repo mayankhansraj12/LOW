@@ -1151,7 +1151,7 @@ radius 4 that is visible while the pointer is over the region or it is scrolling
 | wide | W ≥ 1180 | Sidebar and inspector may both be docked. |
 | medium | 760 ≤ W < 1180 | One side pane at a time. Opening one closes the other. When the window shrinks into this class with both open, the inspector closes; when it grows back to wide, the inspector returns. The user's own closing is never undone. |
 | narrow | W < 760 | **egui:** a side pane opens as a drawer over the chat area: the sidebar from the left, min(264, W − 56) wide; the inspector from the right, min(360, W − 56) wide; `scrim` covers the rest; Esc or a click on the scrim closes it; choosing a session closes the sidebar drawer. **macOS:** panes stay docked, one at a time; the window's minimum width (640) fits the sidebar (216) and the chat area (400); opening the inspector grows the window to 700 if needed. |
-| compact | W < 640 (egui) | Header: the project name and its chevron are hidden; the view switch shows icons only; the Review chip is hidden. Composer: the mode and model pickers show their icon only, and effort moves into the add menu. Status line: speeds are hidden and the meter shows its bar only (numbers in its tooltip). Column padding 16; the user bubble may use the full column. |
+| compact | W < 640 (egui) | Header: the project name and its chevron are hidden; the view switch shows icons only; the Review chip is hidden. Composer: the mode and model pickers show their icon only, effort moves into the add menu, and the sandbox chip is hidden. Status line: speeds are hidden and the meter shows its bar only (numbers in its tooltip). Column padding 16; the user bubble may use the full column. |
 
 What gives way, in order, as the window narrows: the inspector, then the sidebar, then
 labels in the header and the composer, then padding. The transcript column and the
@@ -1431,11 +1431,14 @@ The same glyphs mark tool results: `check` in `success` (done), `cross` in `erro
 16 pt in `text`: its light glides along the lower bar and back every 1.6 s (`working_ms`,
 `in_out`), the light in `accent` set in a ring of `background` cut out of the bar, on a
 `glow` halo 2.4 times its radius, with a trail in `accent` at 0.45 from where it was
-`working_trail_ms` before. egui runs it through the scheduler at the tier's ambient rate,
-the Mac as a `CALayer` animation the render server runs. In the reduced tier it is the
-stepped `spinner` glyph, rotated 45 degrees 4 times a second. Its role is a progress
-indicator named "Working". The terminal draws it as the mark's Braille bars in the text
-colour with a lit run of `accent` cells: the light's cell in bold, its trail's behind it.
+`working_trail_ms` before. egui runs it through the scheduler at the tier's ambient rate.
+The Mac app runs it as a `CALayer` animation the render server draws, so the ambient frame
+tokens of 3.8 (`ambient_fps`, `ambient_fps_balanced`, `ambient_floor_fps`,
+`ambient_duty_pct`, `ambient_fps_unfocused`) do not apply there. In low-memory mode it
+is the stepped `spinner` glyph at 14, rotated 45 degrees 4 times a second; with reduced
+motion, the still mark (below). Its role is a progress indicator named "Working". The
+terminal draws it as the mark's Braille bars in the text colour with a lit run of
+`accent` cells: the light's cell in bold, its trail's behind it.
 
 **What runs moves.** The spinner of a running tool row, of a running sub-agent (in the
 transcript, the sub-agent sheet and the Agents tab, 6.1.6) and of the Agents tab's head
@@ -1447,7 +1450,11 @@ are still pictures, and so are the sidebar's.
 **Reduced motion.** When the user asks for it (`[app] reduce_motion`, or `motion =
 "reduced"`), the working indicator and every running mark are still: the mark with its
 light at the hole, the spinner unturned. Low-memory mode only slows them (the stepped
-glyph).
+glyph); with both, they are still.
+
+**The sandbox chip on the Mac.** The Mac window is never compact (its minimum width is
+640, 4.5), so the chip beside the mode picker that says the session's sandbox has no
+compact rule there: it always shows. In the egui app's compact class it is hidden.
 
 **Spinner.** The `spinner` glyph: three quarters of a ring, 1.5 stroke. Sizes: 12 in rows
 and chips, 14 in the chat status line, 16 in buttons and large states. Colour: `accent`
