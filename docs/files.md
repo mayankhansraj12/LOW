@@ -114,7 +114,7 @@ Everything here can be deleted at any time; LOW makes it again when it needs it.
 | `scripts/` | On Windows, a command too long for a command line, written for its shell to run ([permissions.md](permissions.md#how-a-command-runs)). Git Bash and PowerShell delete theirs once read; the rest go after a day |
 | `powershell/` | PowerShell's module cache for the commands LOW runs (Windows) |
 | `netproxy/` | The Unix socket of a session's allowlist proxy, which bubblewrap's relay reaches (Linux; [sandbox.md](sandbox.md#the-network-allowlist)) |
-| `commands/<project>/` | The tool caches of a project's sandboxed commands: `clang/` (`CLANG_MODULE_CACHE_PATH`, for `clang -fmodules` and `swiftc`) and `go-build/` (`GOCACHE`), unless LOW's own environment sets those variables. The sandbox lets a project's commands write its own folder here. `<project>` is the project folder's full path with links resolved, in the form `sessions/<project>` uses ([sandbox.md](sandbox.md#tool-caches)) |
+| `commands/<project>/` | The tool caches of a project's sandboxed commands: `clang/` (`CLANG_MODULE_CACHE_PATH`, for `clang -fmodules` and `swiftc`) and `go-build/` (`GOCACHE`), unless LOW's own environment sets those variables. The sandbox lets a project's commands write its own folder here. `<project>` is the project folder's full path with links resolved, in the form `sessions/<project>` uses (its last 120 characters at most), then `-` and the first 12 hex digits of the path's SHA-256, so two paths that read alike in that form (`/p/a-b` and `/p/a/b`) never share a folder ([sandbox.md](sandbox.md#tool-caches)) |
 
 ## In the system keychain
 

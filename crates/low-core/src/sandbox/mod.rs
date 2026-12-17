@@ -136,7 +136,21 @@ pub fn command_cache(paths: &Paths, cwd: &Path) -> PathBuf {
     paths
         .cache
         .join("commands")
-        .join(crate::engine::project_key(&canonical(cwd)))
+        .join(cache_key(&canonical(cwd)))
+}
+
+/// The name of a project's folder under `<cache>/commands`: its path in the form the
+/// sessions' folders use (`-Users-you-code-app`, the end of it for a long path), then the
+/// first 12 hex digits of the SHA-256 of the whole path. That form alone gives `/p/a-b`
+/// and `/p/a/b` one name, and one project's commands would fill the other's caches.
+fn cache_key(project: &Path) -> String {
+    use sha2::Digest;
+    const KEEP: usize = 120;
+    let readable = crate::engine::project_key(project);
+    // Only ASCII: every other character became `-`.
+    let readable = &readable[readable.len().saturating_sub(KEEP)..];
+    let digest = sha2::Sha256::digest(project.as_os_str().as_encoded_bytes());
+    format!("{readable}-{}", crate::tools::hex(&digest[..6]))
 }
 
 /// The caches tools would write in the user's own cache folders, which sandboxed commands
@@ -1682,11 +1696,21 @@ mod tests {
         let paths = home("caches");
         let a = command_cache(&paths, Path::new("/p/a"));
         assert!(a.starts_with(paths.cache.join("commands")));
+        assert_eq!(a, command_cache(&paths, Path::new("/p/a")), "stable");
         assert_ne!(
             a,
             command_cache(&paths, Path::new("/p/b")),
             "one per project"
         );
+        // Paths that read alike in the sessions' form still get folders of their own.
+        let (dash, slash) = (
+            cache_key(Path::new("/p/a-b")),
+            cache_key(Path::new("/p/a/b")),
+        );
+        assert_ne!(dash, slash);
+        assert!(dash.starts_with("-p-a-b-") && dash.len() == "-p-a-b-".len() + 12);
+        let long = cache_key(&Path::new("/").join("x".repeat(400)));
+        assert_eq!(long.len(), 120 + 1 + 12, "within a file name's limit");
         let all = env(&a, &|_| false);
         assert_eq!(
             all,
