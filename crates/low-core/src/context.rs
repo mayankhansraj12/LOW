@@ -441,6 +441,16 @@ impl ContextEngine {
         self.reminders.push(text.into());
     }
 
+    /// A note of the engine's own after the model's answer, as a user-role message of its
+    /// own (with any notes queued meanwhile), so the model goes on from it in the same
+    /// turn. Appended like any item: nothing already sent changes. Frontends do not show it.
+    pub fn push_reminder(&mut self, text: impl Into<String>) -> TranscriptItem {
+        self.reminders.insert(0, text.into());
+        let mut content = Vec::new();
+        self.take_reminders(&mut content);
+        self.push(Origin::Reminder, Message::new(Role::User, content))
+    }
+
     pub fn push_user(&mut self, text: String) -> TranscriptItem {
         self.push_user_shown(text, Shown::default())
     }

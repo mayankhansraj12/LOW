@@ -918,6 +918,36 @@ pub const NARRATE_NUDGE: &str = "The user hasn't heard from you in a while: say 
 const NARRATE_AFTER: u32 = 5;
 const NARRATE_MAX: u32 = 2;
 
+/// What the engine says, once a turn, when the model ends its turn with items of its todo
+/// list still open; the open items are listed before it ([`open_todos_reminder`]).
+pub const TODO_NUDGE: &str = "If the work is not finished, continue it now. If these items no longer apply, update the list with `todo`, then give your answer.";
+
+/// The reminder for the items of `todos` that are not done (pending or in progress), or
+/// `None` when every item is done or there is no list.
+fn open_todos_reminder(todos: &[low_types::Todo]) -> Option<String> {
+    let open: Vec<&low_types::Todo> = todos
+        .iter()
+        .filter(|t| t.status != low_types::TodoStatus::Done)
+        .collect();
+    if open.is_empty() {
+        return None;
+    }
+    let items: Vec<String> = open
+        .iter()
+        .map(|t| {
+            let mark = match t.status {
+                low_types::TodoStatus::InProgress => "[~]",
+                _ => "[ ]",
+            };
+            format!("{mark} {}", t.text)
+        })
+        .collect();
+    Some(format!(
+        "You ended your turn, but your todo list still has open items:\n{}\n{TODO_NUDGE}",
+        items.join("\n")
+    ))
+}
+
 /// The system prompt of a session (`child`: a sub-agent's).
 fn system_prompt(
     cfg: &EngineConfig,
@@ -4787,6 +4817,8 @@ impl Engine {
         let mut calls_made = 0u32;
         // Tool steps in a row with nothing said, and the nudges given this turn.
         let (mut quiet, mut nudged) = (0u32, 0u32);
+        // Whether the turn's open todo items were named to the model once already.
+        let mut todos_reminded = false;
         let mut overflow_retried = false;
         let reason;
         let mut step = 0;
@@ -4887,6 +4919,8 @@ impl Engine {
                 Vec::new()
             };
             let said = !notes.is_empty() || !streamed.message.text().trim().is_empty();
+            // An answer that ends in a question waits for the user.
+            let asks = streamed.message.text().trim_end().ends_with('?');
             let message = if empty {
                 Message::assistant_text("(no response)")
             } else {
@@ -4922,6 +4956,19 @@ impl Engine {
                         Level::Warn,
                         "the reply hit the output limit and was cut off",
                     );
+                }
+                // Open todo items: the model is reminded of them once, and goes on.
+                if streamed.stop == StopReason::EndTurn
+                    && !todos_reminded
+                    && !asks
+                    && !cancel.is_cancelled()
+                    && self.reminds_todos()
+                    && let Some(text) = open_todos_reminder(&self.todos)
+                {
+                    todos_reminded = true;
+                    let item = self.ctx.push_reminder(text);
+                    self.emit(Event::ItemCommitted(item));
+                    continue;
                 }
                 reason = streamed.stop;
                 break;
@@ -5078,6 +5125,12 @@ impl Engine {
         self.cfg.config.agent.narrate == crate::config::Narrate::On
             && !self.cfg.headless
             && self.extras.child.is_none()
+    }
+
+    /// Whether an answer that leaves todo items open gets [`open_todos_reminder`]: not in
+    /// plan mode (the plan is the answer), and not in a sub-agent (it has no list).
+    fn reminds_todos(&self) -> bool {
+        self.perms.mode != PermissionMode::Plan && self.extras.child.is_none()
     }
 
     fn request_id(&mut self) -> RequestId {

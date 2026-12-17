@@ -1,0 +1,238 @@
+//! Working a task through: an answer that leaves todo items open is reminded of them once
+//! and the turn goes on.
+//!
+//! Every model is the scripted mock; no network, a temporary `LOW_HOME`.
+
+mod work_through {
+    use low_core::config::{Config, Paths, SamplingProfiles};
+    use low_core::engine::{EngineConfig, EngineHandle, TODO_NUDGE, spawn};
+    use low_core::permissions::AutoBasis;
+    use low_providers::mock::{MockProvider, MockReply};
+    use low_types::{
+        ContentBlock, Event, Message, ModelRef, Op, Origin, PermissionMode, ProviderKind,
+        StopReason,
+    };
+    use serde_json::{Value, json};
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::sync::mpsc;
+
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "low-work-through-{name}-{}-{}",
+            std::process::id(),
+            fastrand::u32(..)
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("notes.txt"), "the secret is 42\n").unwrap();
+        d
+    }
+
+    fn config(mock: Arc<MockProvider>, cwd: &Path) -> EngineConfig {
+        let home = cwd.join(".lowhome");
+        EngineConfig {
+            profile: Default::default(),
+            skills: Vec::new(),
+            provider: mock,
+            kind: ProviderKind::Mock,
+            model: "mock-model".into(),
+            model_ref: ModelRef::new("mock", "mock-model"),
+            window: 200_000,
+            max_output: 1024,
+            thinking: None,
+            sampling: SamplingProfiles::default(),
+            reasoning: None,
+            mode: PermissionMode::Ask,
+            auto_allowed: false,
+            auto_basis: AutoBasis::None,
+            allow_all_acked: Default::default(),
+            trusted: false,
+            cwd: cwd.to_path_buf(),
+            config: Config::default(),
+            paths: Paths::from_env(|k| (k == "LOW_HOME").then(|| home.clone()), None),
+            headless: true,
+            max_steps: 30,
+            read_tps: Some(1000.0),
+            strict_history: false,
+            system_extra: None,
+            server: None,
+            resume: None,
+            pricing: None,
+            sandbox_roots: Vec::new(),
+        }
+    }
+
+    async fn turn(
+        handle: &EngineHandle,
+        rx: &mut mpsc::UnboundedReceiver<Event>,
+        text: &str,
+    ) -> Vec<Event> {
+        handle.send(Op::user(text));
+        let mut seen = Vec::new();
+        tokio::time::timeout(PATIENCE, async {
+            while let Some(e) = rx.recv().await {
+                let end = matches!(e, Event::TurnFinished { .. });
+                seen.push(e);
+                if end {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the turn ends in time");
+        seen
+    }
+
+    fn reason(events: &[Event]) -> StopReason {
+        events
+            .iter()
+            .find_map(|e| match e {
+                Event::TurnFinished { reason, .. } => Some(reason.clone()),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn todo(items: Value) -> MockReply {
+        MockReply::tool("t1", "todo", json!({ "todos": items }))
+    }
+
+    fn texts(m: &Message) -> String {
+        m.content
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Runs one message against `replies` and returns the requests the model saw and the
+    /// turn's events.
+    async fn run(
+        name: &str,
+        replies: Vec<MockReply>,
+        mode: PermissionMode,
+    ) -> (Vec<low_providers::ChatRequest>, Vec<Event>) {
+        let dir = tmp(name);
+        let mock = Arc::new(MockProvider::new(replies));
+        let mut cfg = config(mock.clone(), &dir);
+        cfg.mode = mode;
+        let handle = spawn(cfg);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        let events = turn(&handle, &mut rx, "make the report").await;
+        handle.send(Op::Shutdown);
+        let reqs = mock.requests.lock().unwrap().clone();
+        let _ = std::fs::remove_dir_all(&dir);
+        (reqs, events)
+    }
+
+    #[tokio::test]
+    async fn an_answer_with_open_todo_items_is_reminded_once_and_the_turn_goes_on() {
+        let (reqs, events) = run(
+            "open",
+            vec![
+                todo(json!([
+                    {"text": "Draft the report", "status": "done"},
+                    {"text": "Check the figures", "status": "in_progress"},
+                    {"text": "Add the summary", "status": "pending"},
+                ])),
+                MockReply::text("Here is the draft."),
+                // Reminded, it goes on with a tool call, then answers again.
+                MockReply::tool("r1", "read", json!({"path": "notes.txt"})),
+                MockReply::text("The figures check out; the summary is left for you."),
+            ],
+            PermissionMode::Ask,
+        )
+        .await;
+        assert_eq!(reqs.len(), 4, "the turn went on after the reminder");
+        // The third request ends with the reminder, after the answer it follows.
+        let third = &reqs[2].messages;
+        let last = third.last().unwrap();
+        assert_eq!(last.role, low_types::Role::User);
+        let said = texts(last);
+        assert!(said.starts_with("<system-reminder>"), "{said}");
+        assert!(said.contains("[~] Check the figures"), "{said}");
+        assert!(said.contains("[ ] Add the summary"), "{said}");
+        assert!(
+            !said.contains("Draft the report"),
+            "done items are not named"
+        );
+        assert!(said.contains(TODO_NUDGE));
+        assert_eq!(texts(&third[third.len() - 2]), "Here is the draft.");
+        // Append-only: the earlier request is the later one's prefix.
+        assert_eq!(reqs[1].messages[..], third[..reqs[1].messages.len()]);
+        // The reminder is an item of its own, not shown as the user's.
+        let reminders = events
+            .iter()
+            .filter(|e| matches!(e, Event::ItemCommitted(i) if i.origin == Origin::Reminder))
+            .count();
+        assert_eq!(reminders, 1);
+        // Reminded once: the second text-only answer ends the turn, the list still open.
+        assert_eq!(reason(&events), StopReason::EndTurn);
+    }
+
+    #[tokio::test]
+    async fn a_second_text_answer_ends_the_turn() {
+        let (reqs, events) = run(
+            "twice",
+            vec![
+                todo(json!([{"text": "Write it", "status": "pending"}])),
+                MockReply::text("Done, I think."),
+                MockReply::text("Still done."),
+            ],
+            PermissionMode::Ask,
+        )
+        .await;
+        assert_eq!(reqs.len(), 3);
+        assert_eq!(reason(&events), StopReason::EndTurn);
+    }
+
+    #[tokio::test]
+    async fn no_reminder_when_every_item_is_done_there_is_no_list_or_the_answer_asks() {
+        let (reqs, _) = run(
+            "done",
+            vec![
+                todo(json!([{"text": "Write it", "status": "done"}])),
+                MockReply::text("Written."),
+            ],
+            PermissionMode::Ask,
+        )
+        .await;
+        assert_eq!(reqs.len(), 2, "every item is done");
+
+        let (reqs, _) = run(
+            "none",
+            vec![MockReply::text("Nothing to do.")],
+            PermissionMode::Ask,
+        )
+        .await;
+        assert_eq!(reqs.len(), 1, "no list");
+
+        let (reqs, _) = run(
+            "asks",
+            vec![
+                todo(json!([{"text": "Write it", "status": "pending"}])),
+                MockReply::text("Which format do you want, PDF or HTML?"),
+            ],
+            PermissionMode::Ask,
+        )
+        .await;
+        assert_eq!(reqs.len(), 2, "a question waits for the user");
+
+        let (reqs, _) = run(
+            "plan",
+            vec![
+                todo(json!([{"text": "Write it", "status": "pending"}])),
+                MockReply::text("The plan: write it."),
+            ],
+            PermissionMode::Plan,
+        )
+        .await;
+        assert_eq!(reqs.len(), 2, "not in plan mode");
+    }
+}
