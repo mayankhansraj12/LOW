@@ -30,6 +30,16 @@ in Settings applies to an open session from its next context epoch (after a comp
 `/clear` or a model change; [context.md](context.md#append-only-epochs)), because the tool
 list is part of the cached prefix.
 
+## When the model uses them
+
+The prompt and the `task` tool's description tell the model what sub-agents are good
+for: searching or reading several places at once, comparing options, and an independent
+review or check of a result it made. It is told to brief each one fully (the goal, what
+is already known, what to return), since a sub-agent sees nothing of your conversation,
+to start independent ones together in one step, and to do small or dependent steps
+itself. A sub-agent checks that its report covers every part of its task and says what
+it could not find.
+
 ## Several at once
 
 The model asks for several sub-agents by calling `task` several times in the same step.
