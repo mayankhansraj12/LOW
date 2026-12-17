@@ -19,6 +19,27 @@ The rules in its prompt are the same for every task: look before answering, edit
 small exact steps, cite evidence by its handle, `path:line` or a page's address, and
 say what changed in the file's own terms (a function, a section, a row).
 
+The prompt for cloud models also says how to work a task through:
+
+- Understand the request first: the result wanted, each requirement, and how to tell it
+  is met. Plan work with several parts with `todo`.
+- Do the whole task, not a first draft or a description of what could be done, and aim
+  for what a careful professional would deliver.
+- Hand independent parts to sub-agents (`task`), started together in one step.
+- Check the result before saying it is done: run it and its tests, open what was made
+  and compare it with the request. Look at what is meant to be seen: `read` shows an
+  image file as the image, and a video is checked from frames and its properties. Fix
+  what falls short and check again.
+- When something fails, find out why and try another way.
+- The last answer says what was done, how it was checked and what is left.
+
+The prompt for local models has one line of it: check the result against what was asked
+and fix what is missing before saying it is done. A sub-agent checks that its report
+covers every part of its task.
+
+The full prompt's first part is about 1,060 tokens (it was about 680 before this
+guidance); the lean one about 420, the sub-agents' about 300 and 145.
+
 Earlier versions had three built-in profiles, Code, General and Research. They are this
 one now:
 
