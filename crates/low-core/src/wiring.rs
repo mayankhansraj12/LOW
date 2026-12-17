@@ -535,7 +535,9 @@ pub struct SessionOptions {
     pub max_output: u32,
     /// Reasoning effort; `None` uses `default_effort`, else the model's own default.
     pub reasoning: Option<ReasoningLevel>,
-    pub max_steps: u32,
+    /// `--max-steps`: model requests per message; `None` reads `[agent] max_steps` (200)
+    /// at each message, so a change applies from the next one.
+    pub max_steps: Option<u32>,
     pub system_extra: Option<String>,
     /// No one is there to approve: asks become denials.
     pub headless: bool,
@@ -559,7 +561,7 @@ impl SessionOptions {
             allow_all_acked: None,
             max_output: 8192,
             reasoning: None,
-            max_steps: 50,
+            max_steps: None,
             system_extra: None,
             headless: false,
             trusted: None,
@@ -684,7 +686,7 @@ pub fn engine_config(
         config,
         paths: paths.clone(),
         headless: opts.headless,
-        max_steps: opts.max_steps,
+        max_steps: opts.max_steps.unwrap_or(0),
         read_tps: target.read_tps,
         strict_history: target.kind == ProviderKind::Anthropic,
         system_extra: opts.system_extra.clone(),

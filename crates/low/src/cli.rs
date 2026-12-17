@@ -69,9 +69,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub dangerously_allow_all: bool,
 
-    /// Maximum model requests per turn.
-    #[arg(long, value_name = "N", default_value_t = 50)]
-    pub max_steps: u32,
+    /// Maximum model requests per message [default: `[agent] max_steps`, 200]. At the
+    /// limit the model is asked, without tools, what is done and what is not.
+    #[arg(long, value_name = "N")]
+    pub max_steps: Option<u32>,
 
     /// Answer directly without tools (plain chat).
     #[arg(long)]

@@ -1170,6 +1170,7 @@ pub struct AgentsConfig {
     /// Sub-agents at once on a cloud model, 1 to 8 ([`AgentsConfig::parallel`] clamps). A
     /// local model runs one at a time whatever this says.
     pub parallel: u32,
+    /// Model steps a sub-agent takes at most; at the limit it is asked for its report.
     pub max_steps: u32,
     pub timeout_secs: u64,
     /// Prompt tokens over the child's run; 0 for no limit.
@@ -1197,7 +1198,7 @@ impl Default for AgentsConfig {
             enabled: true,
             local: false,
             parallel: 4,
-            max_steps: 25,
+            max_steps: 40,
             timeout_secs: 900,
             max_tokens: 300_000,
             turn_max_tokens: 1_000_000,
@@ -1210,14 +1211,27 @@ impl Default for AgentsConfig {
     }
 }
 
-/// `[agent]`: how the agent talks to you while it works (plan-frontier 3.2).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// `[agent]`: how the agent works and talks to you while it works (plan-frontier 3.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentConfig {
     /// After five tool steps in a row with nothing said, the engine reminds the model to
     /// say in a few words what it is doing (at most twice a turn; never headless). `off`
     /// leaves it silent.
     pub narrate: Narrate,
+    /// Model requests one message may make; at the limit the model is asked, once more
+    /// and without running tools, what is done and what is not. `--max-steps` overrides
+    /// it.
+    pub max_steps: u32,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            narrate: Narrate::default(),
+            max_steps: 200,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1446,6 +1460,7 @@ top_k = 20
         assert_eq!(a.motion, MotionSetting::Auto);
         assert_eq!(c.cache, CachePlan::default());
         assert_eq!(c.agent.narrate, Narrate::On);
+        assert_eq!((c.agent.max_steps, c.agents.max_steps), (200, 40));
     }
 
     #[test]
@@ -1465,6 +1480,7 @@ tail_ttl = "1h"
 
 [agent]
 narrate = "off"
+max_steps = 500
 "#,
         )
         .unwrap();
@@ -1477,6 +1493,7 @@ narrate = "off"
             (low_types::CacheTtl::Long, low_types::CacheTtl::Long)
         );
         assert_eq!(c.agent.narrate, Narrate::Off);
+        assert_eq!(c.agent.max_steps, 500);
         assert!(toml::from_str::<Config>("[cache]\nstable_ttl = \"2h\"").is_err());
     }
 

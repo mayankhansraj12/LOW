@@ -60,6 +60,7 @@ pub struct EngineConfig {
     pub paths: Paths,
     /// No human present: anything that would ask is denied with an explanation.
     pub headless: bool,
+    /// Model requests one message may make; 0 reads `[agent] max_steps` at each message.
     pub max_steps: u32,
     pub read_tps: Option<f32>,
     pub strict_history: bool,
@@ -917,6 +918,20 @@ pub const NARRATE_NUDGE: &str = "The user hasn't heard from you in a while: say 
 /// Tool steps in a row with nothing said before the nudge, and nudges a turn at most.
 const NARRATE_AFTER: u32 = 5;
 const NARRATE_MAX: u32 = 2;
+
+/// What the engine says when a message has used its model steps (`[agent] max_steps`): one
+/// more request, whose answer ends the turn and whose tool calls do not run.
+pub const STEP_LIMIT_NUDGE: &str = "You have reached the step limit for this message. Do not call tools. Say what is done, what is not, and what you would do next.";
+
+/// The result of a call made in the answer to [`STEP_LIMIT_NUDGE`].
+const STEP_LIMIT_NOT_RUN: &str = "Not run: the step limit for this message was reached.";
+
+/// The notice when a turn ends at its step limit.
+pub fn step_limit_notice(max_steps: u32) -> String {
+    format!(
+        "stopped after {max_steps} steps, the limit for one message; the last answer says what is done and what is not"
+    )
+}
 
 /// What the engine says, once a turn, when the model ends its turn with items of its todo
 /// list still open; the open items are listed before it ([`open_todos_reminder`]).
@@ -4822,16 +4837,16 @@ impl Engine {
         let mut overflow_retried = false;
         let reason;
         let mut step = 0;
+        // At the step limit one more request asks for the turn's report
+        // ([`STEP_LIMIT_NUDGE`]); this says it was asked for.
+        let max_steps = self.max_steps();
+        let mut closing = false;
         loop {
-            if step >= self.cfg.max_steps {
-                self.notice(
-                    Level::Warn,
-                    format!("stopped after {} steps", self.cfg.max_steps),
-                );
-                reason = StopReason::Other {
-                    detail: "max_steps".into(),
-                };
-                break;
+            if step >= max_steps && !closing {
+                // After an answer (a pause, a reminder): the request rides on its own.
+                closing = true;
+                let item = self.ctx.push_reminder(STEP_LIMIT_NUDGE);
+                self.emit(Event::ItemCommitted(item));
             }
             step += 1;
             let stepped = match not_ready.take() {
@@ -4944,6 +4959,26 @@ impl Engine {
                 reason = streamed.stop;
                 break;
             }
+            if closing {
+                // The report the step limit asked for ends the turn; calls in it do not run,
+                // but each gets its result, so the next message's request is whole.
+                if has_tools {
+                    let results = calls
+                        .iter()
+                        .map(|c| {
+                            calls_made += 1;
+                            with_handle(error_result(&c.id, STEP_LIMIT_NOT_RUN), turn, calls_made)
+                        })
+                        .collect();
+                    let item = self.ctx.push_tool_results(results);
+                    self.emit(Event::ItemCommitted(item));
+                }
+                self.notice(Level::Warn, step_limit_notice(max_steps));
+                reason = StopReason::Other {
+                    detail: "max_steps".into(),
+                };
+                break;
+            }
             if streamed.stop == StopReason::PauseTurn && !has_tools {
                 // The provider paused its own tool loop (a long web search): the same
                 // conversation goes again, with no message of the user's, and it resumes
@@ -4960,6 +4995,7 @@ impl Engine {
                 // Open todo items: the model is reminded of them once, and goes on.
                 if streamed.stop == StopReason::EndTurn
                     && !todos_reminded
+                    && step < max_steps
                     && !asks
                     && !cancel.is_cancelled()
                     && self.reminds_todos()
@@ -5065,6 +5101,11 @@ impl Engine {
             if let Some(todos) = self.edited_todos.take() {
                 self.edit_todos(todos);
             }
+            // The last step the limit allows: its results ask for the turn's report.
+            if step >= max_steps && !interrupted {
+                closing = true;
+                self.ctx.queue_reminder(STEP_LIMIT_NUDGE);
+            }
             let mut shown = Shown::default();
             if !interrupted && !self.steer.is_empty() {
                 let text = std::mem::take(&mut self.steer).join("\n\n");
@@ -5125,6 +5166,15 @@ impl Engine {
         self.cfg.config.agent.narrate == crate::config::Narrate::On
             && !self.cfg.headless
             && self.extras.child.is_none()
+    }
+
+    /// The most model requests one message makes before the closing one: `--max-steps`,
+    /// else `[agent] max_steps` as it is now (a sub-agent's is `[agents] max_steps`).
+    fn max_steps(&self) -> u32 {
+        match self.cfg.max_steps {
+            0 => self.cfg.config.agent.max_steps.max(1),
+            n => n,
+        }
     }
 
     /// Whether an answer that leaves todo items open gets [`open_todos_reminder`]: not in
@@ -11593,7 +11643,17 @@ mod tests {
         let (events, result, is_error) = run_one_task("task-steps", agents, child.clone()).await;
         assert!(!is_error, "what it wrote is still worth having");
         assert!(result.ends_with("[stopped: step limit of 2]"), "{result}");
-        assert_eq!(child.request_count(), 2);
+        // Two steps, then the request for its report, whose call does not run.
+        assert_eq!(child.request_count(), 3);
+        let last = child.requests.lock().unwrap().last().unwrap().clone();
+        assert!(
+            last.messages
+                .last()
+                .unwrap()
+                .text()
+                .contains(STEP_LIMIT_NUDGE),
+            "the third request asks for the report"
+        );
         assert!(task_summary(&events, "t1").ok);
 
         // Prompt tokens over the run; a model that takes its time, as real ones do.
