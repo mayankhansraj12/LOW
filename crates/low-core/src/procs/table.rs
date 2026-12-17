@@ -169,6 +169,7 @@ impl ProcTable {
             let number = node.id.trim_start_matches('b').parse().unwrap_or(0);
             inner.next = inner.next.max(number);
             let path = node.log.clone().map(PathBuf::from);
+            let path = path.filter(|p| own_log(session_dir, p));
             let log = path.and_then(|p| Log::reopen(&p, LOG_CAP, node.lines).ok());
             let Some(log) = log else { continue };
             inner.untold.push((
@@ -781,8 +782,15 @@ impl Shared {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
+            // A new file, never one found at the name (a link put there is not followed).
             let tmp = path.with_extension("json.tmp");
-            std::fs::write(&tmp, serde_json::to_vec(&saved).unwrap_or_default())?;
+            let _ = std::fs::remove_file(&tmp);
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)?;
+            std::io::Write::write_all(&mut f, &serde_json::to_vec(&saved).unwrap_or_default())?;
+            drop(f);
             std::fs::rename(&tmp, path)
         };
         if let Err(e) = write() {
@@ -1016,6 +1024,20 @@ impl Proc {
     }
 }
 
+/// Whether `log`, named in `procs.json`, is a background command's log of this session: a
+/// plain file in the session's folder. The list is read back outside the sandbox, so a
+/// log anywhere else (put there by a command, where the sandbox cannot keep the list
+/// read-only) is not opened.
+fn own_log(session_dir: &Path, log: &Path) -> bool {
+    use std::path::Component;
+    let plain = log
+        .components()
+        .all(|c| !matches!(c, Component::ParentDir | Component::CurDir));
+    plain
+        && log.starts_with(session_dir)
+        && std::fs::symlink_metadata(log).is_ok_and(|m| m.file_type().is_file())
+}
+
 /// Unix: stop the group `pid` led, when it outlived a crash of LOW. The group is ours
 /// when its leader started when the command did (within a few seconds), or when the
 /// leader is gone and the group lives on (a group's id is not given to a new process
@@ -1136,5 +1158,51 @@ mod tests {
         assert_eq!(state_words(&node, true), "b1 · exit code 101 · 0:07");
         node.state = ProcessState::Stopped;
         assert_eq!(state_words(&node, true), "b1 · stopped");
+    }
+
+    /// `procs.json` can be written by a command where the sandbox cannot hold it
+    /// read-only: what it names is not trusted. A log outside the session's folder is not
+    /// opened, and the list is never written through a link at its temporary name.
+    #[test]
+    fn a_rewritten_list_reaches_nothing_outside_the_session() {
+        let d = std::env::temp_dir().join(format!("low-procs-own-{}", fastrand::u32(..)));
+        let session = d.join("s");
+        std::fs::create_dir_all(session.join("spill")).unwrap();
+        let outside = d.join("secret.txt");
+        std::fs::write(&outside, "SECRET").unwrap();
+        std::fs::write(session.join("spill/b1.txt"), "out").unwrap();
+        assert!(own_log(&session, &session.join("spill/b1.txt")));
+        assert!(!own_log(&session, &outside));
+        assert!(!own_log(&session, &session.join("spill/../../secret.txt")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, session.join("spill/b2.txt")).unwrap();
+            assert!(!own_log(&session, &session.join("spill/b2.txt")));
+        }
+        let node = |id: &str, log: &Path| ProcessNode {
+            id: id.into(),
+            command: "x".into(),
+            log: Some(log.display().to_string()),
+            ..ProcessNode::default()
+        };
+        let saved = Saved {
+            next: 2,
+            running: vec![
+                node("b1", &session.join("spill/b1.txt")),
+                node("b2", &outside),
+            ],
+        };
+        std::fs::write(
+            session.join("procs.json"),
+            serde_json::to_vec(&saved).unwrap(),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, session.join("procs.json.tmp")).unwrap();
+        let table = ProcTable::open(8, &session);
+        let ids: Vec<String> = table.nodes().into_iter().map(|n| n.id).collect();
+        assert_eq!(ids, ["b1"], "the log outside is not opened");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "SECRET");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

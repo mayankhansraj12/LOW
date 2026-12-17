@@ -60,6 +60,7 @@ pub fn session_policy(
     }
     read_only.push(session.join("snapshots"));
     read_only.push(session.join("agents"));
+    read_only.extend(CONTROL_FILES.iter().map(|f| session.join(f)));
     let deny_read = std::env::home_dir()
         .map(|home| {
             crate::permissions::sensitive_dirs(&home, &|k| std::env::var_os(k))
@@ -78,6 +79,17 @@ pub fn session_policy(
     p.tidy();
     p
 }
+
+/// The files LOW keeps in a session's folder and reads back outside the sandbox: the
+/// background commands' list (`procs.json`, which names the process groups LOW stops when
+/// the session opens again) and the checkpoints' manifest, with the names each is written
+/// under first. The session's folder is writable, these never are.
+pub const CONTROL_FILES: &[&str] = &[
+    "procs.json",
+    "procs.json.tmp",
+    "manifest.json",
+    "manifest.json.part",
+];
 
 /// The canonical temporary folders: `$TMPDIR` (or the system's), and `/tmp`.
 fn temp_roots() -> Vec<PathBuf> {
