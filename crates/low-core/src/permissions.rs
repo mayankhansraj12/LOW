@@ -442,6 +442,9 @@ pub struct Permissions {
     pub auto: AutoBasis,
     /// Shell commands run in the OS sandbox, so `bash`'s `outside_sandbox` means something.
     pub sandboxed: bool,
+    /// `[sandbox] always_ask_to_leave`: leaving the sandbox asks every time, in every mode
+    /// (Allow everything included), and no grant covers it.
+    pub always_ask_to_leave: bool,
     /// How the session's shell reads a command line ([`crate::shell::ShellSpec::dialect`]).
     pub dialect: Dialect,
     allow: Vec<Rule>,
@@ -469,6 +472,7 @@ impl Permissions {
             mode,
             auto,
             sandboxed: false,
+            always_ask_to_leave: false,
             dialect: Dialect::default(),
             allow: parse(&cfg.allow),
             ask: parse(&cfg.ask),
@@ -585,10 +589,13 @@ impl Permissions {
                 reason: format!("blocked by the rule `{}`", r.to_string_form()),
             };
         }
-        // Leaving the sandbox is asked every time, whatever the mode and the allow rules.
+        // Leaving the sandbox is asked every time, whatever the allow rules, except in
+        // Allow everything (the user's own, confirmed choice): there the command is judged
+        // as any other. `[sandbox] always_ask_to_leave` asks in every mode.
         if kind == ToolKind::Execute
             && self.sandboxed
             && input.get("outside_sandbox").and_then(Value::as_bool) == Some(true)
+            && (!all || self.always_ask_to_leave)
         {
             return Verdict::Ask {
                 risk: vec![OUTSIDE_SANDBOX_RISK.into()],
@@ -2477,8 +2484,21 @@ mod tests {
             allow: vec!["bash".into(), "bash(cargo *)".into()],
             ..Default::default()
         };
+        // Allow everything lets it run, unless `always_ask_to_leave` says otherwise.
+        let mut all = Permissions::new(
+            &PermissionsConfig::default(),
+            PermissionMode::AllowAll,
+            &w,
+            AutoBasis::Flag,
+        );
+        all.sandboxed = true;
+        assert_eq!(all.check(&Bash, &call), Verdict::Allow);
+        all.always_ask_to_leave = true;
+        assert!(matches!(
+            all.check(&Bash, &call),
+            Verdict::Ask { why: Some(w), .. } if w.contains("outside the sandbox")
+        ));
         for (mode, auto) in [
-            (PermissionMode::AllowAll, AutoBasis::Flag),
             (PermissionMode::Auto, AutoBasis::Sandbox),
             (PermissionMode::Auto, AutoBasis::Flag),
             (PermissionMode::AcceptEdits, AutoBasis::None),

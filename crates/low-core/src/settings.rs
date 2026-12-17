@@ -87,6 +87,7 @@ pub fn locate(key: &str) -> Result<Setting, String> {
         ["rewind", "max_files" | "max_file_mb" | "max_scan_ms"] => Value::from(0),
         ["ui", "bell"] => Value::String(String::new()),
         ["sandbox", "allow_sets" | "allow_domains"] => Value::Array(Vec::new()),
+        ["sandbox", "always_ask_to_leave"] => Value::Bool(false),
         // Left out of the serialised defaults too (plan-tui-settings 1.3, finding 5).
         ["secrets", "store"] => Value::String(String::new()),
         ["usage", "record"] => Value::Bool(true),

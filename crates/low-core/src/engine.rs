@@ -1052,6 +1052,7 @@ impl Engine {
             &cfg.sandbox_roots,
         );
         perms.sandboxed = matches!(sandbox, crate::sandbox::Session::Wrapped(_));
+        perms.always_ask_to_leave = cfg.config.sandbox.always_ask_to_leave;
         let proxy = sandbox.proxy();
         // A sub-agent's commands are checkpointed with its parent's session.
         let checkpoint = match extras.child.as_ref().and_then(|c| c.checkpoint.clone()) {
@@ -2116,6 +2117,7 @@ impl Engine {
                 perms.grant_session(rule.clone());
             }
             perms.sandboxed = self.perms.sandboxed;
+            perms.always_ask_to_leave = self.perms.always_ask_to_leave;
             perms.dialect = self.perms.dialect;
             self.perms = perms;
             let c = &mut self.cfg.config.permissions;

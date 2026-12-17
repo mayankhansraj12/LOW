@@ -1069,6 +1069,10 @@ pub struct SandboxConfig {
     /// Domains the allowlist takes besides the sets (`internal.example.com`,
     /// `10.1.2.3:8443`); each covers its subdomains.
     pub allow_domains: Vec<String>,
+    /// A `bash` call that leaves the sandbox (`outside_sandbox`) asks every time, in
+    /// every mode, Allow everything included. Off: Allow everything lets it run, and the
+    /// other modes can allow its pattern for the session.
+    pub always_ask_to_leave: bool,
 }
 
 impl SandboxConfig {
@@ -1103,6 +1107,8 @@ struct SandboxToml {
     allow_sets: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     allow_domains: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    always_ask_to_leave: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1146,6 +1152,7 @@ impl From<SandboxToml> for SandboxConfig {
             enabled: t.enabled,
             allow_sets: t.allow_sets,
             allow_domains: t.allow_domains,
+            always_ask_to_leave: t.always_ask_to_leave,
             ..Default::default()
         };
         c.set_net(t.network.0);
@@ -1160,6 +1167,7 @@ impl From<SandboxConfig> for SandboxToml {
             network: NetworkToml(c.net()),
             allow_sets: c.allow_sets,
             allow_domains: c.allow_domains,
+            always_ask_to_leave: c.always_ask_to_leave,
         }
     }
 }

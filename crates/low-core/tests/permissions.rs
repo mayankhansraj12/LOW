@@ -107,6 +107,8 @@ struct Case<'a> {
     ask: &'a [&'a str],
     deny: &'a [&'a str],
     sandboxed: bool,
+    /// `[sandbox] always_ask_to_leave`.
+    leave_asks: bool,
     want: Want,
 }
 
@@ -119,6 +121,7 @@ const ASK: Case = Case {
     ask: &[],
     deny: &[],
     sandboxed: false,
+    leave_asks: false,
     want: Want::Allow,
 };
 
@@ -135,6 +138,7 @@ fn perms(ws: &Path, c: &Case, auto: AutoBasis) -> Permissions {
     };
     let mut p = Permissions::new(&cfg, c.mode, ws, auto);
     p.sandboxed = c.sandboxed;
+    p.always_ask_to_leave = c.leave_asks;
     for g in c.granted {
         p.grant_session(Rule::parse(g).unwrap());
     }
@@ -701,6 +705,13 @@ fn allow_everything_allows_all_but_its_table() {
             name: "leaving the sandbox",
             call: Call::Outside("cargo fetch"),
             sandboxed: true,
+            ..all
+        },
+        Case {
+            name: "leaving the sandbox with always_ask_to_leave",
+            call: Call::Outside("cargo fetch"),
+            sandboxed: true,
+            leave_asks: true,
             want: Want::Once("outside the sandbox"),
             ..all
         },
@@ -708,6 +719,163 @@ fn allow_everything_allows_all_but_its_table() {
             name: "erasing the home folder",
             call: Call::Bash("rm -rf ~"),
             want: Want::Once("erases / or your home folder"),
+            ..all
+        },
+    ]);
+}
+
+/// A working session as a model runs it, every call of it in the OS sandbox: reading,
+/// searching, git, builds and tests, installs, scripts, downloads, pipes and redirections,
+/// edits, reads outside, fetch, MCP, and commands that leave the sandbox.
+fn a_working_session() -> Vec<Call<'static>> {
+    vec![
+        Call::Bash("ls -la"),
+        Call::Bash("cat Cargo.toml"),
+        Call::Bash("grep -rn 'fn main' src"),
+        Call::Bash("find . -name '*.rs' -not -path './target/*'"),
+        Call::Bash("sed -n '1,40p' src/a/x.rs"),
+        Call::Bash("git status"),
+        Call::Bash("git diff --stat"),
+        Call::Bash("git log --oneline -10"),
+        Call::Bash("git add -A"),
+        Call::Bash(COMMIT),
+        Call::Bash("cargo build --release"),
+        Call::Bash("cargo test -p core 2>&1 | tail -20"),
+        Call::Bash("npm install"),
+        Call::Bash("npm test"),
+        Call::Bash("python3 scripts/gen.py --out build/gen.json"),
+        Call::Bash("curl -sSL https://example.com/data.json -o data.json"),
+        Call::Bash("cat log.txt | grep ERROR | sort | uniq -c | sort -rn | head"),
+        Call::Bash("cargo test > test.log 2>&1; echo $?"),
+        Call::Bash("cd sub && make"),
+        Call::Bash(PY_HEREDOC),
+        Call::Bash("timeout 120 cargo test --all"),
+        Call::Bash("rm -rf build"),
+        Call::Bash("rm -rf target *"),
+        Call::Bash("chmod -R u+w build"),
+        Call::Bash("sudo ls"),
+        Call::Bash("echo $(echo 'unterminated"),
+        Call::Bash("cp dist/app /usr/local/bin/app"),
+        Call::Edit("src/a/x.rs"),
+        Call::Write("docs/new.md"),
+        Call::Read("/etc/hosts"),
+        Call::Read(".env"),
+        Call::Fetch("https://docs.rs/serde"),
+        Call::Mcp,
+        Call::Outside("npm install -g typescript"),
+        Call::Outside("swift build"),
+        Call::Outside("curl -sSL https://example.com/install.json -o /tmp/i.json"),
+        Call::Outside("open index.html"),
+        Call::Outside("python3 -m pip install --user requests"),
+        Call::Outside("cd sub && make install"),
+        Call::Outside("cargo fetch"),
+    ]
+}
+
+/// Allow everything in a sandboxed session asks nothing of a whole working session; with
+/// `always_ask_to_leave`, only the commands that leave the sandbox ask.
+#[test]
+fn allow_everything_asks_nothing_in_a_sandboxed_working_session() {
+    let ws = workspace();
+    for leave_asks in [false, true] {
+        let mut asked = Vec::new();
+        for call in a_working_session() {
+            let case = Case {
+                mode: PermissionMode::AllowAll,
+                call,
+                sandboxed: true,
+                leave_asks,
+                ..ASK
+            };
+            let (tool, input) = call.tool_input();
+            let got = perms(&ws, &case, AutoBasis::Sandbox).check(tool.as_ref(), &input);
+            if got != Verdict::Allow {
+                asked.push(format!("{call:?}: {got:?}"));
+            }
+        }
+        if leave_asks {
+            let outside = a_working_session()
+                .into_iter()
+                .filter(|c| matches!(c, Call::Outside(_)))
+                .count();
+            assert_eq!(asked.len(), outside, "\n{}", asked.join("\n"));
+            assert!(asked.iter().all(|a| a.starts_with("Outside")), "{asked:?}");
+        } else {
+            assert!(
+                asked.is_empty(),
+                "asked {}:\n{}",
+                asked.len(),
+                asked.join("\n")
+            );
+        }
+    }
+}
+
+/// What still stops in Allow everything, sandboxed.
+#[test]
+fn allow_everything_still_stops_what_it_must() {
+    use PermissionMode::AllowAll;
+    let all = Case {
+        mode: AllowAll,
+        sandboxed: true,
+        ..ASK
+    };
+    run_table(&[
+        Case {
+            name: "erasing the home folder",
+            call: Call::Bash("rm -rf ~"),
+            want: Want::Once("erases / or your home folder"),
+            ..all
+        },
+        Case {
+            name: "erasing the disk's root",
+            call: Call::Bash("rm -rf /"),
+            want: Want::Once("erases / or your home folder"),
+            ..all
+        },
+        Case {
+            name: "erasing the home folder from outside the sandbox",
+            call: Call::Outside("rm -rf ~"),
+            want: Want::Once("erases / or your home folder"),
+            ..all
+        },
+        Case {
+            name: "erasing a disk",
+            call: Call::Bash("diskutil eraseDisk APFS Empty disk4"),
+            want: Want::Once("can damage the system"),
+            ..all
+        },
+        Case {
+            name: "an ask rule",
+            call: Call::Bash("git push origin main"),
+            ask: &["bash(git push*)"],
+            want: Want::Once("Your rule"),
+            ..all
+        },
+        Case {
+            name: "an ask rule outside the sandbox",
+            call: Call::Outside("git push origin main"),
+            ask: &["bash(git push*)"],
+            want: Want::Once("Your rule"),
+            ..all
+        },
+        Case {
+            name: "a deny rule",
+            call: Call::Outside("cargo publish"),
+            deny: &["bash(cargo publish*)"],
+            want: Want::Deny("cargo publish"),
+            ..all
+        },
+        Case {
+            name: "an edit outside the project",
+            call: Call::Edit("/etc/hosts"),
+            want: Want::Deny("outside the workspace"),
+            ..all
+        },
+        Case {
+            name: "a credential store",
+            call: Call::Read("~/.ssh/id_ed25519"),
+            want: Want::Deny("never touches"),
             ..all
         },
     ]);
