@@ -223,7 +223,12 @@ servers, Keybindings, Context, Projects, Advanced and About, with the same rows.
 Mac app:
 
 - There is no Renderer row: the app draws with AppKit and SwiftUI.
-- Appearance › Reduce motion follows System Settings › Accessibility › Display.
+- Appearance › Reduce motion follows System Settings › Accessibility › Display, and is
+  also on with `reduce_motion = true` under `[app]` in config.toml. With it (or with
+  Motion set to Reduced, or in low-memory mode), the working indicator in the chat's
+  status line steps instead of gliding, and the other spinners stand still. Otherwise
+  every spinner of something at work turns: a running tool's row, a running sub-agent's
+  line and its row in the Agents tab, and buttons and cards while they work.
 - The skills LOW found, each with a switch, are under Context.
 - General › Notifications says when macOS has notifications for LOW turned off, with
   **Open System Settings**.
