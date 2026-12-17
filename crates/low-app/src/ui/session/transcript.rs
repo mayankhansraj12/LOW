@@ -2938,6 +2938,9 @@ fn tool_paint(
         ToolState::Waiting => String::new(),
         _ => group::tool_details(cell, st, 0.0),
     };
+    // A command that ran outside the sandbox, in a session whose commands start inside it.
+    let ran = !matches!(st, ToolState::Waiting | ToolState::Denied);
+    let details = low_view::sandbox::with_mark(details, state.outside_mark(cell).filter(|_| ran));
     let mut name = names::fill(names::TOOL, &[("verb", &l.verb), ("argument", &l.argument)])
         .trim()
         .to_string();
