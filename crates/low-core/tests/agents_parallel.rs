@@ -505,6 +505,105 @@ async fn a_twenty_fifth_task_in_one_answer_is_not_started() {
     handle.send(Op::Shutdown);
 }
 
+/// One step with 24 `task` calls, each answering after `ms`, on `[agents] parallel`
+/// `parallel`; the first one is refused for rate once when `refuse_first`. The parent's
+/// mock, the router (which counts how many ask at once) and the turn's events.
+async fn twenty_four(
+    name: &str,
+    parallel: u32,
+    ms: u64,
+    refuse_first: bool,
+) -> (Arc<MockProvider>, Arc<support::ByTask>, Vec<Event>) {
+    let dir = tmp(name);
+    let ids: Vec<String> = (1..=24).map(|i| format!("t{i:02}")).collect();
+    let parent = Arc::new(MockProvider::new([
+        answer(
+            &ids.iter()
+                .map(|id| task(id, id, &format!("Job {id}: report.")))
+                .collect::<Vec<_>>(),
+        ),
+        MockReply::text("Done."),
+    ]));
+    let routes: Vec<(String, Arc<dyn Provider>)> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let reply = Step::After(
+                Duration::from_millis(ms),
+                MockReply::text(format!("Report {id}.")),
+            );
+            let p: Arc<dyn Provider> = if i == 0 && refuse_first {
+                Scripted::new([
+                    Step::Fail(ProviderError::Http {
+                        status: 429,
+                        body: "rate_limit_error: slow down".into(),
+                        retry_after: Some(1),
+                    }),
+                    reply,
+                ])
+            } else {
+                Scripted::new([reply])
+            };
+            (format!("Job {id}"), p)
+        })
+        .collect();
+    let model = by_task(
+        parent.clone(),
+        routes
+            .iter()
+            .map(|(n, p)| (n.as_str(), p.clone()))
+            .collect(),
+    );
+    let mut cfg = config(model.clone(), &dir, true);
+    cfg.config.agents.parallel = parallel;
+    let handle = spawn(cfg);
+    let (_snap, mut rx) = handle.attach().await.unwrap();
+    let events = drive(&handle, &mut rx, "Twenty-four jobs", |_, _| Vec::new()).await;
+    handle.send(Op::Shutdown);
+    for id in &ids {
+        assert_eq!(
+            result_of(&parent, 1, id).1,
+            format!("Report {id}."),
+            "every one reported"
+        );
+    }
+    (parent, model, events)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn twenty_four_sub_agents_run_at_the_same_moment_on_a_limit_of_twenty_four() {
+    let (_parent, model, events) = twenty_four("all-24", 24, 1500, false).await;
+    assert_eq!(model.seen.most(), 24, "all twenty-four at once");
+    // Every one was running before the first one ended.
+    let first_end = position(&events, |e| matches!(e, Event::ToolFinished { .. }));
+    let running = events[..first_end]
+        .iter()
+        .filter_map(|e| match e {
+            Event::Agent(n) if n.status == AgentStatus::Running => Some(n.call.clone()),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(running.len(), 24);
+    assert!(notices(&events, "sub-agents start from one step").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lower_limit_runs_only_that_many_of_twenty_four_at_once() {
+    let (_parent, model, _events) = twenty_four("five-of-24", 5, 150, false).await;
+    assert_eq!(model.seen.most(), 5, "never more than the limit");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rate_limit_halves_a_limit_of_twenty_four() {
+    let (_parent, _model, events) = twenty_four("rate-24", 24, 300, true).await;
+    assert_eq!(
+        notices(&events, "limiting requests"),
+        [
+            "The provider is limiting requests. Sub-agents now run 12 at a time and wait before they retry."
+        ]
+    );
+}
+
 /// Two sub-agents that each run a command that needs an answer.
 fn two_asking(
     dir: &Path,
