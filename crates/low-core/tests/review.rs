@@ -449,9 +449,10 @@ mod review {
             read_lexer(),
             write_lexer(),
             plan_call(),
-            MockReply::text("Planned."),
+            // Both answers ask, so the open items bring no reminder.
+            MockReply::text("Planned. Shall I run it?"),
             MockReply::tool("b1", "bash", json!({"command": "echo hi > out.txt"})),
-            MockReply::text("Ran."),
+            MockReply::text("Ran. Shall I update the changelog?"),
         ]));
         let handle = spawn(config(mock.clone(), &dir, PermissionMode::AcceptEdits));
         let (_snap, mut rx) = handle.attach().await.unwrap();
