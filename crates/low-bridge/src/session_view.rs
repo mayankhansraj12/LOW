@@ -142,7 +142,13 @@ fn fill_cards(cards: &mut [FileCard], store: &Store) {
 
 /// The wire form of a cell, with version 0 (the caller sets it). `files` fills in its
 /// file cards.
-fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay, files: Option<&Store>) -> Cell {
+fn wire_cell(
+    index: usize,
+    c: &vs::Cell,
+    ov: &Overlay,
+    files: Option<&Store>,
+    state: &AppState,
+) -> Cell {
     let (kind, level) = match c.kind {
         vs::CellKind::User => (CellKind::User, None),
         vs::CellKind::Assistant => (CellKind::Assistant, None),
@@ -195,6 +201,7 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay, files: Option<&Store>) ->
         },
         process: c.process.clone(),
         call: (kind == CellKind::Tool).then(|| c.call.clone()).flatten(),
+        outside_sandbox: kind == CellKind::Tool && state.ran_outside(c),
     }
 }
 
@@ -593,7 +600,7 @@ impl SessionView {
                     elapsed(c, ov),
                 ));
             } else {
-                let mut cell = wire_cell(i, c, ov, view.files.as_deref());
+                let mut cell = wire_cell(i, c, ov, view.files.as_deref(), &view.state);
                 cell.version = version;
                 view.sent.push(Sent::held(c.version, &cell, &c.text));
                 cells.push(cell);
@@ -933,6 +940,11 @@ impl SessionView {
 
     fn status(&mut self) -> Status {
         let phase_since_ms = self.phase_since_ms();
+        // How the session runs its commands, as this process's host keeps it.
+        let own = low_core::sandbox::session_report(&self.state.session.id.0);
+        if self.state.sandbox != own {
+            self.state.set_sandbox(own);
+        }
         let s = &self.state;
         let (phase, phase_label) = phase(&s.phase);
         Status {
@@ -962,6 +974,7 @@ impl SessionView {
             inputs: s.inputs.clone().map(Box::new),
             agents_off: s.agents_off,
             processes: len_u32(s.running_processes()),
+            sandbox: s.sandbox.clone(),
         }
     }
 
@@ -1193,11 +1206,11 @@ impl SessionView {
             match self.sent.get_mut(i) {
                 Some(s) if !s.stale(c.version, streaming(c, ov), elapsed(c, ov)) => {}
                 Some(s) => {
-                    let mut cell = wire_cell(i, c, ov, files);
+                    let mut cell = wire_cell(i, c, ov, files, &self.state);
                     s.sync(c.version, &mut cell, &c.text, &mut next, &mut patches);
                 }
                 None => {
-                    let mut cell = wire_cell(i, c, ov, files);
+                    let mut cell = wire_cell(i, c, ov, files, &self.state);
                     let mut s = Sent::unheld(0, 0, false, None);
                     s.put(c.version, &mut cell, &c.text, &mut next, &mut patches);
                     self.sent.push(s);
@@ -1219,7 +1232,7 @@ impl SessionView {
         let mut out = Vec::with_capacity(end - start);
         for i in start..end {
             let (c, ov) = (&self.state.cells[i], &self.overlay[i]);
-            let mut cell = wire_cell(i, c, ov, self.files.as_deref());
+            let mut cell = wire_cell(i, c, ov, self.files.as_deref(), &self.state);
             let s = &mut self.sent[i];
             if s.stale(c.version, cell.streaming, cell.elapsed_ms) {
                 self.version += 1;
@@ -1265,6 +1278,7 @@ impl SessionView {
                     &self.state.cells[i],
                     &self.overlay[i],
                     self.files.as_deref(),
+                    &self.state,
                 );
                 c.version = self.sent.get(i).map_or(0, |s| s.version);
                 c
@@ -1320,6 +1334,7 @@ fn placeholder_status() -> Status {
         inputs: None,
         agents_off: None,
         processes: 0,
+        sandbox: None,
     }
 }
 
