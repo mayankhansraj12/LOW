@@ -157,19 +157,23 @@ impl ProcTable {
             ..Inner::default()
         };
         let table = Self::make(max, Some(file), Inner::default());
-        for mut node in saved.running {
-            #[cfg(unix)]
+        // Every group first, so none of the session's commands still runs while the logs
+        // are checked.
+        #[cfg(unix)]
+        for node in &saved.running {
             if let Some(pid) = node.pid {
                 reap(pid, node.started_ms);
             }
+        }
+        for mut node in saved.running {
             node.state = ProcessState::Stopped;
             node.why = Some(ProcessStop::Crashed);
             node.ended_ms = Some(now_ms());
             node.pid = None;
             let number = node.id.trim_start_matches('b').parse().unwrap_or(0);
             inner.next = inner.next.max(number);
-            let path = node.log.clone().map(PathBuf::from);
-            let path = path.filter(|p| own_log(session_dir, p));
+            let path = node.log.as_deref().map(Path::new);
+            let path = path.and_then(|p| own_log(session_dir, p));
             let log = path.and_then(|p| Log::reopen(&p, LOG_CAP, node.lines).ok());
             let Some(log) = log else { continue };
             inner.untold.push((
@@ -1024,18 +1028,27 @@ impl Proc {
     }
 }
 
-/// Whether `log`, named in `procs.json`, is a background command's log of this session: a
-/// plain file in the session's folder. The list is read back outside the sandbox, so a
-/// log anywhere else (put there by a command, where the sandbox cannot keep the list
-/// read-only) is not opened.
-fn own_log(session_dir: &Path, log: &Path) -> bool {
+/// `log`, named in `procs.json`, with links resolved, when it is a background command's
+/// log of this session: a plain file in the session's folder, reached through no link (a
+/// folder of the session a command replaced with a link to one outside). The list is read
+/// back outside the sandbox, so a log anywhere else (put there by a command, where the
+/// sandbox cannot keep the list read-only) is not opened.
+fn own_log(session_dir: &Path, log: &Path) -> Option<PathBuf> {
     use std::path::Component;
     let plain = log
         .components()
         .all(|c| !matches!(c, Component::ParentDir | Component::CurDir));
-    plain
-        && log.starts_with(session_dir)
-        && std::fs::symlink_metadata(log).is_ok_and(|m| m.file_type().is_file())
+    if !plain || !log.starts_with(session_dir) {
+        return None;
+    }
+    if !std::fs::symlink_metadata(log).is_ok_and(|m| m.file_type().is_file()) {
+        return None;
+    }
+    let session = low_types::fs::canonicalize(session_dir).ok()?;
+    let real = low_types::fs::canonicalize(log).ok()?;
+    // The same path below the session's folder: no folder on the way was a link.
+    let below = |p: &Path, base: &Path| p.strip_prefix(base).ok().map(Path::to_path_buf);
+    (below(&real, &session)? == below(log, session_dir)?).then_some(real)
 }
 
 /// Unix: stop the group `pid` led, when it outlived a crash of LOW. The group is ours
@@ -1171,13 +1184,13 @@ mod tests {
         let outside = d.join("secret.txt");
         std::fs::write(&outside, "SECRET").unwrap();
         std::fs::write(session.join("spill/b1.txt"), "out").unwrap();
-        assert!(own_log(&session, &session.join("spill/b1.txt")));
-        assert!(!own_log(&session, &outside));
-        assert!(!own_log(&session, &session.join("spill/../../secret.txt")));
+        assert!(own_log(&session, &session.join("spill/b1.txt")).is_some());
+        assert!(own_log(&session, &outside).is_none());
+        assert!(own_log(&session, &session.join("spill/../../secret.txt")).is_none());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&outside, session.join("spill/b2.txt")).unwrap();
-            assert!(!own_log(&session, &session.join("spill/b2.txt")));
+            assert!(own_log(&session, &session.join("spill/b2.txt")).is_none());
         }
         let node = |id: &str, log: &Path| ProcessNode {
             id: id.into(),
@@ -1203,6 +1216,48 @@ mod tests {
         let ids: Vec<String> = table.nodes().into_iter().map(|n| n.id).collect();
         assert_eq!(ids, ["b1"], "the log outside is not opened");
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "SECRET");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A folder of the session replaced with a link to one outside: a log named through it
+    /// is not opened, though the last part of its path is a plain file.
+    #[cfg(unix)]
+    #[test]
+    fn a_log_through_a_linked_folder_is_not_opened() {
+        let d = std::env::temp_dir().join(format!("low-procs-link-{}", fastrand::u32(..)));
+        let session = d.join("s");
+        let away = d.join("away");
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::create_dir_all(&away).unwrap();
+        std::fs::write(away.join("secret.txt"), "SECRET").unwrap();
+        std::os::unix::fs::symlink(&away, session.join("spill")).unwrap();
+        // A link inside the session to another folder of it is no way out, but not a log's
+        // place either.
+        std::fs::create_dir_all(session.join("real")).unwrap();
+        std::fs::write(session.join("real/b3.txt"), "out").unwrap();
+        std::os::unix::fs::symlink(session.join("real"), session.join("alias")).unwrap();
+        let named = session.join("spill/secret.txt");
+        assert!(std::fs::symlink_metadata(&named).unwrap().is_file());
+        assert!(own_log(&session, &named).is_none());
+        assert!(own_log(&session, &session.join("alias/b3.txt")).is_none());
+        assert!(own_log(&session, &session.join("real/b3.txt")).is_some());
+        let saved = Saved {
+            next: 1,
+            running: vec![ProcessNode {
+                id: "b1".into(),
+                command: "x".into(),
+                log: Some(named.display().to_string()),
+                ..ProcessNode::default()
+            }],
+        };
+        std::fs::write(
+            session.join("procs.json"),
+            serde_json::to_vec(&saved).unwrap(),
+        )
+        .unwrap();
+        let table = ProcTable::open(8, &session);
+        assert!(table.nodes().is_empty(), "the linked log is not opened");
+        assert!(table.tail("b1").is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 }
