@@ -15,8 +15,9 @@ pub struct SpanStyle {
 pub struct Span {
     pub text: String,
     pub style: SpanStyle,
-    /// Where a link goes, on link text: the destination as written (reference links
-    /// resolved), with `mailto:` before an email address written as `<name@host>`.
+    /// Where a link goes, on link text: a URL as written (reference links resolved), with
+    /// `mailto:` before an email address written as `<name@host>`; a local file (a path or
+    /// a `file:` URL) as its `low:file:` href ([`file_href`]), like a reference chip's.
     pub href: Option<String>,
     /// A reference in prose (plan-frontier 3.5): `path:line` or `#6.3`, drawn as a chip.
     /// Found by [`detect_refs`]; never inside code spans or links.
@@ -41,13 +42,184 @@ pub struct Ref {
 }
 
 impl Ref {
-    /// The link the wire carries for it: `low:#6.3`, `low:file:src/lexer.rs:40`.
+    /// The link the wire carries for it: `low:#6.3`, `low:file:src/lexer.rs:40` (see
+    /// [`file_href`]).
     pub fn href(&self) -> String {
         match self.kind {
             RefKind::Handle => format!("low:{}", self.target),
-            RefKind::Path => format!("low:file:{}", self.target),
+            RefKind::Path => {
+                let (path, lines) = split_lines(&self.target);
+                file_href(path, lines)
+            }
         }
     }
+}
+
+/// Lines of a file: the first, and the last of a range.
+pub type Lines = (u32, Option<u32>);
+
+/// A local file a link names, read back from its `low:file:` href by [`file_of_href`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileLink {
+    /// As the model wrote it, decoded: relative (to the session's folder), absolute or
+    /// starting with `~/`.
+    pub path: String,
+    pub lines: Option<Lines>,
+}
+
+/// The href of a local file: `low:file:`, the path percent-encoded (every byte but ASCII
+/// letters, digits, `-`, `.`, `_`, `~` and `/` as `%XX`, UTF-8), then `:12` or `:12-20`
+/// when it names lines. A `:` in the path is encoded, so a trailing `:digits` is always the
+/// line. The result is a valid URL string.
+pub fn file_href(path: &str, lines: Option<Lines>) -> String {
+    let mut s = String::from("low:file:");
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
+            s.push(b as char);
+        } else {
+            s.push_str(&format!("%{b:02X}"));
+        }
+    }
+    match lines {
+        Some((a, Some(b))) => s.push_str(&format!(":{a}-{b}")),
+        Some((a, None)) => s.push_str(&format!(":{a}")),
+        None => {}
+    }
+    s
+}
+
+/// The file a `low:file:` href names ([`file_href`]'s form), decoded; `None` for any
+/// other href.
+pub fn file_of_href(href: &str) -> Option<FileLink> {
+    let rest = href.strip_prefix("low:file:")?;
+    let (path, lines) = split_lines(rest);
+    let path = percent_decode(path);
+    (!path.is_empty()).then_some(FileLink { path, lines })
+}
+
+/// `src/a.rs:12-20` as `src/a.rs` and its lines; a text without `:line` as it is.
+pub fn split_lines(target: &str) -> (&str, Option<Lines>) {
+    let Some((path, tail)) = target.rsplit_once(':') else {
+        return (target, None);
+    };
+    let num = |s: &str| {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<u32>().ok())
+            .flatten()
+            .filter(|n| *n > 0)
+    };
+    let lines = match tail.split_once('-') {
+        Some((a, b)) => num(a).zip(num(b)).map(|(a, b)| (a, Some(b))),
+        None => num(tail).map(|a| (a, None)),
+    };
+    match lines {
+        Some(l) if !path.is_empty() => (path, Some(l)),
+        _ => (target, None),
+    }
+}
+
+/// `%XX` sequences as the bytes they stand for, once; a `%` not followed by two hex digits
+/// stays. Bytes that are not UTF-8 become U+FFFD.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && let (Some(h), Some(l)) = (
+                b.get(i + 1).copied().and_then(hex),
+                b.get(i + 2).copied().and_then(hex),
+            )
+        {
+            out.push(h << 4 | l);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The URL scheme `dest` starts with (`https`, `mailto`, `file`), lowercase: a letter, then
+/// letters, digits, `+`, `-` or `.`, then `:`. A single letter is a Windows drive (`C:\x`),
+/// not a scheme.
+fn scheme(dest: &str) -> Option<String> {
+    let (s, tail) = dest.split_once(':')?;
+    // `main.rs:40`: a file and a line.
+    if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+        return None;
+    }
+    let mut chars = s.chars();
+    let ok = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        && s.len() > 1;
+    ok.then(|| s.to_ascii_lowercase())
+}
+
+/// `L12`, `L12-L20` or `L12-20` (a fragment naming lines, as code hosts write them).
+fn fragment_lines(f: &str) -> Option<Lines> {
+    let n = |s: &str| s.parse::<u32>().ok().filter(|n| *n > 0);
+    let f = f.strip_prefix('L')?;
+    match f.split_once('-') {
+        Some((a, b)) => Some((n(a)?, Some(n(b.strip_prefix('L').unwrap_or(b))?))),
+        None => Some((n(f)?, None)),
+    }
+}
+
+/// The local file a link's destination names, decoded, with its lines: a relative or
+/// absolute path, `~/…`, a Windows path, or a `file:` URL on this machine. `None` for a URL
+/// with another scheme (`https:`, `mailto:`, `low:`), a `file:` URL of another host, an
+/// in-page anchor (`#section`), `//host/…` and `www.…`.
+///
+/// The destination is read as a URL: `?` starts a query and `#` a fragment (both dropped,
+/// except `#L12` / `#L12-L20`, which name lines), and `%XX` is decoded once. A trailing
+/// `:12` or `:12-20` names lines too.
+pub fn local_file(dest: &str) -> Option<FileLink> {
+    let dest = dest.trim();
+    if dest.is_empty() || dest.starts_with('#') || dest.starts_with("//") {
+        return None;
+    }
+    let path = match scheme(dest).as_deref() {
+        Some("file") => {
+            let rest = &dest["file:".len()..];
+            match rest.strip_prefix("//") {
+                Some(r) => {
+                    let (host, path) = r.split_at(r.find('/').unwrap_or(r.len()));
+                    if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
+                        return None;
+                    }
+                    path
+                }
+                None => rest,
+            }
+        }
+        Some(_) => return None,
+        None if dest
+            .get(..4)
+            .is_some_and(|p| p.eq_ignore_ascii_case("www.")) =>
+        {
+            return None;
+        }
+        None => dest,
+    };
+    let (path, fragment) = match path.split_once('#') {
+        Some((p, f)) => (p, Some(f)),
+        None => (path, None),
+    };
+    let path = path.split_once('?').map_or(path, |(p, _)| p);
+    let (path, mut lines) = split_lines(path);
+    if let Some(l) = fragment.and_then(fragment_lines) {
+        lines = Some(l);
+    }
+    let mut path = percent_decode(path);
+    // `file:///C:/x`: the drive's path, without the slash before it.
+    let b = path.as_bytes();
+    if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+        path.remove(0);
+    }
+    (!path.is_empty()).then_some(FileLink { path, lines })
 }
 
 /// Split the references out of a block's prose spans into spans of their own, with
@@ -315,12 +487,19 @@ fn push_span(spans: &mut Vec<Span>, t: &str, style: SpanStyle, href: &Option<Str
     }
 }
 
-/// A link's target as a client can open it.
+/// A link's target as a client can open it: a URL as written (`mailto:` before an email
+/// address), a local file as its `low:file:` href ([`local_file`], [`file_href`]), which
+/// every client opens as it opens a reference chip.
 fn link_target(kind: LinkType, dest: &str) -> String {
-    if kind == LinkType::Email && !dest.starts_with("mailto:") {
-        format!("mailto:{dest}")
-    } else {
-        dest.to_string()
+    if kind == LinkType::Email {
+        if dest.starts_with("mailto:") {
+            return dest.to_string();
+        }
+        return format!("mailto:{dest}");
+    }
+    match local_file(dest) {
+        Some(f) => file_href(&f.path, f.lines),
+        None => dest.to_string(),
     }
 }
 
@@ -809,6 +988,135 @@ mod tests {
         assert_eq!(spans[1].href.as_deref(), Some("https://y.example"));
         assert_eq!(spans[2].href, None);
         assert!(!spans[2].style.link);
+    }
+
+    /// The target of the one link in `md`.
+    fn href_of(md: &str) -> String {
+        parse(md)
+            .iter()
+            .flat_map(|b| b.spans.iter())
+            .find_map(|s| s.href.clone())
+            .unwrap_or_else(|| panic!("no link in {md:?}"))
+    }
+
+    /// A link to a local file goes to its `low:file:` href, decoded once and encoded in the
+    /// one form every client reads; a URL stays as it is.
+    #[test]
+    fn links_to_files_become_file_references() {
+        let cases: &[(&str, &str)] = &[
+            // Relative, with the path written in every way markdown allows.
+            ("[clip](out/clip.mp4)", "low:file:out/clip.mp4"),
+            ("[clip](<out/my clip.mp4>)", "low:file:out/my%20clip.mp4"),
+            ("[clip](out/my%20clip.mp4)", "low:file:out/my%20clip.mp4"),
+            ("[a](./a/b.txt)", "low:file:./a/b.txt"),
+            ("[x](../x)", "low:file:../x"),
+            ("[r](README)", "low:file:README"),
+            // Absolute, home, Windows.
+            (
+                "[v](</Volumes/Media/My Movies/v.mov>)",
+                "low:file:/Volumes/Media/My%20Movies/v.mov",
+            ),
+            ("[n](~/notes/todo.md)", "low:file:~/notes/todo.md"),
+            (
+                r"[w](<C:\Work\a b.txt>)",
+                "low:file:C%3A%5CWork%5Ca%20b.txt",
+            ),
+            ("[w](C:/Work/a.txt)", "low:file:C%3A/Work/a.txt"),
+            // `file:` URLs, of this machine only.
+            (
+                "[f](file:///tmp/my%20clip.mp4)",
+                "low:file:/tmp/my%20clip.mp4",
+            ),
+            ("[f](file://localhost/tmp/a.txt)", "low:file:/tmp/a.txt"),
+            ("[f](FILE:///C:/Work/a.txt)", "low:file:C%3A/Work/a.txt"),
+            ("[f](file:/tmp/a.txt)", "low:file:/tmp/a.txt"),
+            // Lines: `#L12`, `#L12-L20`, `:12`, `:12-20`.
+            ("[l](src/a.rs#L12)", "low:file:src/a.rs:12"),
+            ("[l](src/a.rs#L12-L20)", "low:file:src/a.rs:12-20"),
+            ("[l](src/a.rs:12)", "low:file:src/a.rs:12"),
+            ("[l](main.rs:12-20)", "low:file:main.rs:12-20"),
+            ("[l](file:///p/a.rs#L3)", "low:file:/p/a.rs:3"),
+            // Another fragment or a query is no part of the file.
+            ("[d](docs/guide.md#install)", "low:file:docs/guide.md"),
+            ("[d](out/a.html?v=2)", "low:file:out/a.html"),
+            // A name with `#`, `%`, `?`, `:`, parentheses and letters beyond ASCII.
+            (
+                "[n](<out/take%20%231%3F (final) 100%25 é.mp4>)",
+                "low:file:out/take%20%231%3F%20%28final%29%20100%25%20%C3%A9.mp4",
+            ),
+            ("[n](out/a%3Ab.txt)", "low:file:out/a%3Ab.txt"),
+            ("[n](out/100%.txt)", "low:file:out/100%25.txt"),
+            // URLs.
+            (
+                "[w](https://example.com/a%20b)",
+                "https://example.com/a%20b",
+            ),
+            ("[w](http://localhost:8080/x)", "http://localhost:8080/x"),
+            ("[m](mailto:a@b.example)", "mailto:a@b.example"),
+            ("<dev@example.org>", "mailto:dev@example.org"),
+            ("[s](ssh://host/x)", "ssh://host/x"),
+            ("[s](vscode://file/x)", "vscode://file/x"),
+            ("[h](low:#6.3)", "low:#6.3"),
+            ("[h](low:file:src/a.rs:4)", "low:file:src/a.rs:4"),
+            (
+                "[u](file://server/share/a.txt)",
+                "file://server/share/a.txt",
+            ),
+            ("[w](www.example.com)", "www.example.com"),
+            ("[w](//cdn.example/x.js)", "//cdn.example/x.js"),
+            // An in-page anchor.
+            ("[s](#usage)", "#usage"),
+        ];
+        for (md, want) in cases {
+            assert_eq!(href_of(md), *want, "{md}");
+        }
+        // The words of the link are as written.
+        let spans = &parse("Saved [the clip](<out/my clip.mp4>).")[0].spans;
+        assert_eq!(texts(spans), "Saved the clip.");
+        assert_eq!(spans[1].text, "the clip");
+        assert!(spans[1].style.link && spans[1].reference.is_none());
+    }
+
+    /// The href reads back as the path and lines it was made of, whatever the name holds.
+    #[test]
+    fn file_hrefs_read_back() {
+        let names = [
+            "out/clip.mp4",
+            "out dir/my clip.mp4",
+            "/abs/a#b?c%d:e (f) [g].txt",
+            "~/Movies/été 2026.mov",
+            r"C:\Work\a b.txt",
+            "notes:12",
+            "%41",
+        ];
+        for path in names {
+            for lines in [None, Some((12, None)), Some((12, Some(20)))] {
+                let href = file_href(path, lines);
+                assert!(
+                    href.bytes().all(|b| b.is_ascii_graphic()),
+                    "a URL string: {href}"
+                );
+                let back = file_of_href(&href).unwrap();
+                assert_eq!(back.path, path, "{href}");
+                assert_eq!(back.lines, lines, "{href}");
+            }
+        }
+        // A chip's href is as it was: its paths need no escapes.
+        let r = Ref {
+            kind: RefKind::Path,
+            target: "src/lexer.rs:40-52".into(),
+        };
+        assert_eq!(r.href(), "low:file:src/lexer.rs:40-52");
+        assert_eq!(
+            file_of_href("low:file:src/lexer.rs:40"),
+            Some(FileLink {
+                path: "src/lexer.rs".into(),
+                lines: Some((40, None))
+            })
+        );
+        assert_eq!(file_of_href("low:#6.3"), None);
+        assert_eq!(file_of_href("https://x.example"), None);
+        assert_eq!(file_of_href("low:file:"), None);
     }
 
     /// The references in `text`, as (text, kind) pairs, in order.
