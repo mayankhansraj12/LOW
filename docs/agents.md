@@ -107,7 +107,7 @@ provider. A route that returns one call per answer runs its sub-agents one per s
 enabled = true
 local = false             # also offer it to local models
 parallel = 4              # sub-agents at once on a cloud model, 1 to 8
-max_steps = 25            # model steps of one sub-agent
+max_steps = 40            # model steps of one sub-agent
 timeout_secs = 900        # wall clock of one sub-agent; time spent waiting on you is not counted
 max_tokens = 300000       # prompt tokens over its run; 0 for no limit
 turn_max_tokens = 1000000 # input tokens of all the sub-agents one message starts; 0 for no limit
@@ -178,11 +178,15 @@ Each sub-agent stops at the first of:
 
 | Limit | Set by | Its result ends with |
 |---|---|---|
-| Model steps | `max_steps` | `[stopped: step limit of 25]` |
+| Model steps | `max_steps` | `[stopped: step limit of 40]` |
 | Wall clock | `timeout_secs` | `[stopped: time limit of 900 s]` |
 | Prompt tokens over its run | `max_tokens` | `[stopped: token limit of 300000]` |
 
 Its time does not run before it starts, nor while its own approval waits for you.
+
+At its step limit a sub-agent is asked once more, without running any tool it calls, to
+say what it found, what it did not, and what it would do next; that answer is its report,
+with the marker after it.
 
 All the sub-agents one message starts share three more:
 

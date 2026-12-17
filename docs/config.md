@@ -129,7 +129,7 @@ A change reaches an open session as the key allows. Settings says which for ever
 
 | When | Keys |
 |---|---|
-| now, also in an open session | `ui.mouse`, `ui.bell`, `usage.record`, `app.reduce_motion`, `permissions.allow`, `ask`, `deny` and `add_dirs`, `context.auto_compact`, `warn_pct`, `compact_pct_local`, `compact_pct_cloud`, `max_read_secs_per_result`, `cloud_result_cap` and `cloud_max_tokens`, `agent.narrate`, `agents.parallel`, `max_steps`, `timeout_secs`, `max_tokens`, `turn_max_tokens`, `turn_timeout_secs`, `turn_max_cost_usd` and `tools` (from the next batch of sub-agents), `shell.timeout_secs`, `max_timeout_secs` and `background_max`, the theme, "Show reasoning", `[keys]` |
+| now, also in an open session | `ui.mouse`, `ui.bell`, `usage.record`, `app.reduce_motion`, `permissions.allow`, `ask`, `deny` and `add_dirs`, `context.auto_compact`, `warn_pct`, `compact_pct_local`, `compact_pct_cloud`, `max_read_secs_per_result`, `cloud_result_cap` and `cloud_max_tokens`, `agent.narrate`, `agent.max_steps` (from your next message), `agents.parallel`, `max_steps`, `timeout_secs`, `max_tokens`, `turn_max_tokens`, `turn_timeout_secs`, `turn_max_cost_usd` and `tools` (from the next batch of sub-agents), `shell.timeout_secs`, `max_timeout_secs` and `background_max`, the theme, "Show reasoning", `[keys]` |
 | from a session's next context (a compaction, `/clear` or a change of model, so the prompt cache is not broken in the middle of one) | `tools.web_search`, `ui.reasoning`, `memory.files`, `budget_local` and `budget_cloud`, `cache.stable_ttl` and `tail_ttl`, `agents.enabled` and `local`, `[skills] disabled`, `shell.windows` and `path` (so a new conversation starts in the new shell) |
 | to sessions opened afterwards | `default_model`, `default_effort`, `permissions.default_mode`, `[sandbox]` (with the allowlist's `network`, `allow_sets` and `allow_domains`), `[rewind]`, `[mcp]` limits, `anthropic.fallbacks`, `attachments.image_detail` and `pdf`, `[providers.<id>] parallel` |
 | the next time a model loads | `[local]`: `server_binary`, `keep_alive`, `idle_minutes`, `port`, `gpu_headroom_mib` |
@@ -632,11 +632,18 @@ next context epoch. [caching.md](caching.md) explains what each route caches.
 [agent]
 narrate = "on"      # after five tool steps in a row with nothing said, remind the model to
                     # say what it is doing (at most twice a turn, never headless); or "off"
+max_steps = 200     # model requests for one message
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
 | `narrate` | `"on"` | After five tool steps in a row with nothing said, remind the model to say in a few words what it is doing, at most twice a turn and never in `low -p`. `"off"` leaves it silent. Settings: Context › "Remind the model to say what it is doing" |
+| `max_steps` | `200` | The most model requests one message makes. At the limit LOW asks the model once more, without running any tool it calls, to say what is done, what is not and what it would do next; that answer ends the turn. `--max-steps` overrides it for one run. Applies from your next message |
+
+When an answer ends the turn while the model's todo list still has items that are not
+done, LOW names those items to the model once and lets it go on: it finishes them, or
+updates the list and answers. Not in Plan mode, not for sub-agents, and not when the answer
+asks you something.
 
 ## `[permissions]`
 
@@ -952,7 +959,7 @@ afterwards.
 enabled = true
 local = false             # also for local models (a sub-agent would evict the parent's cache)
 parallel = 4              # sub-agents at once on a cloud model, 1 to 8
-max_steps = 25            # of one sub-agent
+max_steps = 40            # of one sub-agent
 timeout_secs = 900        # of one sub-agent
 max_tokens = 300000       # of one sub-agent; 0 for no limit
 turn_max_tokens = 1000000 # input tokens of all the sub-agents one message starts; 0 for no limit
@@ -966,7 +973,7 @@ tools = ["bash", "fetch", "glob", "grep", "read"]
 | `enabled` | `true` | Let the model start sub-agents | Offer the `task` tool |
 | `local` | `false` | Also for local models | Offer it to local models too |
 | `parallel` | `4` | Run at once | Sub-agents at once on a cloud model, read as 1 to 8 |
-| `max_steps` | `25` | Most steps | Model steps of one sub-agent |
+| `max_steps` | `40` | Most steps | Model steps of one sub-agent, then one request for its report |
 | `timeout_secs` | `900` | Time limit | Seconds one sub-agent may run |
 | `max_tokens` | `300000` | Most input tokens | Prompt tokens over one sub-agent's run; 0 for no limit |
 | `turn_max_tokens` | `1000000` | Most input tokens per turn | Input tokens of all the sub-agents one message starts; 0 for no limit |

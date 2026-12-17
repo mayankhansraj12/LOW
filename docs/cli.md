@@ -67,7 +67,7 @@ These go before the command, or with no command at all:
 | `--no-tools` | | off | `-p` | Plain chat: one request, no tools, no session. |
 | `--system` | `TEXT` | | `low`, `-p` | Extra system prompt text. |
 | `--max-tokens` | `N` | `8192` | `low`, `-p` | The most output tokens per model request. |
-| `--max-steps` | `N` | `50` | `low`, `-p` | The most model requests in one turn. |
+| `--max-steps` | `N` | `[agent] max_steps` (200) | `low`, `-p` | The most model requests for one message. At the limit the model is asked once more, without running tools, what is done and what is not. |
 | `-h`, `--help` | | | all | Prints help. |
 | `-V`, `--version` | | | all | Prints `low` and its version. |
 
