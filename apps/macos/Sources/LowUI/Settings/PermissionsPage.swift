@@ -51,7 +51,7 @@ private struct DefaultModeGroup: View {
                 SettingsGroupTitle(row.label)
                 RadioCardGroup(
                     row.label, selection: selection,
-                    options: row.choices.map {
+                    options: model.defaultModeChoices(row).map {
                         RadioCardGroup.Option($0.value, $0.label, detail: $0.detail ?? "")
                     }, layout: .row)
                 if let note = row.detail {

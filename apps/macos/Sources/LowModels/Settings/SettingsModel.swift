@@ -331,6 +331,21 @@ import Observation
         }
     }
 
+    /// The "Default mode" cards: the row's choices, and the mode config.toml holds when
+    /// the row does not list it (`auto`, `allow-all`, which applies only where it was
+    /// confirmed), so a card is always the one selected.
+    public func defaultModeChoices(_ row: SettingRow) -> [SettingChoice] {
+        guard case .string(let held)? = current(row),
+            !row.choices.contains(where: {
+                $0.value == .string(held)
+            }), let mode = PermissionMode(rawValue: held), mode != .unknown
+        else { return row.choices }
+        return row.choices + [
+            SettingChoice(
+                .string(held), ComposerModes.label(mode), detail: ComposerModes.about(mode))
+        ]
+    }
+
     /// Whether a row's toggle is on.
     public func isOn(_ row: SettingRow) -> Bool {
         guard case .toggle(let on, _) = row.control else { return false }
