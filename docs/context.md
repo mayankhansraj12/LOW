@@ -105,6 +105,18 @@ The model can then page through it with ranged reads (`read` with `offset`/`limi
 `grep`. Reading the same unchanged lines twice in one epoch returns a one-line stub
 instead of the text again.
 
+**Images in your folder.** When the model reads an image file with `read` (PNG, JPEG, GIF
+or WebP), it gets the image itself with a line of its facts (`chart.png: image (245112
+bytes, 3000×2000, shown at 1344×896).`), made smaller to what its route takes, as an
+attached image is ([attachments.md](attachments.md)); the smaller copy is made in LOW's
+store. A model that does not read images gets the facts and a line saying it cannot see
+the image; a file over `[attachments] max_file_mb` gets the reason it was not shown. The
+image the model was sent stays with its tool result in the conversation log, as an
+attached image that `recall` reads back does, so a resumed chat sends it again; a model
+that reads no images (after a change of model) is sent a line in its place. Sub-agents
+read images the same way. An image in a tool result counts as about 1,500 tokens until
+the provider reports the request.
+
 ## Compaction
 
 When the conversation reaches 90% of the window (80% for cloud models), LOW compacts it.
