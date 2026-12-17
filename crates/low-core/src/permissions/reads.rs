@@ -1,0 +1,826 @@
+//! Commands that only read, by their arguments: `sed -n '1,20p'`, `awk '{print $1}'`,
+//! `sysctl -n hw.ncpu`, `defaults read`, `git stash list`, `node --version`. Each check is
+//! conservative: an argument it does not know makes the command not read-only, so it is
+//! asked about as before.
+
+/// Programs that only read and print, whatever their arguments.
+const PRINTS: &[&str] = &[
+    "ps",
+    "lsof",
+    "sw_vers",
+    "od",
+    "hexdump",
+    "strings",
+    "readlink",
+    "shasum",
+    "md5",
+    "md5sum",
+    "sha1sum",
+    "sha224sum",
+    "sha256sum",
+    "sha384sum",
+    "sha512sum",
+    "b2sum",
+    "cksum",
+    "printenv",
+    "mdls",
+    "id",
+    "groups",
+    "uptime",
+    "nproc",
+    "locale",
+    "getconf",
+];
+
+/// Well-known tools and the one argument that only prints their version.
+const VERSIONS: &[(&str, &[&str])] = &[
+    ("node", &["--version", "-v"]),
+    ("npm", &["--version", "-v"]),
+    ("npx", &["--version"]),
+    ("yarn", &["--version", "-v"]),
+    ("pnpm", &["--version", "-v"]),
+    ("bun", &["--version"]),
+    ("deno", &["--version", "-V"]),
+    ("python", &["--version", "-V"]),
+    ("pip", &["--version", "-V"]),
+    ("pip3", &["--version", "-V"]),
+    ("uv", &["--version", "-V"]),
+    ("cargo", &["--version", "-V", "version"]),
+    ("rustc", &["--version", "-V"]),
+    ("rustup", &["--version", "-V"]),
+    ("git", &["--version", "version"]),
+    ("go", &["version"]),
+    ("swift", &["--version"]),
+    ("swiftc", &["--version"]),
+    ("xcodebuild", &["-version"]),
+    ("ffmpeg", &["-version"]),
+    ("ffprobe", &["-version"]),
+    ("java", &["-version", "--version"]),
+    ("javac", &["-version", "--version"]),
+    ("gcc", &["--version"]),
+    ("clang", &["--version"]),
+    ("cc", &["--version"]),
+    ("make", &["--version"]),
+    ("cmake", &["--version"]),
+    ("ruby", &["--version"]),
+    ("perl", &["--version", "-v"]),
+    ("php", &["--version", "-v"]),
+    ("brew", &["--version"]),
+    ("docker", &["--version"]),
+    ("tsc", &["--version", "-v"]),
+    ("dotnet", &["--version"]),
+    ("curl", &["--version", "-V"]),
+    ("gh", &["--version"]),
+    ("bash", &["--version"]),
+    ("zsh", &["--version"]),
+];
+
+/// The command only reads and prints, by its program and arguments (beyond the plain
+/// read-only programs the classifier knows).
+pub(super) fn reads(prog: &str, args: &[&str]) -> bool {
+    if version(prog, args) {
+        return true;
+    }
+    match prog {
+        p if PRINTS.contains(&p) => true,
+        "sed" | "gsed" => sed(args),
+        "awk" | "gawk" | "mawk" | "nawk" => awk(args),
+        "xxd" => xxd(args),
+        "sysctl" => sysctl(args),
+        "defaults" => defaults(args),
+        "plutil" => plutil(args),
+        "ffprobe" => ffprobe(args),
+        "git" => git(args),
+        _ => false,
+    }
+}
+
+/// `node --version`, `python3 -V`, `go version`.
+fn version(prog: &str, args: &[&str]) -> bool {
+    let [arg] = args else {
+        return false;
+    };
+    // `python3`, `python3.12`: one table row.
+    let name = match prog.strip_prefix("python") {
+        Some(v) if v.chars().all(|c| c.is_ascii_digit() || c == '.') => "python",
+        _ => prog,
+    };
+    VERSIONS
+        .iter()
+        .any(|(p, forms)| *p == name && forms.contains(arg))
+}
+
+// ---- sed ----
+
+/// `sed` without `-i`, `-f` or an option it does not know, whose scripts only print
+/// ([`sed_script`]).
+fn sed(args: &[&str]) -> bool {
+    sed_scripts(args).is_some_and(|s| s.iter().all(|s| sed_script(s)))
+}
+
+/// The scripts of a read-only `sed` or `awk` command (its arguments that are code, not
+/// files): the classifier does not read them as paths. Empty for any other command.
+pub(super) fn scripts<'a>(prog: &str, args: &[&'a str]) -> Vec<&'a str> {
+    if !reads(prog, args) {
+        return Vec::new();
+    }
+    match prog {
+        "sed" | "gsed" => sed_scripts(args).unwrap_or_default(),
+        "awk" | "gawk" | "mawk" | "nawk" => awk_source(args).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `sed`'s scripts, from `-e` or its first argument; `None` with an option that is not
+/// read-only.
+fn sed_scripts<'a>(args: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut scripts: Vec<&str> = Vec::new();
+    let mut positional: Vec<&str> = Vec::new();
+    let mut given = false;
+    let mut k = 0;
+    while k < args.len() {
+        let a = args[k];
+        if a == "--" {
+            positional.extend(&args[k + 1..]);
+            break;
+        }
+        if let Some(e) = a.strip_prefix("--expression=") {
+            scripts.push(e);
+            given = true;
+        } else if a == "--expression" {
+            let e = args.get(k + 1)?;
+            scripts.push(e);
+            given = true;
+            k += 1;
+        } else if a.starts_with("--") {
+            if !matches!(
+                a,
+                "--quiet"
+                    | "--silent"
+                    | "--regexp-extended"
+                    | "--posix"
+                    | "--debug"
+                    | "--separate"
+                    | "--unbuffered"
+                    | "--null-data"
+                    | "--sandbox"
+            ) {
+                return None;
+            }
+        } else if let Some(flags) = a.strip_prefix('-').filter(|f| !f.is_empty()) {
+            for (i, c) in flags.char_indices() {
+                match c {
+                    'n' | 'E' | 'r' | 's' | 'u' | 'z' => {}
+                    'e' => {
+                        let rest = &flags[i + 1..];
+                        if rest.is_empty() {
+                            let e = args.get(k + 1)?;
+                            scripts.push(e);
+                            k += 1;
+                        } else {
+                            scripts.push(rest);
+                        }
+                        given = true;
+                        break;
+                    }
+                    // `-i` edits in place, `-f` reads a script file, `-l` takes a number.
+                    _ => return None,
+                }
+            }
+        } else {
+            positional.push(a);
+        }
+        k += 1;
+    }
+    if !given {
+        scripts.push(positional.first()?);
+    }
+    Some(scripts)
+}
+
+/// A sed script whose commands only select and print: addresses, `!`, blocks, `p P l = d
+/// D n N g G h H x z F q Q`, labels and branches, `y`, and `s` with the flags `g p i I m
+/// M` and a number. `w`, `W`, `r`, `R`, `e`, `a`, `i`, `c`, `v`, `s///w` and `s///e` are
+/// not.
+fn sed_script(s: &str) -> bool {
+    let c: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    let blank = |c: &[char], i: &mut usize| {
+        while c.get(*i).is_some_and(|x| *x == ' ' || *x == '\t') {
+            *i += 1;
+        }
+    };
+    loop {
+        while c
+            .get(i)
+            .is_some_and(|x| x.is_whitespace() || *x == ';' || *x == '}')
+        {
+            i += 1;
+        }
+        if i >= c.len() {
+            return true;
+        }
+        if c[i] == '#' {
+            while i < c.len() && c[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if !sed_address(&c, &mut i) {
+            return false;
+        }
+        blank(&c, &mut i);
+        if c.get(i) == Some(&',') {
+            i += 1;
+            blank(&c, &mut i);
+            if matches!(c.get(i), Some('+' | '~')) {
+                i += 1;
+            }
+            if !sed_address(&c, &mut i) {
+                return false;
+            }
+            blank(&c, &mut i);
+        }
+        if c.get(i) == Some(&'!') {
+            i += 1;
+            blank(&c, &mut i);
+        }
+        let Some(&cmd) = c.get(i) else {
+            return false;
+        };
+        i += 1;
+        match cmd {
+            // A block's commands follow its `{` at once.
+            '{' => continue,
+            'p' | 'P' | 'l' | '=' | 'd' | 'D' | 'n' | 'N' | 'g' | 'G' | 'h' | 'H' | 'x' | 'z'
+            | 'F' | '}' => {}
+            'q' | 'Q' => {
+                blank(&c, &mut i);
+                while c.get(i).is_some_and(char::is_ascii_digit) {
+                    i += 1;
+                }
+            }
+            ':' | 'b' | 't' | 'T' => {
+                blank(&c, &mut i);
+                while c
+                    .get(i)
+                    .is_some_and(|x| *x != '\n' && *x != ';' && *x != '}')
+                {
+                    i += 1;
+                }
+            }
+            'y' => {
+                let Some(&d) = c.get(i) else {
+                    return false;
+                };
+                i += 1;
+                if !delimited(&c, &mut i, d) || !delimited(&c, &mut i, d) {
+                    return false;
+                }
+            }
+            's' => {
+                let Some(&d) = c.get(i) else {
+                    return false;
+                };
+                if d == '\\' || d == '\n' || d.is_whitespace() {
+                    return false;
+                }
+                i += 1;
+                if !delimited(&c, &mut i, d) || !delimited(&c, &mut i, d) {
+                    return false;
+                }
+                while let Some(&f) = c.get(i) {
+                    match f {
+                        'g' | 'p' | 'i' | 'I' | 'm' | 'M' => i += 1,
+                        f if f.is_ascii_digit() => i += 1,
+                        ';' | '\n' | '}' | ' ' | '\t' => break,
+                        // `w file` writes, `e` runs the result.
+                        _ => return false,
+                    }
+                }
+            }
+            _ => return false,
+        }
+        blank(&c, &mut i);
+        match c.get(i) {
+            None | Some(';' | '\n' | '}') => {}
+            Some('#') => {}
+            Some(_) => return false,
+        }
+    }
+}
+
+/// One sed address at `c[*i]`, if there is one: a line number (`5`, `0~4`), `$`,
+/// `/regex/` or `\cregexc` with its `I` and `M` flags. `false` when it does not parse.
+fn sed_address(c: &[char], i: &mut usize) -> bool {
+    match c.get(*i) {
+        Some(d) if d.is_ascii_digit() => {
+            while c.get(*i).is_some_and(|x| x.is_ascii_digit() || *x == '~') {
+                *i += 1;
+            }
+            true
+        }
+        Some('$') => {
+            *i += 1;
+            true
+        }
+        Some('/') => {
+            *i += 1;
+            delimited(c, i, '/') && {
+                while matches!(c.get(*i), Some('I' | 'M')) {
+                    *i += 1;
+                }
+                true
+            }
+        }
+        Some('\\') => {
+            let Some(&d) = c.get(*i + 1) else {
+                return false;
+            };
+            *i += 2;
+            delimited(c, i, d) && {
+                while matches!(c.get(*i), Some('I' | 'M')) {
+                    *i += 1;
+                }
+                true
+            }
+        }
+        _ => true,
+    }
+}
+
+/// Skip to after the next `d` that no backslash escapes, with `*i` just after the opening
+/// one. A bracket expression that holds `d` is refused: GNU sed ends the part there and BSD
+/// sed does not, so the two would read different commands.
+fn delimited(c: &[char], i: &mut usize, d: char) -> bool {
+    while let Some(&x) = c.get(*i) {
+        *i += 1;
+        if x == '\\' {
+            *i += 1;
+        } else if x == d {
+            return true;
+        } else if x == '[' {
+            let start = *i;
+            let mut j = start;
+            if c.get(j) == Some(&'^') {
+                j += 1;
+            }
+            if c.get(j) == Some(&']') {
+                j += 1;
+            }
+            while c.get(j).is_some_and(|y| *y != ']') {
+                if c[j] == d {
+                    return false;
+                }
+                j += 1;
+            }
+        }
+    }
+    false
+}
+
+// ---- awk ----
+
+/// `awk` with `-F` and `-v` only, and a program that runs nothing and writes nothing
+/// ([`awk_program`]). `-f` (a program file) and the other options are not read-only.
+fn awk(args: &[&str]) -> bool {
+    awk_source(args).is_some_and(awk_program)
+}
+
+/// `awk`'s program; `None` with an option other than `-F` and `-v`.
+fn awk_source<'a>(args: &[&'a str]) -> Option<&'a str> {
+    let mut k = 0;
+    while let Some(a) = args.get(k) {
+        match *a {
+            "--" => return args.get(k + 1).copied(),
+            "-F" | "-v" => k += 2,
+            a if (a.starts_with("-F") || a.starts_with("-v")) && a.len() > 2 => k += 1,
+            a if a.starts_with('-') && a.len() > 1 => return None,
+            p => return Some(p),
+        }
+    }
+    None
+}
+
+/// An awk program without `system`, `@` directives, pipes (`|`, `|&`; `||` is fine) or
+/// output redirection: a `>` counts only in a pattern (outside every `{…}`) or inside
+/// parentheses, where it compares. Strings, regular expressions and comments are skipped.
+fn awk_program(p: &str) -> bool {
+    if p.contains("system") || p.contains('@') {
+        return false;
+    }
+    let c: Vec<char> = p.chars().collect();
+    let (mut braces, mut parens) = (0i32, 0i32);
+    // The last character that is not blank: a `/` after one of these starts a regex.
+    let mut last: Option<char> = None;
+    let mut i = 0;
+    while let Some(&x) = c.get(i) {
+        i += 1;
+        match x {
+            '"' => {
+                while let Some(&y) = c.get(i) {
+                    i += 1;
+                    if y == '\\' {
+                        i += 1;
+                    } else if y == '"' {
+                        break;
+                    }
+                }
+            }
+            '#' => {
+                while c.get(i).is_some_and(|y| *y != '\n') {
+                    i += 1;
+                }
+            }
+            '/' if last.is_none_or(|l| "(,~!{};&|\n".contains(l)) => {
+                if !delimited(&c, &mut i, '/') {
+                    return false;
+                }
+            }
+            '{' => braces += 1,
+            '}' => braces -= 1,
+            '(' => parens += 1,
+            ')' => parens -= 1,
+            '|' => {
+                if c.get(i) != Some(&'|') {
+                    return false;
+                }
+                i += 1;
+            }
+            '>' if braces > 0 && parens <= 0 => return false,
+            _ => {}
+        }
+        if x == '\n' || !x.is_whitespace() {
+            last = Some(x);
+        }
+    }
+    true
+}
+
+// ---- the others ----
+
+/// `xxd` without `-r`, and with no second file to write.
+fn xxd(args: &[&str]) -> bool {
+    let valued = [
+        "-c",
+        "-cols",
+        "-g",
+        "-groupsize",
+        "-l",
+        "-len",
+        "-s",
+        "-seek",
+        "-o",
+        "-offset",
+        "-n",
+        "-name",
+    ];
+    let mut files = 0;
+    let mut k = 0;
+    while let Some(a) = args.get(k) {
+        if a.starts_with("-r") {
+            return false;
+        }
+        if valued.contains(a) {
+            k += 1;
+        } else if !a.starts_with('-') || *a == "-" {
+            files += 1;
+        }
+        k += 1;
+    }
+    files <= 1
+}
+
+/// `sysctl` reading: names and the options that only print, never `-w`, `-p` or
+/// `name=value`.
+fn sysctl(args: &[&str]) -> bool {
+    args.iter().all(|a| match a.strip_prefix('-') {
+        Some(flags) => !flags.is_empty() && flags.chars().all(|c| "aAbdehnNoqxX".contains(c)),
+        None => !a.contains('='),
+    })
+}
+
+/// `defaults read`, `read-type`, `domains` and `find`, for this host or another.
+fn defaults(args: &[&str]) -> bool {
+    let mut a = args;
+    loop {
+        match a {
+            ["-currentHost", rest @ ..] => a = rest,
+            ["-host", _, rest @ ..] => a = rest,
+            _ => break,
+        }
+    }
+    matches!(
+        a.first(),
+        Some(&("read" | "read-type" | "domains" | "find"))
+    )
+}
+
+/// `plutil -p` and `plutil -lint`.
+fn plutil(args: &[&str]) -> bool {
+    args.iter().any(|a| matches!(*a, "-p" | "-lint"))
+        && args
+            .iter()
+            .all(|a| !a.starts_with('-') || matches!(*a, "-p" | "-lint" | "-s" | "--"))
+}
+
+/// `ffprobe` on files: no `-o` or `-report` (which write), no URL or network protocol.
+fn ffprobe(args: &[&str]) -> bool {
+    const NET: &[&str] = &[
+        "http", "https", "ftp", "sftp", "rtmp", "rtmps", "rtsp", "rtp", "srt", "tcp", "udp", "tls",
+        "mms", "mmsh", "hls", "smb", "gopher", "icecast", "unix", "ipfs", "ipns",
+    ];
+    args.iter().all(|a| {
+        let lower = a.to_ascii_lowercase();
+        let proto = lower.split([':', '+']).next().unwrap_or("");
+        !matches!(*a, "-o" | "-report")
+            && !a.contains("://")
+            && !(lower.len() > proto.len() && NET.contains(&proto))
+    })
+}
+
+/// git's global options that change nothing (`-C <dir>`, `--no-pager`, `-P`), then its
+/// subcommand and the rest. `None` when an option is one this does not know (`-c`, which
+/// can set a program git runs).
+pub(super) fn git_sub<'a, 'b>(args: &'b [&'a str]) -> Option<(&'a str, &'b [&'a str])> {
+    let mut a = args;
+    loop {
+        match a {
+            ["-C", _, rest @ ..] => a = rest,
+            [
+                "--no-pager"
+                | "-P"
+                | "--no-optional-locks"
+                | "--literal-pathspecs"
+                | "--no-replace-objects",
+                rest @ ..,
+            ] => a = rest,
+            [first, rest @ ..] if !first.starts_with('-') => return Some((*first, rest)),
+            ["--version", rest @ ..] => return Some(("--version", rest)),
+            _ => return None,
+        }
+    }
+}
+
+/// git subcommands that only read.
+pub(super) fn git(args: &[&str]) -> bool {
+    const SUBS: &[&str] = &[
+        "status",
+        "log",
+        "diff",
+        "show",
+        "rev-parse",
+        "ls-files",
+        "blame",
+        "describe",
+        "shortlog",
+        "grep",
+        "rev-list",
+        "cat-file",
+        "ls-tree",
+        "merge-base",
+        "for-each-ref",
+        "show-ref",
+        "count-objects",
+        "check-ignore",
+        "name-rev",
+        "whatchanged",
+        "version",
+        "--version",
+    ];
+    let Some((sub, rest)) = git_sub(args) else {
+        return false;
+    };
+    // `--output=<file>` writes; `grep -O` opens the files in a program.
+    if rest.iter().any(|w| {
+        w.starts_with("--output")
+            || (sub == "grep" && (w.starts_with("-O") || w.starts_with("--open-files")))
+    }) {
+        return false;
+    }
+    let has = |ws: &[&str]| rest.iter().any(|w| ws.contains(w));
+    match sub {
+        s if SUBS.contains(&s) => true,
+        "branch" => !rest
+            .iter()
+            .any(|w| w.starts_with("-d") || w.starts_with("-D") || *w == "-m"),
+        "remote" => rest.first().is_none_or(|w| *w == "-v"),
+        "stash" => matches!(rest.first(), Some(&("list" | "show"))),
+        "worktree" => rest.first() == Some(&"list"),
+        "reflog" => rest
+            .first()
+            .is_none_or(|w| *w == "show" || w.starts_with('-')),
+        "tag" => {
+            let writes = has(&[
+                "-a",
+                "--annotate",
+                "-s",
+                "--sign",
+                "-u",
+                "-f",
+                "--force",
+                "-d",
+                "--delete",
+                "-m",
+                "-F",
+                "-e",
+                "--edit",
+            ]);
+            !writes
+                && (rest.is_empty()
+                    || has(&["-l", "--list"])
+                    || rest.iter().all(|w| {
+                        w.starts_with("-n")
+                            || w.starts_with("--sort=")
+                            || w.starts_with("--column")
+                            || *w == "--no-column"
+                            || *w == "-i"
+                            || *w == "--ignore-case"
+                    }))
+        }
+        "config" => {
+            let writes = has(&[
+                "-e",
+                "--edit",
+                "--unset",
+                "--unset-all",
+                "--add",
+                "--replace-all",
+                "--rename-section",
+                "--remove-section",
+            ]);
+            !writes
+                && (matches!(rest.first(), Some(&("get" | "list")))
+                    || has(&[
+                        "--get",
+                        "--get-all",
+                        "--get-regexp",
+                        "--get-urlmatch",
+                        "--get-color",
+                        "--get-colorbool",
+                        "--list",
+                        "-l",
+                    ]))
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sed_scripts_that_only_print() {
+        for s in [
+            "1,20p",
+            "/start/,/end/p",
+            "s/foo/bar/g",
+            "s|a/b|c|2p",
+            "$!d; 5q",
+            "/x/{s/a/b/;p}",
+            "y/abc/xyz/",
+            "\\,x,p",
+            "0~4p",
+            "/a/I,+3p",
+            ":a;N;$!ba;s/\\n/ /g",
+            "# note\n3p",
+        ] {
+            assert!(sed_script(s), "{s}");
+        }
+        for s in [
+            "w out",
+            "1w out",
+            "s/a/b/w out",
+            "s/a/b/e",
+            "1e date",
+            "r /etc/passwd",
+            "a\\text",
+            "1i x",
+            "c x",
+            "s/[/]/x/w out",
+            "p x",
+            "s/a/b",
+            "s\\a\\b\\",
+        ] {
+            assert!(!sed_script(s), "{s}");
+        }
+        assert!(sed(&["-n", "1,5p", "a.txt"]));
+        assert!(sed(&["-ne", "1p", "-e", "$p", "a.txt"]));
+        assert!(sed(&["--expression=3p", "-n", "a"]));
+        assert!(!sed(&["-i", "s/a/b/", "a"]));
+        assert!(!sed(&["-i.bak", "s/a/b/", "a"]));
+        assert!(!sed(&["-ni", "1p", "a"]));
+        assert!(!sed(&["-f", "x.sed", "a"]));
+        assert!(!sed(&["--in-place", "s/a/b/", "a"]));
+        assert!(!sed(&[]));
+    }
+
+    #[test]
+    fn awk_programs_that_only_print() {
+        for p in [
+            "{print $1}",
+            "$3 > 100 {print $1}",
+            "{ if ($2 > 3) print $1 }",
+            "/foo|bar/ {n++} END {print n}",
+            "NR==1 || /x/",
+            "{ s = \"a > b | c\"; print s }",
+            "{ while ((getline line < \"f\") > 0) n++ }",
+            "{ x = a / 2; print x }",
+        ] {
+            assert!(awk_program(p), "{p}");
+        }
+        for p in [
+            "{system(\"rm x\")}",
+            "{print > \"out\"}",
+            "{print >> \"out\"}",
+            "{print | \"sh\"}",
+            "{ \"date\" | getline d }",
+            "{ print |& \"cmd\" }",
+            "@load \"x\"",
+            "{ x = a / 2; print x > \"f\" }",
+        ] {
+            assert!(!awk_program(p), "{p}");
+        }
+        assert!(awk(&["-F:", "{print $1}", "a"]));
+        assert!(awk(&["-v", "n=1", "{print n}"]));
+        assert!(!awk(&["-f", "prog.awk", "a"]));
+        assert!(!awk(&["-i", "inplace", "{print}", "a"]));
+    }
+
+    #[test]
+    fn the_others_read_only_as_listed() {
+        assert!(reads("xxd", &["a.bin"]));
+        assert!(reads("xxd", &["-l", "64", "a.bin"]));
+        assert!(!reads("xxd", &["-r", "a.hex", "a.bin"]));
+        assert!(!reads("xxd", &["a.bin", "a.hex"]));
+        assert!(reads("sysctl", &["-n", "hw.ncpu"]));
+        assert!(reads("sysctl", &["-a"]));
+        assert!(!reads("sysctl", &["-w", "kern.maxfiles=1"]));
+        assert!(!reads("sysctl", &["kern.maxfiles=1"]));
+        assert!(!reads("sysctl", &["-p"]));
+        assert!(reads("defaults", &["read", "com.apple.dock"]));
+        assert!(reads("defaults", &["-currentHost", "read"]));
+        assert!(!reads("defaults", &["write", "x", "y", "1"]));
+        assert!(!reads("defaults", &["delete", "x"]));
+        assert!(reads("plutil", &["-p", "Info.plist"]));
+        assert!(!reads("plutil", &["-convert", "json", "Info.plist"]));
+        assert!(!reads("plutil", &["-p", "-o", "x", "a"]));
+        assert!(reads(
+            "ffprobe",
+            &["-v", "error", "-select_streams", "v:0", "a.mp4"]
+        ));
+        assert!(!reads("ffprobe", &["https://example.com/a.mp4"]));
+        assert!(!reads("ffprobe", &["rtmp:host/x"]));
+        assert!(!reads("ffprobe", &["-report", "a.mp4"]));
+        assert!(reads("python3.12", &["--version"]));
+        assert!(reads("node", &["-v"]));
+        assert!(!reads("python3", &["-v"]));
+        assert!(!reads("node", &["--version", "x.js"]));
+        assert!(!reads("ruby", &["-v"]));
+        assert!(reads("go", &["version"]));
+        assert!(!reads("go", &["build"]));
+    }
+
+    #[test]
+    fn git_reads_and_writes() {
+        for a in [
+            &["-C", "sub", "status"][..],
+            &["--no-pager", "log", "-5"],
+            &["stash", "list"],
+            &["tag"],
+            &["tag", "-l", "v*"],
+            &["tag", "-n"],
+            &["config", "--get", "user.name"],
+            &["config", "--list"],
+            &["config", "get", "user.name"],
+            &["reflog"],
+            &["reflog", "-5"],
+            &["worktree", "list"],
+            &["--version"],
+            &["-P", "diff"],
+        ] {
+            assert!(git(a), "{a:?}");
+        }
+        for a in [
+            &["stash"][..],
+            &["stash", "pop"],
+            &["tag", "v1"],
+            &["tag", "-d", "v1"],
+            &["tag", "-a", "v1", "-m", "x"],
+            &["config", "user.name", "x"],
+            &["config", "--unset", "user.name"],
+            &["config", "--get", "x", "--add"],
+            &["reflog", "expire", "--all"],
+            &["reflog", "delete", "x"],
+            &["worktree", "add", "x"],
+            &["-c", "core.pager=sh", "log"],
+            &["diff", "--output=x.patch"],
+            &["grep", "-Ovim", "x"],
+            &["commit"],
+            &["-C"],
+        ] {
+            assert!(!git(a), "{a:?}");
+        }
+    }
+}

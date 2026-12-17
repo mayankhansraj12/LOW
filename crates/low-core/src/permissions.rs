@@ -16,6 +16,7 @@ mod cmd;
 mod dialect;
 mod norm;
 mod pwsh;
+mod reads;
 mod winpaths;
 
 pub use dialect::Dialect;
@@ -1306,18 +1307,6 @@ const READ_ONLY: &[&str] = &[
     "cut", "tr", "diff", "cmp", "basename", "dirname", "realpath", "true", "false", "type", "less",
     "more", "jq", "nl", "column", "test", "[", "[[", "read",
 ];
-const GIT_READ_ONLY: &[&str] = &[
-    "status",
-    "log",
-    "diff",
-    "show",
-    "rev-parse",
-    "ls-files",
-    "blame",
-    "describe",
-    "shortlog",
-    "grep",
-];
 /// Shells: a `-c` script or a heredoc fed to one is read as commands.
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
 /// Interpreters: fed a heredoc or `-c`/`-e`, they run an inline script (never read-only;
@@ -1939,8 +1928,15 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         core = rest;
     }
     let Some(head) = core.first() else {
-        seg.rule = rule_for(&seg.text, false);
+        // `env` alone (or with `NAME=value` words) prints the environment.
+        let env = w
+            .first()
+            .is_some_and(|h| Path::new(h).file_name().and_then(|s| s.to_str()) == Some("env"));
+        seg.read_only = env && read_only && !steering && w[1..].iter().all(|a| !a.starts_with('-'));
         seg.neutral = neutral;
+        if !seg.free() {
+            seg.rule = rule_for(&seg.text, false);
+        }
         out.segments.push(seg);
         return;
     };
@@ -2064,8 +2060,9 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         }
         "chmod" | "chown" if args.contains(&"-R") => out.risk(format!("recursive {prog}")),
         "git"
-            if args.first() == Some(&"push")
-                && args.iter().any(|w| *w == "--force" || *w == "-f") =>
+            if reads::git_sub(&args).is_some_and(|(sub, rest)| {
+                sub == "push" && rest.iter().any(|w| *w == "--force" || *w == "-f")
+            }) =>
         {
             out.risk("force-pushes git history")
         }
@@ -2102,13 +2099,19 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
             out.risk(cmd::store_risk(what));
         }
     }
-    for a in args.iter().filter(|a| !a.starts_with('-')) {
+    // A read-only `sed` or `awk` script is code, not a path (`sed -n '/a/,/b/p'`).
+    let code = reads::scripts(prog, &args);
+    for a in args
+        .iter()
+        .filter(|a| !a.starts_with('-') && !code.contains(a))
+    {
         if let Some(what) = cx.store(a) {
             out.risk(cmd::store_risk(what));
         }
     }
     for a in &args {
         if !a.starts_with('-')
+            && !code.contains(a)
             && (a.starts_with('/') || a.starts_with('~') || Path::new(a).is_absolute())
             && cx.outside(a)
         {
@@ -2129,14 +2132,7 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
 
     read_only &= !inline
         && !steering
-        && if prog == "git" {
-            args.first().is_some_and(|s| GIT_READ_ONLY.contains(s))
-                || (args.first() == Some(&"branch")
-                    && !args
-                        .iter()
-                        .any(|w| w.starts_with("-d") || w.starts_with("-D") || *w == "-m"))
-                || (args.first() == Some(&"remote") && args.get(1).is_none_or(|w| *w == "-v"))
-        } else if prog == "find" {
+        && if prog == "find" {
             !args
                 .iter()
                 .any(|w| matches!(*w, "-exec" | "-execdir" | "-delete" | "-ok" | "-fprint"))
@@ -2147,7 +2143,7 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         } else if matches!(prog, "fdisk" | "parted") {
             partitions_listed(prog, &args)
         } else {
-            READ_ONLY.contains(&prog)
+            READ_ONLY.contains(&prog) || reads::reads(prog, &args)
         };
     seg.read_only = read_only;
     seg.neutral = neutral && !wrapped;

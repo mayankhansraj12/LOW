@@ -15,6 +15,80 @@ python3 -c 'print(1)'	-	no	no	bash(python3 *)
 bash -c 'git status'	-	no	yes	-
 pwsh -c 'Get-ChildItem'	-	no	yes	-
 security list-keychains	-	no	no	bash(security list-keychains*)
+# Read-only shapes, and the neighbours that still need a rule
+sed -n '1,20p' src/main.rs	-	no	yes	-
+sed -n '/start/,/end/p' notes.txt	-	no	yes	-
+sed 's/foo/bar/g' a.txt | head	-	no	yes	-
+sed -i 's/foo/bar/' a.txt	-	no	no	*
+sed -i '' 's/foo/bar/' a.txt	-	no	no	*
+sed -n 'w out.txt' a.txt	-	no	no	*
+sed 's/a/b/w out.txt' a.txt	-	no	no	*
+sed '1e date' a.txt	-	no	no	*
+sed -f script.sed a.txt	-	no	no	*
+awk '{print $1}' a.txt	-	no	yes	-
+awk -F: '$3 > 100 {print $1}' a.txt	-	no	yes	-
+awk '{ if ($2 > 3) print $1 }' a.txt	-	no	yes	-
+awk '/foo|bar/ {n++} END {print n}' a.txt	-	no	yes	-
+awk '{system("rm " $1)}' a.txt	-	no	no	*
+awk '{print > "out.txt"}' a.txt	-	no	no	*
+awk '{print | "sh"}' a.txt	-	no	no	*
+awk '{"date" | getline d; print d}' a.txt	-	no	no	*
+awk -f prog.awk a.txt	-	no	no	*
+ps aux	-	no	yes	-
+lsof -i :8080	-	no	yes	-
+sw_vers	-	no	yes	-
+xxd a.bin | head	-	no	yes	-
+xxd -r a.hex a.bin	-	no	no	*
+xxd a.bin a.hex	-	no	no	*
+od -c a.bin	-	no	yes	-
+hexdump -C a.bin	-	no	yes	-
+strings a.bin	-	no	yes	-
+readlink -f link	-	no	yes	-
+shasum -a 256 a.bin	-	no	yes	-
+md5 a.bin	-	no	yes	-
+sha256sum a.bin	-	no	yes	-
+printenv PATH	-	no	yes	-
+env	-	no	yes	-
+env -i	-	no	no	*
+sysctl -n hw.ncpu	-	no	yes	-
+sysctl hw.memsize	-	no	yes	-
+sysctl -w kern.maxfiles=1	-	no	no	*
+sysctl kern.maxfiles=1	-	no	no	*
+defaults read com.apple.dock	-	no	yes	-
+defaults write com.apple.dock autohide -bool true	-	no	no	*
+plutil -p Info.plist	-	no	yes	-
+plutil -convert json Info.plist	-	no	no	*
+mdls a.png	-	no	yes	-
+ffprobe -v error -show_format a.mp4	-	no	yes	-
+ffprobe https://example.com/a.mp4	-	no	no	*
+node --version	-	no	yes	-
+python3 -V	-	no	yes	-
+cargo --version && rustc -V	-	no	yes	-
+go version	-	no	yes	-
+swift --version	-	no	yes	-
+ffmpeg -version	-	no	yes	-
+python3 -v	-	no	no	*
+git -C sub status	-	no	yes	-
+git --no-pager log -5	-	no	yes	-
+git stash list	-	no	yes	-
+git stash	-	no	no	bash(git stash*)
+git stash pop	-	no	no	bash(git stash*)
+git tag	-	no	yes	-
+git tag -l 'v*'	-	no	yes	-
+git tag v1.0	-	no	no	bash(git tag*)
+git tag -d v1.0	-	no	no	bash(git tag*)
+git config --get user.name	-	no	yes	-
+git config --list	-	no	yes	-
+git config user.name x	-	no	no	bash(git config*)
+git config --unset user.name	-	no	no	bash(git config*)
+git reflog	-	no	yes	-
+git reflog expire --all	-	no	no	bash(git reflog*)
+git worktree list	-	no	yes	-
+git worktree add ../x	-	no	no	bash(git worktree*)
+git diff --output=x.patch	-	no	no	bash(git diff*)
+git -c core.pager=x log	-	no	no	*
+git --version	-	no	yes	-
+git -C sub push --force	force	no	no	*
 # Cannot be undone
 sudo rm -rf /	administrator|erases / or your home folder	yes	no	*
 rm -rf ~	erases / or your home folder	yes	no	*

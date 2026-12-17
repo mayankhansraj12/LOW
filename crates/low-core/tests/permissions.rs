@@ -533,6 +533,73 @@ fn every_root_cause_is_a_row() {
     ]);
 }
 
+/// Commands that only read run in Ask mode without a rule; their neighbours that write,
+/// run something or reach the network still ask.
+#[test]
+fn read_only_shapes_ask_nothing() {
+    let ws = workspace();
+    let verdict = |cmd: &str| {
+        check(
+            &ws,
+            &Case {
+                call: Call::Bash(cmd),
+                ..ASK
+            },
+        )
+    };
+    for cmd in [
+        "sed -n '1,20p' src/a/x.rs",
+        "awk -F: '$3 > 100 {print $1}' a.txt",
+        "ps aux | grep cargo",
+        "lsof -i :8080",
+        "sw_vers",
+        "xxd a.bin | head",
+        "od -c a.bin",
+        "hexdump -C a.bin",
+        "strings a.bin",
+        "readlink -f link",
+        "shasum -a 256 a.bin && md5 a.bin && sha256sum a.bin",
+        "printenv PATH",
+        "env",
+        "sysctl -n hw.ncpu",
+        "defaults read com.apple.dock",
+        "plutil -p Info.plist",
+        "mdls a.png",
+        "ffprobe -v error -show_format a.mp4",
+        "node --version && python3 -V && cargo --version && go version && swift --version",
+        "git -C sub status",
+        "git --no-pager log -5",
+        "git stash list",
+        "git tag",
+        "git config --get user.name",
+        "git reflog",
+        "git worktree list",
+        "diskutil list",
+    ] {
+        assert_eq!(verdict(cmd), Verdict::Allow, "{cmd}");
+    }
+    for cmd in [
+        "sed -i 's/a/b/' a.txt",
+        "sed 's/a/b/w out' a.txt",
+        "awk '{system(\"rm \" $1)}' a.txt",
+        "awk '{print > \"out\"}' a.txt",
+        "awk '{print | \"sh\"}' a.txt",
+        "sysctl -w kern.maxfiles=1",
+        "defaults write com.apple.dock autohide -bool true",
+        "git tag v1.0",
+        "git stash",
+        "git config user.name x",
+        "xxd -r a.hex a.bin",
+        "ffprobe https://example.com/a.mp4",
+        "python3 -v",
+    ] {
+        assert!(
+            matches!(verdict(cmd), Verdict::Ask { .. }),
+            "{cmd} should ask"
+        );
+    }
+}
+
 /// The commands that cannot be undone (D6b), with the home folder spelled out.
 fn irreversible() -> Vec<String> {
     let home = std::env::home_dir().unwrap().display().to_string();
