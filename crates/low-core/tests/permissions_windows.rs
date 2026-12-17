@@ -201,10 +201,11 @@ fn windows_allow_rules_meet_the_reading_too() {
         check(&p, r#"& "C:\Program Files\nodejs\npm.cmd" test"#),
         Verdict::Allow
     );
-    // POSIX: the text as written, case kept.
+    // POSIX: the text as written (and without its transparent wrappers), case kept.
     let p = perms(Dialect::Posix, &["bash(npm test*)"], &[], &[]);
     assert!(matches!(check(&p, "NPM TEST"), Verdict::Ask { .. }));
-    assert!(matches!(check(&p, "nice npm test"), Verdict::Ask { .. }));
+    assert!(matches!(check(&p, "'npm' test"), Verdict::Ask { .. }));
+    assert_eq!(check(&p, "nice npm test"), Verdict::Allow);
 }
 
 /// "This pattern" on Windows: a program with a `\` in its path offers a rule, and the

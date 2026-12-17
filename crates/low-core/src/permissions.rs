@@ -706,7 +706,12 @@ impl Permissions {
                 let missing: Vec<&Segment> = c
                     .segments
                     .iter()
-                    .filter(|s| !s.free() && !allowed(&s.text) && !(fold && allowed(&s.norm)))
+                    .filter(|s| {
+                        !s.free()
+                            && !allowed(&s.text)
+                            && !(fold && allowed(&s.norm))
+                            && !s.unwrapped.as_deref().is_some_and(allowed)
+                    })
                     .collect();
                 if missing.is_empty() || auto_like {
                     return Verdict::Allow;
@@ -787,7 +792,14 @@ pub struct Segment {
     /// `popd`, `export NAME=…`, `set -…`, `true`, a shell's `-c` (its script is classified).
     pub neutral: bool,
     /// The rule "this pattern" grants for it; `None` when it needs none, or none fits.
+    /// For a command behind transparent wrappers, the wrapped command's (`timeout 120
+    /// cargo test` offers `bash(cargo test*)`).
     pub rule: Option<String>,
+    /// The command as written without its transparent wrappers (`timeout`, `nice`,
+    /// `time`, `nohup`, `stdbuf`, `command`, `env NAME=value`), which change neither the
+    /// program nor what it may do: allow rules are matched against it as well as `text`.
+    /// `None` when there is no such wrapper, or another one (`sudo`, `xargs`, `exec`).
+    pub unwrapped: Option<String>,
     /// The wrappers' own command lines, outermost first, read as `norm` is
     /// (`sudo rm -rf x` for `nice 'sudo' rm -rf x`), so a deny rule that names a wrapper
     /// meets it too.
@@ -1881,6 +1893,8 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
     // Wrappers run the command after them: classify that one.
     let mut core: &[String] = w;
     let mut wrapped = false;
+    // Every wrapper so far is transparent ([`Segment::unwrapped`]).
+    let mut transparent = true;
     while let Some(head) = core.first() {
         let prog = Path::new(head)
             .file_name()
@@ -1903,6 +1917,15 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
             _ => break,
         };
         wrapped = true;
+        transparent &= match prog {
+            "timeout" | "nice" | "time" | "nohup" | "stdbuf" | "command" => true,
+            // `env` with `NAME=value` words only: `-i`, `-u` and `-S` change more.
+            "env" => core[1..]
+                .iter()
+                .take_while(|a| assignment(a).is_some() || a.starts_with('-'))
+                .all(|a| assignment(a).is_some()),
+            _ => false,
+        };
         let mut rest = &core[1..];
         while let Some(a) = rest.first() {
             if a == "--" {
@@ -1950,6 +1973,13 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         return;
     }
     let args: Vec<&str> = core[1..].iter().map(String::as_str).collect();
+    if wrapped && transparent && !steering {
+        let mut t: &str = &seg.text;
+        for _ in 0..w.len() - core.len() {
+            t = skip_word(t);
+        }
+        seg.unwrapped = Some(t.trim().to_string()).filter(|u| !u.is_empty());
+    }
 
     // cmd and PowerShell started from here (Git Bash, or `pwsh` on macOS and Linux):
     // their scripts are read in their own dialects.
@@ -2148,7 +2178,7 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
     seg.read_only = read_only;
     seg.neutral = neutral && !wrapped;
     if !seg.free() {
-        seg.rule = rule_for(&seg.text, inline);
+        seg.rule = rule_for(seg.unwrapped.as_deref().unwrap_or(&seg.text), inline);
     }
     out.segments.push(seg);
 }

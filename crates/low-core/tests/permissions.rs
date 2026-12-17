@@ -443,6 +443,27 @@ fn every_root_cause_is_a_row() {
             want: Want::Ask(&["bash(PATH=./bin npm*)"]),
             ..ASK
         },
+        // Transparent wrappers: the pattern is the wrapped command's.
+        Case {
+            name: "D a wrapper offers the wrapped command's pattern",
+            call: Call::Bash("timeout 120 cargo test"),
+            want: Want::Ask(&["bash(cargo test*)"]),
+            ..ASK
+        },
+        Case {
+            name: "D its grant covers another wrapper and none",
+            call: Call::Bash("timeout 60 cargo test -p x && nice cargo test && cargo test"),
+            granted: &["bash(cargo test*)"],
+            want: Want::Allow,
+            ..ASK
+        },
+        Case {
+            name: "D sudo is no transparent wrapper",
+            call: Call::Bash("sudo cargo test"),
+            granted: &["bash(cargo test*)"],
+            want: Want::Once("administrator"),
+            ..ASK
+        },
         Case {
             name: "G5 other variables before the command",
             call: Call::Bash("RUST_LOG=debug cargo test -q"),

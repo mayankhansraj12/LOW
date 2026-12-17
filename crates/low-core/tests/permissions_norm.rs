@@ -154,19 +154,43 @@ fn deny_rules_fold_the_program_word_where_the_disk_ignores_case() {
     assert!(!matches!(check(&deny, "git PUSH"), Verdict::Deny { .. }));
 }
 
-/// An allow rule is matched against the text as written: what the shell reads never makes
-/// it allow more.
+/// An allow rule is matched against the text as written, and against it without its
+/// transparent wrappers (`timeout`, `nice`, `time`, `nohup`, `stdbuf`, `command`, `env
+/// NAME=value`), which run the same program with the same arguments and rights. Quoting,
+/// a full path, `sudo`, `xargs`, `exec`, a steering variable or `env`'s own options never
+/// make it allow more.
 #[test]
-fn allow_rules_do_not_get_wider() {
+fn allow_rules_get_past_transparent_wrappers_only() {
     let ws = workspace();
     let p = perms(&ws, &["bash(cargo build*)"], &[], &[]);
-    assert_eq!(check(&p, "cargo build --release"), Verdict::Allow);
+    for c in [
+        "cargo build --release",
+        "nice cargo build",
+        "nice -n 5 cargo build",
+        "timeout 120 cargo build",
+        "timeout -s KILL 60 cargo build -p x",
+        "time cargo build",
+        "nohup cargo build",
+        "stdbuf -oL cargo build",
+        "command cargo build",
+        "env FOO=1 cargo build",
+        "RUST_LOG=debug timeout 10 cargo build",
+        "nice timeout 10 env A=1 cargo build",
+    ] {
+        assert_eq!(check(&p, c), Verdict::Allow, "`{c}`");
+    }
     for c in [
         "'cargo' build",
-        "nice cargo build",
         "/usr/bin/cargo build",
-        "env FOO=1 cargo build",
         "sudo cargo build",
+        "timeout 10 sudo cargo build",
+        "echo x | xargs cargo build",
+        "exec cargo build",
+        "env -i cargo build",
+        "env -S 'cargo build'",
+        "env PATH=/tmp cargo build",
+        "timeout 10 env LD_PRELOAD=x.so cargo build",
+        "nice cargo builder; rm -rf x",
     ] {
         assert!(
             !matches!(check(&p, c), Verdict::Allow),

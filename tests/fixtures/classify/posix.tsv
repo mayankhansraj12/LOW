@@ -12,6 +12,13 @@ cargo test --all	-	no	no	bash(cargo test*)
 cargo test 2>&1 | tail -5	-	no	no	bash(cargo test*)
 cd sub && npm test	-	no	no	bash(npm test*)
 python3 -c 'print(1)'	-	no	no	bash(python3 *)
+timeout 120 cargo test	-	no	no	bash(cargo test*)
+nice -n 5 npm test	-	no	no	bash(npm test*)
+env RUST_LOG=debug cargo test	-	no	no	bash(cargo test*)
+time nohup make all	-	no	no	bash(make all*)
+env PATH=/opt/x cargo test	-	no	no	bash(env PATH=/opt/x*)
+sudo cargo test	administrator	no	no	bash(sudo cargo*)
+echo x | xargs cargo test	-	no	no	bash(xargs cargo*)
 bash -c 'git status'	-	no	yes	-
 pwsh -c 'Get-ChildItem'	-	no	yes	-
 security list-keychains	-	no	no	bash(security list-keychains*)
