@@ -196,6 +196,12 @@ pub(super) fn child(s: &Spec, add: &mut Add<'_>) {
                 if s.mech == "seatbelt" {
                     refused(std::fs::rename(&git, s.project.join(".git-moved")))
                         .map_err(|e| format!("renaming .git: {e}"))?;
+                    // A root that holds a protected path, moved into another root.
+                    refused(std::fs::rename(
+                        &s.session,
+                        s.temp.join(format!("session-moved-{tag}")),
+                    ))
+                    .map_err(|e| format!("renaming the session's folder: {e}"))?;
                 }
                 Ok(())
             }),

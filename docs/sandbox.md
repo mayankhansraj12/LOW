@@ -19,6 +19,11 @@ Inside those folders it still cannot write `.low/`, `.git/hooks`, `.git/config`,
 session's `snapshots/` and `agents/`, or the files LOW reads back outside the sandbox:
 the session's `procs.json` (the background commands LOW stops when the session opens
 again) and `manifest.json` (the checkpoints), with the names each is written under first.
+On macOS it cannot rename the folders that hold these either (`.git`, the project, the
+session's folder, and a folder above them that another of these folders holds, such as a
+project inside an `add_dirs` folder): a folder moved away could be replaced by a copy with
+a forged `procs.json` or hook in it. Files and folders inside them are created, renamed
+and deleted as usual. On Linux this differs ([below](#linux-bubblewrap-then-landlock)).
 
 It cannot read:
 
@@ -133,7 +138,7 @@ results from outside as well:
 | `rename_out_refused` | moving a project file out fails |
 | `read_system` | `/etc/hosts` can be read |
 | `read_denied` | a planted secret on the deny list, and `~/.ssh`, cannot be read (not Landlock) |
-| `protected_refused` | writing `.low/`, `.git/hooks`, `.git/config` fails, and `.git` cannot be renamed (not Landlock) |
+| `protected_refused` | writing `.low/`, `.git/hooks`, `.git/config` fails (not Landlock); on macOS, `.git` and the session's folder cannot be renamed either |
 | `network_refused` (or `network_allowed`) | TCP and UDP to LOW's own listeners on 127.0.0.1 |
 | `allowlist_reached`, `allowlist_refused` (allowlist) | through a proxy of the check's own, a name it maps to its listener on 127.0.0.1 arrives, and another gets 403 |
 | `child_inherits` | a grandchild's write outside fails |
@@ -365,7 +370,10 @@ command could otherwise leave there what another project compiles or runs later.
 **bubblewrap** is preferred whenever it passes the check. It works like this:
 
 - the whole system is mounted read-only;
-- the roots are bound writable, and the protected paths read-only inside them;
+- the roots are bound writable, and the protected paths read-only inside them. A mount
+  does not keep the folder above it in place: a command can rename `.git` (or a folder
+  above the project that another writable folder holds) and make a new one with hooks of
+  its own, which macOS refuses;
 - secret folders are hidden behind empty tmpfs mounts, and `~/.netrc` behind `/dev/null`;
 - the network is a new, empty namespace unless it is on (in allowlist mode with LOW's
   relay to the proxy inside it);

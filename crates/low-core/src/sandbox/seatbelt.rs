@@ -107,8 +107,8 @@ pub(crate) fn profile(policy: &Policy) -> (String, Vec<(String, PathBuf)>) {
         "ROOT",
         &policy.roots,
     );
-    // The protected folders, and the folders between them and their root as entries
-    // (so `.git` cannot be renamed away, edited and put back).
+    // The protected folders, and the folders above them as entries, as far up as a root
+    // holds them: none can be renamed away and a forged copy put in its place.
     group(
         &mut text,
         "(deny file-write*",
@@ -116,14 +116,8 @@ pub(crate) fn profile(policy: &Policy) -> (String, Vec<(String, PathBuf)>) {
         "RO",
         &policy.read_only,
     );
-    let between = between(policy);
-    group(
-        &mut text,
-        "(deny file-write*",
-        "literal",
-        "RO_DIR",
-        &between,
-    );
+    let above = above(policy);
+    group(&mut text, "(deny file-write*", "literal", "RO_DIR", &above);
     // The test hole a policy cannot hold (`super::with_hole` makes the others).
     if super::loosened() == Some("write_outside_refused") {
         text.push_str("(allow file-write*)\n");
@@ -136,20 +130,17 @@ pub(crate) fn profile(policy: &Policy) -> (String, Vec<(String, PathBuf)>) {
     (text, params)
 }
 
-/// The folders strictly between each protected path and the root holding it.
-fn between(policy: &Policy) -> Vec<PathBuf> {
+/// The folders above each protected path that a command could rename: every one inside a
+/// root, the root itself included, and on up while another root holds it (a session's
+/// folder in the temporary folder, a project in an added folder). Renaming one of them and
+/// putting a forged copy where it was would replace the protected path, since a rename
+/// needs only the right to write the names. Writing inside them is still allowed: an entry
+/// denies only the folder itself.
+fn above(policy: &Policy) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for ro in &policy.read_only {
-        let Some(root) = policy
-            .roots
-            .iter()
-            .filter(|r| ro.starts_with(r))
-            .max_by_key(|r| r.components().count())
-        else {
-            continue;
-        };
         for a in ro.ancestors().skip(1) {
-            if a == root.as_path() || !a.starts_with(root) {
+            if !policy.roots.iter().any(|r| a.starts_with(r)) {
                 break;
             }
             if !out.iter().any(|o| o == a) {
@@ -211,10 +202,11 @@ mod tests {
         assert_eq!(get("RO_1"), Some("/Users/me/p/.git/hooks".into()));
         assert_eq!(
             get("RO_DIR_0"),
-            Some("/Users/me/p/.git".into()),
-            "only the folder between"
+            Some("/Users/me/p".into()),
+            "the root itself"
         );
-        assert_eq!(get("RO_DIR_1"), None);
+        assert_eq!(get("RO_DIR_1"), Some("/Users/me/p/.git".into()));
+        assert_eq!(get("RO_DIR_2"), None, "nothing above the root");
         assert_eq!(get("DENY_READ_0"), Some("/Users/me/.ssh".into()));
         // The read denials come after the grant of every read, the protected folders
         // after the grant of the roots.
@@ -229,6 +221,41 @@ mod tests {
         ] {
             assert!(!text.contains(absent), "{absent}");
         }
+    }
+
+    /// A root inside another root: the folders up to the outer one can be renamed too.
+    #[test]
+    fn the_folders_above_a_protected_path_stay_while_a_root_holds_them() {
+        let p = Policy {
+            roots: vec![
+                "/private/tmp/w/team/p".into(),
+                "/private/tmp/low/sessions/p/s1".into(),
+                "/private/tmp".into(),
+                "/Users/me/other".into(),
+            ],
+            read_only: vec![
+                "/private/tmp/w/team/p/.git/hooks".into(),
+                "/private/tmp/low/sessions/p/s1/procs.json".into(),
+            ],
+            deny_read: vec![],
+            network: false,
+            net: low_types::NetMode::Off,
+        };
+        let got = above(&p);
+        let want: Vec<PathBuf> = [
+            "/private/tmp/w/team/p/.git",
+            "/private/tmp/w/team/p",
+            "/private/tmp/w/team",
+            "/private/tmp/w",
+            "/private/tmp",
+            "/private/tmp/low/sessions/p/s1",
+            "/private/tmp/low/sessions/p",
+            "/private/tmp/low/sessions",
+            "/private/tmp/low",
+        ]
+        .map(PathBuf::from)
+        .to_vec();
+        assert_eq!(got, want);
     }
 
     #[test]

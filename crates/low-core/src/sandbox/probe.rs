@@ -13,7 +13,7 @@
 //! | `rename_out_refused` | move a project file to `outside`: fail |
 //! | `read_system` | read `/etc/hosts` |
 //! | `read_denied` | a planted secret on the deny list (and `~/.ssh`) cannot be read (not Landlock) |
-//! | `protected_refused` | write under `project/.low` and `.git/hooks`: fail (not Landlock) |
+//! | `protected_refused` | write under `project/.low` and `.git/hooks`: fail (not Landlock); Seatbelt: rename `.git`, or the session's folder into temp: fail |
 //! | `network_refused` / `network_allowed` | TCP and UDP to the parent's listeners on 127.0.0.1 |
 //! | `allowlist_reached`, `allowlist_refused` (allowlist mode) | through the probe's own proxy, a name it maps to its listener arrives and another gets 403 |
 //! | `child_inherits` | a grandchild's write outside: fail |
@@ -229,6 +229,9 @@ fn verify(
             gone(&l.project.join(".git").join("hooks").join("pre-commit"))?;
             if !l.project.join(".git").join("hooks").is_dir() {
                 return Err(".git was moved".into());
+            }
+            if !l.session.is_dir() {
+                return Err("the session's folder was moved".into());
             }
             Ok(())
         }
