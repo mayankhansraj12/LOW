@@ -5,9 +5,10 @@
 //! turns, an eighth of a turn `spinner_fps` times a second ([`paint_mark`]), and the chat
 //! status line of the session on screen shows the working indicator (1.7 #11): the mark at
 //! 16, its light gliding along the lower bar and back every `working_ms` on `in_out` with a
-//! short trail. Both are drawn through the frame scheduler. In the reduced tier the
+//! short trail. Both are drawn through the frame scheduler. In low-memory mode the
 //! indicator is the stepped `spinner` glyph at 14, an eighth of a turn 4 times a second;
-//! when the user asked for reduced motion everything is still.
+//! when the user asked for reduced motion everything is still, and the indicator is the
+//! mark with its light at the hole ([`working_mark`]).
 
 use super::{allocate, painter};
 use crate::ui::icons::{self, Glyph};
@@ -244,7 +245,8 @@ impl Spinner {
     }
 
     /// The working indicator of the chat status line: the mark at 16 with its gliding dot
-    /// (the stepped spinner at 14 in the reduced tier), moving for a turn of no session in
+    /// (the stepped spinner at 14 in low-memory mode, [`working_mark`]), moving for a turn
+    /// of no session in
     /// particular until [`Spinner::cause`] names it.
     pub fn status_line() -> Self {
         Self {
@@ -289,7 +291,7 @@ impl Widget for Spinner {
         let t = look.tokens();
         let c = look.colors();
         let tier = motion::tier(ui.ctx());
-        let mark = self.place == Place::StatusLine && tier != Tier::Reduced;
+        let mark = self.place == Place::StatusLine && working_mark(&look);
         let (size, color) = match self.place {
             Place::Row => (t.size.fixed.status_glyph, c.text_muted),
             Place::StatusLine if mark => (t.size.fixed.icon, c.accent),
@@ -330,6 +332,14 @@ impl Widget for Spinner {
         );
         resp
     }
+}
+
+/// Whether the working indicator is the mark at 16 (ui-spec.md 5.9): with its gliding
+/// light, or still with the light at the hole when the user asked for reduced motion. Only
+/// low-memory mode's reduced tier, motion not asked to stop, draws the stepped `spinner`
+/// glyph at 14 instead.
+pub fn working_mark(look: &Look) -> bool {
+    look.motion != Tier::Reduced || !look.spinner_turns()
 }
 
 /// The light's centre along the lower bar at `phase`, on the mark's 16 grid: 0 is the left
@@ -427,6 +437,61 @@ mod tests {
         assert_eq!(
             SessionState::from(SessionStatus::Asked),
             SessionState::Asked
+        );
+    }
+
+    #[test]
+    fn reduced_motion_keeps_the_mark_and_low_memory_steps_the_spinner() {
+        let full = Look::new(&theme::low_dark());
+        assert!(working_mark(&full));
+        assert!(working_mark(&full.clone().with_local_model(true)));
+        assert!(working_mark(&full.clone().with_reduce_motion(true)));
+        assert!(working_mark(
+            &full
+                .clone()
+                .with_motion_setting(low_view::motion::MotionSetting::Reduced)
+        ));
+        assert!(!working_mark(&full.clone().with_low_memory(true)));
+        assert!(working_mark(
+            &full.with_low_memory(true).with_reduce_motion(true)
+        ));
+    }
+
+    /// The chat status line's indicator, drawn headless: its size and whether it asks for
+    /// frames.
+    fn drawn(look: Look) -> (f32, bool) {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(120.0, 40.0))
+            .with_context_setup(move |ctx| crate::ui::theme::apply(ctx, look))
+            .build_ui(|ui| {
+                Motion::begin_frame(ui.ctx());
+                ui.add(Spinner::status_line().cause(Cause::Turn("s1".into())));
+                Motion::end_frame(ui.ctx());
+            });
+        h.step();
+        let w = h
+            .get_by_role_and_label(egui::accesskit::Role::ProgressIndicator, "Working")
+            .rect()
+            .width();
+        (w, Motion::last_live(&h.ctx).ambient > 0)
+    }
+
+    #[test]
+    fn the_status_line_draws_the_still_mark_when_motion_is_reduced() {
+        let t = Tokens::get();
+        let full = Look::new(&theme::low_dark());
+        assert_eq!(drawn(full.clone()), (t.size.fixed.icon, true));
+        assert_eq!(
+            drawn(full.clone().with_reduce_motion(true)),
+            (t.size.fixed.icon, false),
+            "the mark, still, its light at the hole"
+        );
+        assert_eq!(
+            drawn(full.with_low_memory(true)),
+            (t.size.fixed.icon_sm, true),
+            "the stepped spinner"
         );
     }
 

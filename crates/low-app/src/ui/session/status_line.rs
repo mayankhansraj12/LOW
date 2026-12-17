@@ -265,9 +265,10 @@ pub fn status_line(
         0.0
     };
     let glyph_w = match glyph {
-        // The working indicator: the mark at 16, the stepped spinner at 14 when reduced.
+        // The working indicator: the mark at 16, the stepped spinner at 14 in low-memory
+        // mode.
         Some(LineGlyph::Spinner | LineGlyph::SpinnerReading)
-            if look.motion != low_view::motion::Tier::Reduced =>
+            if crate::ui::widgets::status::working_mark(&look) =>
         {
             t.size.fixed.icon
         }
