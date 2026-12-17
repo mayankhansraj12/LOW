@@ -247,7 +247,7 @@ public struct MarkdownRenderer: Sendable {
             if italic || span.s.contains(.italic) { font = font.italic() }
             part.font = font
             if span.s.contains(.strike) { part.strikethroughStyle = .single }
-            if span.s.contains(.ref), let href = span.href, let url = URL(string: href) {
+            if span.s.contains(.ref), let href = span.href, let url = Self.linkURL(href) {
                 // A reference chip (F5-06): neutral, in `code_small` on the `control` fill;
                 // a click goes to the block or the file, in the window.
                 part.link = url
@@ -255,7 +255,7 @@ public struct MarkdownRenderer: Sendable {
                 part.foregroundColor = look.color(.text)
                 part.backgroundColor = look.color(.control)
                 part.underlineStyle = Text.LineStyle?.none
-            } else if let href = span.href, let url = URL(string: href) {
+            } else if let href = span.href, let url = Self.linkURL(href) {
                 part.link = url
                 part.foregroundColor = look.color(.accent)
             } else if span.s.contains(.link) {
@@ -265,6 +265,27 @@ public struct MarkdownRenderer: Sendable {
         }
         return out
     }
+
+    /// A link's URL: the destination as it is when it reads as a URL, else with what a URL
+    /// cannot hold (spaces, brackets, letters outside ASCII) percent-encoded, so a link to
+    /// `out/my clip.mp4` is still a link; the transcript decodes it once when it opens.
+    public static func linkURL(_ href: String) -> URL? {
+        if let url = URL(string: href) { return url }
+        // Escapes already in it stay; a lone `%` is encoded too when that is what fails.
+        for allowed in [linkCharacters, linkCharacters.subtracting(["%"])] {
+            if let encoded = href.addingPercentEncoding(withAllowedCharacters: allowed),
+                let url = URL(string: encoded)
+            {
+                return url
+            }
+        }
+        return nil
+    }
+
+    /// What a link keeps as it is: RFC 3986's unreserved and reserved characters, and `%`.
+    private static let linkCharacters = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+            + "-._~:/?#@!$&'()*+,;=%")
 
     // MARK: Code
 

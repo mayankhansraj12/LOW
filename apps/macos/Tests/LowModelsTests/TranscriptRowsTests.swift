@@ -403,6 +403,7 @@ struct TranscriptRowsTests {
         t.openFile("src/parse.rs")
         #expect(t.takeRequest() == .showDiff(path: "src/parse.rs"))
         #expect(t.request == nil)
+        t.fileExists = { _ in true }
         t.openFile("src/lib.rs")
         let opened = try #require(env.urls as? RecordingURLOpener)
         #expect(opened.opened.map(\.path) == ["/Users/demo/code/parsekit/src/lib.rs"])

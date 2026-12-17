@@ -543,6 +543,7 @@ struct AgentSheetModelTests {
         #expect(t.firstPending == nil && host.firstPending != nil)
         #expect(!t.follow.waiting)
         // A file it changed opens the file; a reference goes to its block here.
+        t.fileExists = { _ in true }
         t.openFile("src/lexer.rs")
         #expect((env.urls as? RecordingURLOpener)?.opened.map(\.path) == ["/p/src/lexer.rs"])
         t.open(try #require(URL(string: "low:#1")))

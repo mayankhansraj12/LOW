@@ -81,6 +81,13 @@ import Observation
     /// Set by the app: a click, Enter or Space on a sub-agent's line opens it in the
     /// sub-agent sheet (ui-spec 5.27, 6.18).
     @ObservationIgnored public var onOpenAgent: (@MainActor (String) -> Void)?
+    /// Set by the app: a toast, when a link's file is not there.
+    @ObservationIgnored public var onToast: (@MainActor (String) -> Void)?
+    /// Whether a file or folder is there to open; a missing one is said in a toast instead.
+    /// Tests set it.
+    @ObservationIgnored public var fileExists: @MainActor (URL) -> Bool = {
+        FileManager.default.fileExists(atPath: $0.path)
+    }
     /// Bumped when the view should scroll to the end (a jump, or a message sent).
     public private(set) var endRequests = 0
     /// Counts the updates that brought new content (a cell, or text of one). Not observed:
@@ -1120,13 +1127,37 @@ import Observation
 
     /// A link in a message. A reference chip's `low:` link stays in the window: a handle
     /// scrolls to its block, a file's handle (`#6.f1:p3`) shows what the model was given
-    /// of it, a `path:line` opens the file as a file chip does (F5-06).
+    /// of it, a `path:line` opens the file as a file chip does (F5-06). A link to a file
+    /// (`low:file:`, `file:`, or a path with no scheme) opens the file the same way; any
+    /// other goes to the system (a web page in the browser, `mailto:` in Mail).
     public func open(_ url: URL) {
         switch TranscriptRef.of(url) {
         case .handle(let handle)? where Handle(handle)?.file != nil: peek(handle)
         case .handle(let handle)?: request = .reveal(handle: handle)
         case .file(let path, _)?: openFile(path)
-        case nil: env.urls.open(url)
+        case nil:
+            if let path = TranscriptModel.filePath(of: url) {
+                openFile(path)
+            } else if url.scheme != nil {
+                env.urls.open(url)
+            }
+        }
+    }
+
+    /// The path a link to a file names, percent-decoded once: a link with no scheme
+    /// (`out/clip.mp4`, `/Users/me/clip.mp4`, `~/clip.mp4`, `out/my%20clip.mp4`) or a
+    /// `file:` URL. `nil` for any other link, and for an anchor in the page (`#usage`).
+    public nonisolated static func filePath(of url: URL) -> String? {
+        switch url.scheme?.lowercased() {
+        case nil:
+            let text = url.absoluteString
+            guard !text.isEmpty, !text.hasPrefix("#") else { return nil }
+            return text.removingPercentEncoding ?? text
+        case "file":
+            let path = url.path
+            return path.isEmpty ? nil : path
+        default:
+            return nil
         }
     }
 
@@ -1209,21 +1240,56 @@ import Observation
         }
     }
 
-    /// The file a chip names, relative to the project unless absolute.
+    /// The file a chip or a link names: relative to the session's folder unless absolute;
+    /// `~/` is the home folder.
     public func url(of path: String) -> URL {
-        if path.hasPrefix("/") { return URL(fileURLWithPath: path) }
+        var path = path
+        if path == "~" || path.hasPrefix("~/") {
+            path = FileManager.default.homeDirectoryForCurrentUser.path + path.dropFirst()
+        }
+        if path.hasPrefix("/") { return URL(fileURLWithPath: path).standardizedFileURL }
         let base = URL(fileURLWithPath: cwd.isEmpty ? "/" : cwd, isDirectory: true)
-        return base.appendingPathComponent(path)
+        return base.appendingPathComponent(path).standardizedFileURL
     }
 
-    /// A file chip: the file's diff in the inspector when the session changed it, else the
-    /// file in the system's default application (5.22).
+    /// A file chip or a link to a file: the file's diff in the inspector when the session
+    /// changed it, else the file itself (`openOnDisk`) (5.22).
     public func openFile(_ path: String) {
-        if changedPaths.contains(path) {
-            request = .showDiff(path: path)
+        if let changed = changedPath(path) {
+            request = .showDiff(path: changed)
         } else {
-            env.urls.open(url(of: path))
+            openOnDisk(path)
         }
+    }
+
+    /// The file in the system's default application, a folder in the file manager. A file
+    /// no application opens, or a program that would run, is shown selected in the file
+    /// manager; one that is not there is said in a toast.
+    func openOnDisk(_ path: String) {
+        let url = url(of: path)
+        guard fileExists(url) else {
+            onToast?(TranscriptModel.openFailed(path))
+            return
+        }
+        if env.urls.canOpen(url) {
+            env.urls.openFile(url)
+        } else {
+            env.urls.reveal(url)
+        }
+    }
+
+    /// The toast when a link's file is not there: "Could not open out/clip.mp4: it is not
+    /// there".
+    public nonisolated static func openFailed(_ path: String) -> String {
+        "Could not open \(path): it is not there"
+    }
+
+    /// The path as the session's changes name it, when the session changed the file.
+    private func changedPath(_ path: String) -> String? {
+        if changedPaths.contains(path) { return path }
+        guard !changedPaths.isEmpty else { return nil }
+        let full = url(of: path).path
+        return changedPaths.first { url(of: $0).path == full }
     }
 
     /// "Show in the file manager": the folder the file is in.
@@ -1266,7 +1332,7 @@ import Observation
         case .reveal(let handle):
             Task { await reveal(handle: handle) }
         case .showDiff(let path):
-            env.urls.open(url(of: path))
+            openOnDisk(path)
         case .rewind, .mention, .compose, .fork, .quote, .copyReference, .attachAgain:
             break
         }

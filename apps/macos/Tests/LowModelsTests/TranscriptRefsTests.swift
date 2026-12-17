@@ -86,6 +86,7 @@ extension TranscriptTests {
         #expect(transcript.cells[2].isOpen == true)
         #expect(model.revealing == nil)
         // A file reference opens the file, not the app's own scheme.
+        transcript.fileExists = { _ in true }
         transcript.open(URL(string: "low:file:src/x.rs:40")!)
         let opened = try #require(env.urls as? RecordingURLOpener)
         #expect(opened.opened.last?.path == "/p/src/x.rs")

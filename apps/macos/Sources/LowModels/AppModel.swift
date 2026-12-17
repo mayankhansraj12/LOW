@@ -505,6 +505,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.inspector.onToast = { [weak self] text in
                 self?.toast(Toast(id: 0, kind: .success, title: text))
             }
+            model.transcript.onToast = { [weak self] text in
+                self?.toast(Toast(id: 0, kind: .warning, title: text))
+            }
             // A sub-agent's line in the chat, and the Agents tab's "Open transcript".
             model.transcript.onOpenAgent = { [weak self, id = model.id] call in
                 self?.openAgentSheet(call, in: id)
