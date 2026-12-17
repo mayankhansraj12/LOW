@@ -21,6 +21,7 @@ pub mod palette;
 pub mod prefs;
 pub mod procs;
 pub mod sample;
+pub mod sandbox;
 pub mod search;
 pub mod selftest;
 pub mod slash;
