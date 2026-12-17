@@ -5,6 +5,7 @@
 
 pub mod anthropic;
 pub mod auth;
+pub mod efforts;
 pub mod http;
 pub mod mock;
 pub mod openai_chat;

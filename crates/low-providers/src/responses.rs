@@ -79,6 +79,8 @@ use low_types::{
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
+
+pub use crate::efforts::Efforts;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -595,72 +597,6 @@ fn wire_effort(l: ReasoningLevel) -> &'static str {
     match l {
         ReasoningLevel::Off => "none",
         l => l.as_str(),
-    }
-}
-
-/// The levels a model takes, as its entry in the plan's model list names them
-/// (`supported_reasoning_levels`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Efforts(u8);
-
-impl Efforts {
-    /// What one entry of a `/models` answer lists in `supported_reasoning_levels`
-    /// (`{"effort": "xhigh", …}` or a bare word): `none` as `off`; words LOW has no level
-    /// for (`minimal`, …) left out. `None` when the entry has no such list.
-    pub fn listed(model: &Value) -> Option<Self> {
-        let levels = model.get("supported_reasoning_levels")?.as_array()?;
-        Some(Self::of(levels.iter().filter_map(
-            |l| match l.get("effort").unwrap_or(l).as_str()? {
-                "none" => Some(ReasoningLevel::Off),
-                "low" => Some(ReasoningLevel::Low),
-                "medium" => Some(ReasoningLevel::Medium),
-                "high" => Some(ReasoningLevel::High),
-                "xhigh" => Some(ReasoningLevel::XHigh),
-                "max" => Some(ReasoningLevel::Max),
-                _ => None,
-            },
-        )))
-    }
-
-    /// A set of these levels.
-    pub fn of(levels: impl IntoIterator<Item = ReasoningLevel>) -> Self {
-        Self(levels.into_iter().fold(0, |m, l| m | Self::bit(l)))
-    }
-
-    fn bit(l: ReasoningLevel) -> u8 {
-        1 << ReasoningLevel::ALL
-            .iter()
-            .position(|x| *x == l)
-            .unwrap_or(0)
-    }
-
-    pub fn contains(self, l: ReasoningLevel) -> bool {
-        self.0 & Self::bit(l) != 0
-    }
-
-    /// The levels, lowest first.
-    pub fn levels(self) -> Vec<ReasoningLevel> {
-        ReasoningLevel::ALL
-            .into_iter()
-            .filter(|l| self.contains(*l))
-            .collect()
-    }
-
-    /// The level sent for `l`: `l` when taken; `off` not taken sends none; another level
-    /// the nearest lower one taken, else the lowest.
-    pub fn fit(self, l: ReasoningLevel) -> Option<ReasoningLevel> {
-        if self.contains(l) {
-            return Some(l);
-        }
-        if l == ReasoningLevel::Off {
-            return None;
-        }
-        let on = || {
-            self.levels()
-                .into_iter()
-                .filter(|x| *x != ReasoningLevel::Off)
-        };
-        on().filter(|x| *x <= l).max().or_else(|| on().min())
     }
 }
 
