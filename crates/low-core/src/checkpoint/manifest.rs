@@ -9,8 +9,8 @@
 use super::scan::Stat;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
-use std::path::Path;
+use std::io::{self, Write};
+use std::path::{Component, Path};
 
 /// One file or link, as the last scan found it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,15 +109,41 @@ pub struct Meta {
 }
 
 /// The manifest in `path`; an empty one when there is none or it does not parse (the next
-/// scan then keeps every file again, which is safe).
+/// scan then keeps every file again, which is safe). What a command could have written
+/// there is not acted on: a path that leaves the project's folder is dropped, and a
+/// content hash that is not one is forgotten (the file counts as not kept).
 pub fn load(path: &Path) -> Manifest {
-    std::fs::read(path)
+    let mut m: Manifest = std::fs::read(path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    m.files.retain(|rel, _| inside(rel));
+    for e in m.files.values_mut() {
+        if e.sha.as_deref().is_some_and(|h| !is_hash(h)) {
+            e.sha = None;
+        }
+    }
+    m.dirs.retain(|rel, _| inside(rel));
+    m.meta.made.retain(|rel| inside(rel));
+    m
 }
 
-/// Write the manifest's parts to `path`, by a temporary name and a rename.
+/// A path from the project's folder that stays in it: relative, without `..`.
+fn inside(rel: &str) -> bool {
+    !rel.is_empty()
+        && Path::new(rel)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// A sha256 in hex, as the pool names its files.
+fn is_hash(h: &str) -> bool {
+    h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Write the manifest's parts to `path`, by a temporary name and a rename. The temporary
+/// file is always a new one: whatever is at its name (a link a command put there) is
+/// removed, never written through.
 pub fn save(
     path: &Path,
     files: &BTreeMap<String, Entry>,
@@ -135,7 +161,13 @@ pub fn save(
         std::fs::create_dir_all(dir)?;
     }
     let part = path.with_extension("json.part");
-    std::fs::write(&part, bytes)?;
+    let _ = std::fs::remove_file(&part);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)?;
+    f.write_all(&bytes)?;
+    drop(f);
     std::fs::rename(&part, path)
 }
 
@@ -153,7 +185,7 @@ mod tests {
                 size: 3,
                 mtime: 5,
                 mode: Some(0o644),
-                sha: Some("ab".into()),
+                sha: Some("ab".repeat(32)),
                 ..Entry::default()
             },
         );
@@ -165,6 +197,51 @@ mod tests {
         assert_eq!(load(&p), m);
         std::fs::write(&p, "{not json").unwrap();
         assert_eq!(load(&p), Manifest::default());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A manifest a command wrote: paths out of the project and hashes that are not one
+    /// are not acted on.
+    #[test]
+    fn what_leaves_the_project_is_dropped_on_load() {
+        let d = crate::tools::testutil::tempdir("manifest-out");
+        let p = d.join("manifest.json");
+        let sha = "cd".repeat(32);
+        let json = serde_json::json!({
+            "files": {
+                "src/a.rs": {"size": 1, "mtime": 1, "sha": sha},
+                "../outside.txt": {"size": 1, "mtime": 1, "sha": sha},
+                "/etc/hosts": {"size": 1, "mtime": 1},
+                "src/b.rs": {"size": 1, "mtime": 1, "sha": "../../../etc/passwd"},
+            },
+            "dirs": {"src": null, "../up": "b1", "/tmp": "b1"},
+            "meta": {"made": ["src/new", "../../away", "/var"]},
+        });
+        std::fs::write(&p, json.to_string()).unwrap();
+        let m = load(&p);
+        assert_eq!(m.files.keys().collect::<Vec<_>>(), ["src/a.rs", "src/b.rs"]);
+        assert_eq!(m.files["src/a.rs"].sha.as_deref(), Some(sha.as_str()));
+        assert_eq!(m.files["src/b.rs"].sha, None, "not a hash: not kept");
+        assert_eq!(m.dirs.keys().collect::<Vec<_>>(), ["src"]);
+        assert_eq!(m.meta.made.iter().collect::<Vec<_>>(), ["src/new"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The temporary file is a new one: a link put at its name is not written through.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_temporary_name_is_not_followed() {
+        let d = crate::tools::testutil::tempdir("manifest-link");
+        let outside = d.join("outside.txt");
+        std::fs::write(&outside, "SECRET").unwrap();
+        let p = d.join("s/manifest.json");
+        std::fs::create_dir_all(d.join("s")).unwrap();
+        std::os::unix::fs::symlink(&outside, d.join("s/manifest.json.part")).unwrap();
+        let m = Manifest::default();
+        save(&p, &m.files, &m.dirs, &m.meta).unwrap();
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "SECRET");
+        assert_eq!(load(&p), m);
+        assert!(std::fs::symlink_metadata(&p).unwrap().file_type().is_file());
         let _ = std::fs::remove_dir_all(&d);
     }
 }
