@@ -3,6 +3,7 @@
 //! Stage one is this analytic plan; stage two (in [`crate::server`]) reads the server's own
 //! memory projection from its log and aborts before the weights load if it will not fit.
 
+use crate::hw::Hardware;
 use crate::shape::{KvType, ModelShape};
 use crate::{MIB, binary::BinaryProbe};
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,12 @@ const CTX_LADDER: &[u32] = &[
     262_144, 196_608, 131_072, 98_304, 65_536, 49_152, 32_768, 24_576, 16_384, 12_288, 8_192, 4_096,
 ];
 const UBATCH_LADDER: &[u32] = &[512, 256, 128, 64, 32, 16];
+
+/// Above this share of the budget a plan is [`Verdict::Tight`].
+const TIGHT: f64 = 0.95;
+
+/// The most sub-agents one local server runs beside its conversation ([`local_parallel`]).
+pub const AGENTS_MAX: u32 = 24;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FitPrefs {
@@ -227,7 +234,7 @@ pub fn plan_with(
             for &ub in ubatches {
                 let mut p = make(n_ctx, kv, ub, Verdict::Fits);
                 if p.est.gpu_mib <= budget as f64 {
-                    if p.est.gpu_mib > budget as f64 * 0.95 {
+                    if p.est.gpu_mib > budget as f64 * TIGHT {
                         p.verdict = Verdict::Tight;
                     }
                     if n_ctx < target {
@@ -263,6 +270,83 @@ pub fn plan_with(
     p
 }
 
+/// The memory LOW plans a local model with on `hw`: the largest GPU's free memory, or the
+/// free RAM when there is no GPU (what [`plan_with`] gets as `gpu_free_mib`).
+pub fn free_mib(hw: &Hardware) -> u64 {
+    hw.gpu_free_mib().unwrap_or(hw.ram_available / MIB)
+}
+
+/// What `plan`'s model takes with `slots` server slots (`-np`) of `plan.n_ctx` each.
+/// llama-server splits its context (`-c`) evenly between its slots, so every slot keeping
+/// `plan.n_ctx` means a context of `slots * n_ctx`: the KV cache grows with every slot, and
+/// so do the sliding-window cache, the recurrent state and the context checkpoints, which
+/// are kept per slot. The weights, the projector and the compute buffer are shared. One
+/// slot is the plan's own estimate.
+pub fn estimate_slots(shape: &ModelShape, plan: &FitPlan, slots: u32) -> MemEstimate {
+    let one = &plan.est;
+    if slots <= 1 {
+        return one.clone();
+    }
+    let n = f64::from(slots);
+    let kv = one.kv_mib * n;
+    let swa = mib(shape.swa_bytes(plan.ctk, plan.ctv, plan.n_ubatch, slots, plan.n_ctx));
+    let recurrent = one.recurrent_mib * n;
+    let checkpoints = f64::from(plan.ctx_checkpoints.unwrap_or(0));
+    MemEstimate {
+        kv_mib: kv,
+        swa_mib: swa,
+        recurrent_mib: recurrent,
+        gpu_mib: one.weights_mib + kv + swa + recurrent + one.compute_mib + one.projector_mib,
+        host_mib: one.host_mib + checkpoints * (recurrent - one.recurrent_mib + swa - one.swa_mib),
+        ..one.clone()
+    }
+}
+
+/// How many sub-agents LOW's own llama-server can run beside the conversation on `hw`, each
+/// in a server slot of its own with the conversation's window: the most `k` for which
+/// `k + 1` slots of `one.n_ctx` (with `one`'s KV cache type) fit in `one`'s budget (the free
+/// GPU memory, or free RAM without a GPU, less the headroom) without going into the
+/// [`Verdict::Tight`] band, at most half the CPU threads (at least one) and at most
+/// [`AGENTS_MAX`]. `one` is the one-slot plan for the model; 0 when it is not
+/// [`Verdict::Fits`] or no second slot fits.
+pub fn local_parallel(hw: &Hardware, shape: &ModelShape, one: &FitPlan) -> u32 {
+    if one.verdict != Verdict::Fits {
+        return 0;
+    }
+    let threads = u32::try_from(hw.cpu_threads / 2).unwrap_or(u32::MAX).max(1);
+    let room = one.budget_mib as f64 * TIGHT;
+    let mut agents = 0;
+    for k in 1..=threads.min(AGENTS_MAX) {
+        if estimate_slots(shape, one, k + 1).gpu_mib > room {
+            break;
+        }
+        agents = k;
+    }
+    agents
+}
+
+impl FitPlan {
+    /// This plan with `slots` server slots of its `n_ctx` each ([`estimate_slots`]), and a
+    /// note that says so; the context and the KV cache type stay the one-slot plan's.
+    pub fn with_slots(&self, shape: &ModelShape, slots: u32) -> FitPlan {
+        let mut p = self.clone();
+        if slots <= 1 {
+            return p;
+        }
+        p.est = estimate_slots(shape, self, slots);
+        if p.est.gpu_mib > p.budget_mib as f64 * TIGHT {
+            p.verdict = Verdict::Tight;
+        }
+        p.notes.push(format!(
+            "{} slots of {} ctx: the conversation and {} sub-agents at once",
+            slots,
+            self.n_ctx,
+            slots - 1
+        ));
+        p
+    }
+}
+
 impl FitPlan {
     /// llama-server arguments (without host, port and API key, which the manager adds).
     pub fn server_args(&self, model: &Path, probe: Option<&BinaryProbe>) -> Vec<String> {
@@ -278,6 +362,20 @@ impl FitPlan {
         mmproj: Option<&Path>,
         probe: Option<&BinaryProbe>,
     ) -> Vec<String> {
+        self.server_args_slots(model, mmproj, probe, 1)
+    }
+
+    /// [`FitPlan::server_args_with`] for a server of `slots` slots (`-np`), each with the
+    /// plan's `n_ctx`: the context (`-c`) is `slots * n_ctx`, as llama-server divides it
+    /// between them. One slot gives the same arguments as [`FitPlan::server_args_with`].
+    pub fn server_args_slots(
+        &self,
+        model: &Path,
+        mmproj: Option<&Path>,
+        probe: Option<&BinaryProbe>,
+        slots: u32,
+    ) -> Vec<String> {
+        let slots = slots.max(1);
         let has = |f: &str| probe.map(|p| p.supports(f)).unwrap_or(true);
         let mut a: Vec<String> = vec!["-m".into(), model.display().to_string()];
         if let Some(p) = mmproj {
@@ -285,11 +383,11 @@ impl FitPlan {
         }
         a.extend([
             "-c".into(),
-            self.n_ctx.to_string(),
+            (u64::from(self.n_ctx) * u64::from(slots)).to_string(),
             "-ngl".into(),
             "99".into(),
             "-np".into(),
-            "1".into(),
+            slots.to_string(),
             "--jinja".into(),
         ]);
         if self.ctk != KvType::F16 || self.ctv != KvType::F16 {
@@ -487,5 +585,197 @@ mod tests {
                 .server_args(Path::new("/m.gguf"), None)
                 .contains(&MMPROJ.to_string())
         );
+    }
+
+    /// A dense model of `layers` full-attention layers with `kv_heads` KV heads of 128, a
+    /// 128K trained window and `weights_gib` of weights (the 8B and 3B shapes of common
+    /// Q4_K_M files).
+    fn dense(layers: u32, kv_heads: u32, weights_gib: f64) -> ModelShape {
+        let weights = (weights_gib * crate::GIB as f64) as u64;
+        let mut s = ModelShape {
+            arch: "llama".into(),
+            name: None,
+            n_layer: layers,
+            n_ctx_train: 131_072,
+            n_embd: 4096,
+            n_head: 32,
+            n_head_kv: vec![kv_heads; layers as usize],
+            key_len: 128,
+            val_len: 128,
+            key_len_swa: 128,
+            val_len_swa: 128,
+            layers: vec![crate::shape::LayerKind::Full; layers as usize],
+            passes: vec![1; layers as usize],
+            swa_window: None,
+            recurrent_state_bytes: 0,
+            expert_count: None,
+            expert_used: None,
+            weights_bytes: weights,
+            gpu_weights_bytes: weights - 300 * MIB,
+            file_size: weights,
+            template: Default::default(),
+        };
+        s.template.present = true;
+        s
+    }
+
+    fn machine(threads: usize, ram_gib: u64, gpu_free_mib: Option<(u64, bool)>) -> Hardware {
+        Hardware {
+            os: "test".into(),
+            os_version: String::new(),
+            arch: "aarch64".into(),
+            cpu: String::new(),
+            cpu_threads: threads,
+            ram_total: ram_gib * crate::GIB,
+            ram_available: ram_gib * crate::GIB * 3 / 4,
+            swap_total: 0,
+            swap_used: 0,
+            apple_silicon: false,
+            gpus: gpu_free_mib
+                .map(|(free, unified)| crate::hw::Gpu {
+                    id: if unified { "MTL0" } else { "CUDA0" }.into(),
+                    name: "GPU".into(),
+                    backend: if unified {
+                        crate::hw::Backend::Metal
+                    } else {
+                        crate::hw::Backend::Cuda
+                    },
+                    total_mib: free,
+                    free_mib: free,
+                    unified,
+                })
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// An Apple Silicon Mac of `ram_gib` with `threads` threads: Metal offers three
+    /// quarters of the memory.
+    fn mac(ram_gib: u64, threads: usize) -> Hardware {
+        machine(threads, ram_gib, Some((ram_gib * 1024 * 3 / 4, true)))
+    }
+
+    fn agents_on(hw: &Hardware, shape: &ModelShape, ctx: Option<u32>) -> (u32, FitPlan) {
+        let prefs = FitPrefs {
+            want_ctx: ctx,
+            ..Default::default()
+        };
+        let one = plan(shape, free_mib(hw), &prefs);
+        (local_parallel(hw, shape, &one), one)
+    }
+
+    #[test]
+    fn sub_agents_on_this_computer_follow_memory_cores_and_the_model() {
+        let eight_b = dense(32, 8, 4.6);
+        let three_b = dense(36, 2, 1.8);
+        // (machine, sub-agents beside the conversation with the 8B at its default 64K and
+        // at 32K, then the 3B the same).
+        let table = [
+            ("8 GB Mac", mac(8, 8), [0, 0, 0, 1]),
+            ("16 GB Mac", mac(16, 10), [0, 0, 2, 5]),
+            ("36 GB Mac", mac(36, 12), [1, 3, 6, 6]),
+            ("128 GB Mac", mac(128, 16), [8, 8, 8, 8]),
+            (
+                "24 GB GPU",
+                machine(32, 64, Some((23_500, false))),
+                [1, 3, 7, 15],
+            ),
+            ("CPU only", machine(16, 64, None), [3, 8, 8, 8]),
+        ];
+        for (name, hw, want) in &table {
+            let mut got = [0; 4];
+            for (i, (shape, ctx)) in [
+                (&eight_b, None),
+                (&eight_b, Some(32_768)),
+                (&three_b, None),
+                (&three_b, Some(32_768)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (n, one) = agents_on(hw, shape, ctx);
+                got[i] = n;
+                if n > 0 {
+                    // Every slot keeps the one-slot plan's window and KV type, and the
+                    // whole server stays out of the tight band.
+                    let all = one.with_slots(shape, n + 1);
+                    assert_eq!((all.n_ctx, all.ctk), (one.n_ctx, one.ctk), "{name}");
+                    assert_eq!(all.verdict, Verdict::Fits, "{name}");
+                    assert!(all.est.gpu_mib <= all.budget_mib as f64 * TIGHT, "{name}");
+                    // One more would not fit, unless the cores or 24 held it.
+                    let cap = (hw.cpu_threads as u32 / 2).clamp(1, AGENTS_MAX);
+                    if n < cap {
+                        let more = estimate_slots(shape, &one, n + 2);
+                        assert!(more.gpu_mib > one.budget_mib as f64 * TIGHT, "{name}");
+                    }
+                }
+            }
+            assert_eq!(&got, want, "{name}");
+        }
+    }
+
+    #[test]
+    fn at_most_twenty_four_and_none_when_the_one_slot_plan_is_tight() {
+        let three_b = dense(36, 2, 1.8);
+        let big = machine(96, 512, Some((400_000, true)));
+        assert_eq!(agents_on(&big, &three_b, Some(32_768)).0, AGENTS_MAX);
+        let few_cores = machine(2, 512, Some((400_000, true)));
+        assert_eq!(agents_on(&few_cores, &three_b, Some(32_768)).0, 1);
+        // A conversation that only just fits leaves no room for a sub-agent's slot.
+        let mut one = agents_on(&big, &three_b, Some(32_768)).1;
+        one.verdict = Verdict::Tight;
+        assert_eq!(local_parallel(&big, &three_b, &one), 0);
+    }
+
+    #[test]
+    fn slots_multiply_the_context_and_what_each_slot_keeps() {
+        let shape = bonsai();
+        let one = plan(&shape, 64_000, &FitPrefs::default());
+        assert_eq!(estimate_slots(&shape, &one, 1), one.est);
+        let three = estimate_slots(&shape, &one, 3);
+        assert!((three.kv_mib - 3.0 * one.est.kv_mib).abs() < 1e-6);
+        assert!((three.recurrent_mib - 3.0 * one.est.recurrent_mib).abs() < 1e-6);
+        assert_eq!(three.weights_mib, one.est.weights_mib);
+        assert_eq!(three.compute_mib, one.est.compute_mib);
+        let more = three.gpu_mib - one.est.gpu_mib;
+        let want = 2.0 * (one.est.kv_mib + one.est.recurrent_mib);
+        assert!((more - want).abs() < 1e-6, "{more} vs {want}");
+        assert!(
+            three.host_mib > one.est.host_mib,
+            "checkpoints are kept per slot"
+        );
+        let with = one.with_slots(&shape, 3);
+        assert_eq!(with.n_ctx, one.n_ctx);
+        assert!(
+            with.notes.iter().any(|n| n.contains("3 slots")),
+            "{:?}",
+            with.notes
+        );
+    }
+
+    #[test]
+    fn one_slot_launches_exactly_as_before_and_more_split_a_larger_context() {
+        let p = plan(&bonsai(), 12_123, &FitPrefs::default());
+        let m = Path::new("/m.gguf");
+        let before = p.server_args(m, None);
+        assert_eq!(p.server_args_slots(m, None, None, 1), before);
+        assert_eq!(p.server_args_slots(m, None, None, 0), before);
+        let at = |args: &[String], flag: &str| {
+            let i = args.iter().position(|a| a == flag).unwrap();
+            args[i + 1].clone()
+        };
+        assert_eq!(at(&before, "-np"), "1");
+        assert_eq!(at(&before, "-c"), "65536");
+        let four = p.server_args_slots(m, None, None, 4);
+        assert_eq!(at(&four, "-np"), "4");
+        assert_eq!(at(&four, "-c"), (65_536 * 4).to_string());
+        // Nothing else changes.
+        let strip = |a: &[String]| {
+            a.iter()
+                .filter(|x| !["4", "1", "65536", "262144"].contains(&x.as_str()))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(strip(&four), strip(&before));
     }
 }
