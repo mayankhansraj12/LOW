@@ -107,7 +107,7 @@ struct TranscriptMarkdownTests {
         #expect(colours["str"] == look.color(.tool))
         #expect(colours["number"] == look.color(.user))
         #expect(colours["\"007\""] == look.color(.success))
-        #expect(colours["7"] == look.color(.warning))
+        #expect(colours["7"] == look.color(.tool))
         #expect(colours[")?;"] == look.color(.textMuted))
         #expect(colours[" (rest, n): (&"] == look.color(.code))
         #expect(
