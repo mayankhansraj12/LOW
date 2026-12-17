@@ -16,7 +16,9 @@ A sandboxed command can write only to:
 - the folders in config.toml's `[permissions] add_dirs`.
 
 Inside those folders it still cannot write `.low/`, `.git/hooks`, `.git/config`, the
-session's `snapshots/` and `agents/`, or the files LOW reads back outside the sandbox:
+session's `snapshots/` and `agents/`, its `spill/` (where LOW writes long outputs and the
+background commands' logs, so a link put there could send LOW's writes elsewhere), or the
+files LOW reads back outside the sandbox:
 the session's `procs.json` (the background commands LOW stops when the session opens
 again) and `manifest.json` (the checkpoints), with the names each is written under first.
 On macOS it cannot rename the folders that hold these either (`.git`, the project, the

@@ -234,11 +234,32 @@ async fn the_session_s_control_files_cannot_be_written() {
         &f,
         &format!(
             "mkdir -p '{0}' && echo kept > '{0}/x.txt' && echo wrote",
-            f.session.join("spill").display()
+            f.session.join("notes").display()
         ),
     )
     .await;
     assert!(out.contains("wrote"), "{out}");
+    // Nor its spill folder, where LOW writes long outputs and logs outside the sandbox: a
+    // link there would have LOW write through it.
+    let target = f.home.join("planted");
+    let spill = f.session.join("spill");
+    let (code, out) = run(
+        &f,
+        &format!(
+            "mkdir -p '{0}'; ln -s '{1}' '{0}/0001-bash.txt'; echo x > '{0}/b1.txt';              mkdir '{0}/sub'; mv '{0}' '{0}-moved'; rm -rf '{0}';              ln -s '{2}' '{0}'",
+            spill.display(),
+            target.display(),
+            f.home.display()
+        ),
+    )
+    .await;
+    assert!(spill.is_dir() && !spill.is_symlink(), "{code:?} {out}");
+    assert_eq!(
+        std::fs::read_dir(&spill).unwrap().count(),
+        0,
+        "{code:?} {out}"
+    );
+    assert!(out.contains("Operation not permitted"), "{out}");
     for name in sandbox::CONTROL_FILES {
         let p = f.session.join(name);
         let before = std::fs::read(&p).ok();

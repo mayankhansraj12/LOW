@@ -60,6 +60,9 @@ pub fn session_policy(
     }
     read_only.push(session.join("snapshots"));
     read_only.push(session.join("agents"));
+    // LOW writes long outputs and the background commands' logs here, outside the
+    // sandbox: a link a command put in it would have LOW write through it.
+    read_only.push(session.join("spill"));
     read_only.extend(CONTROL_FILES.iter().map(|f| session.join(f)));
     let deny_read = std::env::home_dir()
         .map(|home| {
@@ -1047,7 +1050,8 @@ fn open(
         return Session::Unavailable(candidates().none);
     };
     // LOW makes the session folder itself; it is a root, so it must exist to be named.
-    let _ = std::fs::create_dir_all(session_dir);
+    // Its `spill/` too, which bubblewrap can hold read-only only once it exists.
+    let _ = std::fs::create_dir_all(session_dir.join("spill"));
     let input = CheckInput {
         paths: paths.clone(),
         net: cfg.sandbox.net(),
@@ -1663,7 +1667,9 @@ mod tests {
         for ro in [".low", ".git/hooks", ".git/config"] {
             assert!(p.read_only.contains(&project.join(ro)), "{ro}");
         }
-        assert!(p.read_only.contains(&canonical(&session).join("snapshots")));
+        for ro in ["snapshots", "agents", "spill", "procs.json"] {
+            assert!(p.read_only.contains(&canonical(&session).join(ro)), "{ro}");
+        }
         if let Some(h) = std::env::home_dir() {
             assert!(p.deny_read.contains(&canonical(&h.join(".ssh"))));
         }
