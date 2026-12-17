@@ -183,6 +183,21 @@ pub const OUTSIDE_SANDBOX_RISK: &str =
 /// The line under an approval's header when a risk is asked every time.
 pub const ASKED_EVERY_TIME: &str = "Asked every time";
 
+/// The line under an approval's header when a risk, a read outside the workspace or
+/// leaving the sandbox can be allowed for the session but never saved for the project.
+pub const SESSION_AT_MOST: &str = "For this session at most";
+
+/// The tool name of a session grant that lets commands of a pattern leave the sandbox:
+/// `bash-outside(npm install*)`. Only "this pattern" on an approval that leaves the
+/// sandbox grants one, never a config file, and an ordinary `bash(…)` rule never lets a
+/// command leave.
+pub const OUTSIDE_RULE: &str = "bash-outside";
+
+/// The tool name of a session grant for one exact command line, its risks included
+/// (`bash-exact(rm -rf build/*)`): what "this pattern" grants on a risk that can be
+/// undone. Matched as written, with no wildcards.
+pub const EXACT_RULE: &str = "bash-exact";
+
 /// What auto mode rests on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AutoBasis {
@@ -296,12 +311,18 @@ impl Verdict {
         }
     }
 
-    /// A risk: asked every time, whatever was granted.
-    fn risky(risk: Vec<String>) -> Verdict {
-        let why = format!("{ASKED_EVERY_TIME}: {}", risk.join("; "));
+    /// A risk that `rules` can allow for the session (none: asked every time). Never
+    /// the tool, never the project.
+    fn risky_or_session(risk: Vec<String>, rules: Vec<String>) -> Verdict {
+        let lead = if rules.is_empty() {
+            ASKED_EVERY_TIME
+        } else {
+            SESSION_AT_MOST
+        };
+        let why = format!("{lead}: {}", risk.join("; "));
         Verdict::Ask {
             risk,
-            rules: Vec::new(),
+            rules,
             tool_scope: false,
             why: Some(why),
         }
@@ -309,11 +330,16 @@ impl Verdict {
 }
 
 /// The choices an approval offers ([`low_types::ApprovalRequest::scopes`]): an ask with a
-/// `why` is asked every time (once only); a rule adds "this pattern" and "for this
-/// project"; "every call of the tool" is offered on ordinary asks (decision D7).
+/// `why` offers once, and "this pattern" for the session when it has rules (a risk that
+/// can be undone, a read outside the workspace, leaving the sandbox); an ordinary ask adds
+/// "for this project" to a rule, and "every call of the tool" (decision D7).
 pub fn scopes_offered(rules: &[String], tool_scope: bool, why: Option<&str>) -> Vec<ApprovalScope> {
     if why.is_some() {
-        return vec![ApprovalScope::Once];
+        return if rules.is_empty() {
+            vec![ApprovalScope::Once]
+        } else {
+            vec![ApprovalScope::Once, ApprovalScope::Rule]
+        };
     }
     let mut s = vec![ApprovalScope::Once];
     if !rules.is_empty() {
@@ -437,6 +463,54 @@ fn is_env_file(p: &Path) -> bool {
 
 const ENV_RISK: &str = "reads an .env file (may contain secrets)";
 
+/// Risks "this pattern" never allows for the session, even for the same command line:
+/// what runs as administrator, what LOW cannot see (an encoded or downloaded script, a
+/// program named at run time), credential stores and the system's settings. What cannot
+/// be undone is never allowed either ([`Classification::irreversible`]).
+fn once_only(risk: &str) -> bool {
+    const ONCE: &[&str] = &[
+        cmd::ADMIN,
+        cmd::CANNOT_TELL,
+        cmd::OUT_OF_SIGHT,
+        cmd::ENCODED,
+        cmd::WEB_SCRIPT,
+        cmd::PASSWORDS,
+        cmd::REGISTRY,
+        cmd::SETTINGS,
+        cmd::TASKS,
+        pwsh::IEX,
+        "pipes a download into a shell",
+        // What LOW could not read could be anything.
+        UNPARSEABLE,
+        TOO_DEEP,
+    ];
+    let store = low_view::words::RISK_CREDENTIAL_STORE
+        .split('{')
+        .next()
+        .unwrap_or_default();
+    ONCE.contains(&risk) || risk.starts_with(store)
+}
+
+/// What an exact-command grant ([`EXACT_RULE`]) is matched against: the command line,
+/// after `cd '<cwd>' &&` when the call names its own folder.
+fn exact_key(input: &Value) -> String {
+    let cmd = input
+        .get("command")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    match input.get("cwd").and_then(Value::as_str) {
+        Some(d) => format!("cd '{}' && {cmd}", d.replace('\'', "'\\''")),
+        None => cmd.to_string(),
+    }
+}
+
+/// A glob pattern can name this path as it is: none of its characters is special.
+fn plain_path(p: &Path) -> Option<&str> {
+    p.to_str()
+        .filter(|s| !s.contains(['*', '?', '[', ']', '{', '}', '(', ')']))
+}
+
 pub struct Permissions {
     pub mode: PermissionMode,
     /// What auto mode rests on; [`AutoBasis::None`] when it is not offered.
@@ -502,6 +576,100 @@ impl Permissions {
     /// The rules granted for this session ("allow for the session"), oldest first.
     pub fn session_rules(&self) -> &[Rule] {
         &self.session
+    }
+
+    /// The session's grants of `tool` ([`OUTSIDE_RULE`], [`EXACT_RULE`]).
+    fn granted(&self, tool: &str) -> impl Iterator<Item = &Rule> {
+        self.session.iter().filter(move |r| r.tool == tool)
+    }
+
+    /// The command line was allowed for the session as it is ([`EXACT_RULE`]).
+    fn exact_granted(&self, input: &Value) -> bool {
+        let key = exact_key(input);
+        self.granted(EXACT_RULE)
+            .any(|r| r.pattern.as_deref() == Some(key.as_str()))
+    }
+
+    /// A part of a command matches one of the session's [`OUTSIDE_RULE`] grants.
+    fn leaves_by_grant(&self, s: &Segment, fold: bool) -> bool {
+        let hits = |t: &str| {
+            self.granted(OUTSIDE_RULE)
+                .any(|r| r.matches_in(OUTSIDE_RULE, &Subject::Command(t), fold))
+        };
+        hits(&s.text) || (fold && hits(&s.norm)) || s.unwrapped.as_deref().is_some_and(hits)
+    }
+
+    /// What "this pattern" grants on a command that leaves the sandbox: one
+    /// [`OUTSIDE_RULE`] per part that runs a program and is not granted yet, and
+    /// [`EXACT_RULE`] for the line when it has risks. Empty (once only) when a part has no
+    /// pattern, or a risk is one no grant allows.
+    fn outside_rules(&self, c: &Classification, input: &Value, fold: bool) -> Vec<String> {
+        if !c.irreversible.is_empty() || c.risks.iter().any(|r| once_only(r)) {
+            return Vec::new();
+        }
+        let mut out: Vec<String> = Vec::new();
+        for s in c.segments.iter().filter(|s| !s.neutral) {
+            if self.leaves_by_grant(s, fold) {
+                continue;
+            }
+            let pattern = match &s.rule {
+                Some(r) => Some(r.clone()),
+                None => rule_for(s.unwrapped.as_deref().unwrap_or(&s.text), false),
+            };
+            let Some(inner) = pattern
+                .as_deref()
+                .and_then(|r| r.strip_prefix("bash("))
+                .and_then(|r| r.strip_suffix(')'))
+            else {
+                return Vec::new();
+            };
+            let rule = format!("{OUTSIDE_RULE}({inner})");
+            if !out.contains(&rule) {
+                out.push(rule);
+            }
+        }
+        if !c.risks.is_empty() {
+            out.push(format!("{EXACT_RULE}({})", exact_key(input)));
+        }
+        out
+    }
+
+    /// What "this pattern" grants on a read the path guard asks about: with `folder`,
+    /// the folder of its one path (`read(/srv/data/**)`), or the path itself where the
+    /// folder is the disk's root or holds the home folder; else the path itself. Empty
+    /// when the call reads more than one path, a path has a glob's special characters, or
+    /// on Windows (rules there are matched with `/`).
+    fn read_rules(name: &str, paths: &[PathBuf], folder: bool) -> Vec<String> {
+        let [p] = paths else {
+            return Vec::new();
+        };
+        let Some(file) = plain_path(p).filter(|_| !cfg!(windows)) else {
+            return Vec::new();
+        };
+        if !folder {
+            return vec![format!("{name}({file})")];
+        }
+        let dir = if p.is_dir() {
+            p.as_path()
+        } else {
+            match p.parent() {
+                Some(d) => d,
+                None => return vec![format!("{name}({file})")],
+            }
+        };
+        let home = std::env::home_dir().map(|h| canonical(&h));
+        let broad = is_root(dir) || home.is_some_and(|h| inside(&h, dir));
+        match plain_path(dir) {
+            Some(d) if !broad => {
+                let mut out = Vec::new();
+                if dir == p.as_path() {
+                    out.push(format!("{name}({d})"));
+                }
+                out.push(format!("{name}({}/**)", d.trim_end_matches('/')));
+                out
+            }
+            _ => vec![format!("{name}({file})")],
+        }
     }
 
     /// Auto mode under `--dangerously-auto`: v0.1's, `fetch` and MCP tools included.
@@ -590,20 +758,42 @@ impl Permissions {
                 reason: format!("blocked by the rule `{}`", r.to_string_form()),
             };
         }
-        // Leaving the sandbox is asked every time, whatever the allow rules, except in
-        // Allow everything (the user's own, confirmed choice): there the command is judged
-        // as any other. `[sandbox] always_ask_to_leave` asks in every mode.
-        if kind == ToolKind::Execute
+        // Leaving the sandbox is asked whatever the allow rules, except in Allow
+        // everything (the user's own, confirmed choice), where the command is judged as
+        // any other. "This pattern" lets the same pattern leave for the rest of the
+        // session ([`OUTSIDE_RULE`]); in Plan mode, for what cannot be undone and with
+        // `[sandbox] always_ask_to_leave` (which asks in every mode) it is asked every time.
+        let leaving = kind == ToolKind::Execute
             && self.sandboxed
-            && input.get("outside_sandbox").and_then(Value::as_bool) == Some(true)
-            && (!all || self.always_ask_to_leave)
-        {
-            return Verdict::Ask {
-                risk: vec![OUTSIDE_SANDBOX_RISK.into()],
-                rules: Vec::new(),
-                tool_scope: false,
-                why: Some(format!("{ASKED_EVERY_TIME}: runs outside the sandbox")),
-            };
+            && input.get("outside_sandbox").and_then(Value::as_bool) == Some(true);
+        if leaving && (!all || self.always_ask_to_leave) {
+            let c = class.as_ref().expect("a command is classified");
+            let strict = self.always_ask_to_leave || mode == PermissionMode::Plan;
+            let granted = !strict
+                && c.irreversible.is_empty()
+                && c.segments
+                    .iter()
+                    .all(|s| s.neutral || self.leaves_by_grant(s, fold));
+            if !granted {
+                let rules = if strict {
+                    Vec::new()
+                } else {
+                    self.outside_rules(c, input, fold)
+                };
+                let lead = if rules.is_empty() {
+                    ASKED_EVERY_TIME
+                } else {
+                    SESSION_AT_MOST
+                };
+                let mut risk = vec![OUTSIDE_SANDBOX_RISK.to_string()];
+                risk.extend(c.risks.iter().cloned());
+                return Verdict::Ask {
+                    risk,
+                    rules,
+                    tool_scope: false,
+                    why: Some(format!("{lead}: runs outside the sandbox")),
+                };
+            }
         }
         // The user's own tripwires ask every time, in every mode (decision D6a).
         if let Some(r) = self.ask.iter().find(|r| hits(r)) {
@@ -620,9 +810,14 @@ impl Permissions {
 
         match kind {
             ToolKind::Meta => Verdict::Allow,
+            // "This pattern" allows the same `.env` file, or the folder read outside the
+            // workspace, for the session.
             ToolKind::ReadOnly => {
                 if paths.iter().any(|p| is_env_file(p)) && !self.names_env(name, &subject) && !all {
-                    return Verdict::risky(vec![ENV_RISK.into()]);
+                    return Verdict::risky_or_session(
+                        vec![ENV_RISK.into()],
+                        Self::read_rules(name, &paths, false),
+                    );
                 }
                 let outside: Vec<&PathBuf> = paths
                     .iter()
@@ -633,10 +828,13 @@ impl Permissions {
                 if outside.is_empty() || self.allowed_by_rules(name, &subject) || auto_like {
                     Verdict::Allow
                 } else {
-                    Verdict::risky(vec![format!(
-                        "reads outside the workspace: {}",
-                        outside[0].display()
-                    )])
+                    Verdict::risky_or_session(
+                        vec![format!(
+                            "reads outside the workspace: {}",
+                            outside[0].display()
+                        )],
+                        Self::read_rules(name, &paths, true),
+                    )
                 }
             }
             ToolKind::Edit => {
@@ -676,6 +874,14 @@ impl Permissions {
             }
             ToolKind::Execute => {
                 let c = class.unwrap_or_default();
+                // The same command line, allowed for the session with its risks.
+                if mode != PermissionMode::Plan
+                    && c.irreversible.is_empty()
+                    && !c.risks.iter().any(|r| once_only(r))
+                    && self.exact_granted(input)
+                {
+                    return Verdict::Allow;
+                }
                 if !c.risks.is_empty() {
                     if mode == PermissionMode::Plan {
                         return Verdict::Deny {
@@ -686,7 +892,15 @@ impl Permissions {
                     if all && c.irreversible.is_empty() {
                         return Verdict::Allow;
                     }
-                    return Verdict::risky(c.risks);
+                    // A risk that can be undone: "this pattern" allows this exact line for
+                    // the session.
+                    let rules =
+                        if c.irreversible.is_empty() && !c.risks.iter().any(|r| once_only(r)) {
+                            vec![format!("{EXACT_RULE}({})", exact_key(input))]
+                        } else {
+                            Vec::new()
+                        };
+                    return Verdict::risky_or_session(c.risks, rules);
                 }
                 if mode == PermissionMode::Plan {
                     return if c.read_only {
@@ -703,11 +917,13 @@ impl Permissions {
                         .chain(self.session.iter())
                         .any(|r| r.matches_in(name, &Subject::Command(t), fold))
                 };
+                // A command that leaves the sandbox by a grant runs by that grant.
                 let missing: Vec<&Segment> = c
                     .segments
                     .iter()
                     .filter(|s| {
                         !s.free()
+                            && !(leaving && self.leaves_by_grant(s, fold))
                             && !allowed(&s.text)
                             && !(fold && allowed(&s.norm))
                             && !s.unwrapped.as_deref().is_some_and(allowed)
@@ -2494,8 +2710,13 @@ mod tests {
         );
         assert_eq!(scopes_offered(&[], true, None), [S::Once, S::Tool]);
         assert_eq!(
-            scopes_offered(&rule, false, Some("Asked every time: x")),
+            scopes_offered(&[], false, Some("Asked every time: x")),
             [S::Once]
+        );
+        // A risk, a read outside or leaving the sandbox: the session at most.
+        assert_eq!(
+            scopes_offered(&rule, false, Some("For this session at most: x")),
+            [S::Once, S::Rule]
         );
     }
 
@@ -2697,9 +2918,9 @@ mod tests {
                 p.check(&Bash, &call),
                 Verdict::Ask {
                     risk: vec![OUTSIDE_SANDBOX_RISK.into()],
-                    rules: Vec::new(),
+                    rules: vec!["bash-outside(cargo fetch*)".into()],
                     tool_scope: false,
-                    why: Some("Asked every time: runs outside the sandbox".into()),
+                    why: Some("For this session at most: runs outside the sandbox".into()),
                 },
                 "{mode:?} {auto:?}: before every allow rule"
             );
@@ -2708,6 +2929,16 @@ mod tests {
                 p.check(&Bash, &json!({"command": "cargo fetch"})),
                 Verdict::Allow
             );
+            // Its pattern, granted to leave, leaves for the rest of the session.
+            p.grant_session(Rule::parse("bash-outside(cargo fetch*)").unwrap());
+            assert_eq!(p.check(&Bash, &call), Verdict::Allow, "{mode:?}");
+            // `always_ask_to_leave` asks every time, whatever was granted.
+            p.always_ask_to_leave = true;
+            assert!(matches!(
+                p.check(&Bash, &call),
+                Verdict::Ask { rules, why: Some(w), .. }
+                    if rules.is_empty() && w == "Asked every time: runs outside the sandbox"
+            ));
         }
         // A deny rule still wins.
         let deny = PermissionsConfig {

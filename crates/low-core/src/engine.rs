@@ -6798,6 +6798,20 @@ impl Engine {
                 } else {
                     S::Project
                 };
+                // "For this project" on what can be allowed for the session at most
+                // (a risk, a read outside, leaving the sandbox): the session.
+                if scope == S::Project && !offered(S::Project) && offered(S::Rule) {
+                    let file = crate::config::project::settings_file(&self.cfg.cwd);
+                    let shown = tools::display(&file, &self.cfg.cwd);
+                    self.notice(
+                        Level::Info,
+                        format!(
+                            "`{}` is allowed for this session; it is not saved to {shown}",
+                            req.title
+                        ),
+                    );
+                    return self.grant(&Decision::AllowSession, req, tool_rules);
+                }
                 if !offered(scope) {
                     let file = crate::config::project::settings_file(&self.cfg.cwd);
                     let shown = tools::display(&file, &self.cfg.cwd);
@@ -8618,8 +8632,9 @@ mod tests {
     async fn allowing_for_the_project_without_a_rule_saves_nothing() {
         let dir = tmp("no-rule");
         let outside = tmp("no-rule-outside");
-        std::fs::write(outside.join("far.txt"), "far away\n").unwrap();
-        let far = outside.join("far.txt").display().to_string();
+        // A glob's special characters in its name: no rule can name it.
+        std::fs::write(outside.join("far[1].txt"), "far away\n").unwrap();
+        let far = outside.join("far[1].txt").display().to_string();
         let mock = Arc::new(MockProvider::new([
             MockReply::tool("r1", "read", json!({ "path": far })),
             MockReply::text("done"),
@@ -11563,7 +11578,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sub_agents_risk_answered_for_the_session_is_allowed_once_and_asked_again() {
+    async fn a_sub_agents_risk_answered_for_the_session_holds_for_the_same_command() {
         let dir = tmp("task-risk");
         let parent = Arc::new(MockProvider::new([
             calls(&[
@@ -11605,17 +11620,24 @@ mod tests {
             Some(Decision::AllowSession)
         })
         .await;
-        assert_eq!(asked.len(), 2, "a risk is never granted: {asked:?}");
-        assert_eq!(asked[0].scopes, [low_types::ApprovalScope::Once]);
+        assert_eq!(asked.len(), 1, "the same line is granted: {asked:?}");
+        assert_eq!(
+            asked[0].scopes,
+            [
+                low_types::ApprovalScope::Once,
+                low_types::ApprovalScope::Rule
+            ]
+        );
+        assert_eq!(asked[0].rules, ["bash-exact(cat /etc/hosts)"]);
         assert!(
             asked[0]
                 .why
                 .as_deref()
                 .unwrap()
-                .starts_with("Asked every time")
+                .starts_with("For this session at most")
         );
         assert!(
-            events
+            !events
                 .iter()
                 .any(|e| warning(e).is_some_and(|t| t.contains("was allowed once"))),
             "{events:?}"
