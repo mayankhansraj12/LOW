@@ -512,7 +512,7 @@ async fn the_inspector_stays_live_in_terminal_mode_and_the_cells_catch_up() {
     let script = MockScript::replies([
         MockReply::tool(
             "todo",
-            json!({"todos": [{"text": "Change two", "status": "in_progress"}]}),
+            json!({"todos": [{"text": "Change two", "status": "done"}]}),
         ),
         MockReply::tool("read", json!({"path": "notes.txt"})),
         MockReply::tool(
