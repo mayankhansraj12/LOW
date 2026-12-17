@@ -372,10 +372,11 @@ command could otherwise leave there what another project compiles or runs later.
 **bubblewrap** is preferred whenever it passes the check. It works like this:
 
 - the whole system is mounted read-only;
-- the roots are bound writable, and the protected paths read-only inside them. A mount
-  does not keep the folder above it in place: a command can rename `.git` (or a folder
-  above the project that another writable folder holds) and make a new one with hooks of
-  its own, which macOS refuses;
+- the roots are bound writable, and the protected paths that exist when the session
+  opens read-only inside them (one made later, such as the first `procs.json`, is not).
+  A mount does not keep the folder above it in place: a command can rename `.git` (or a
+  folder above the project that another writable folder holds) and make a new one with
+  hooks of its own, which macOS refuses;
 - secret folders are hidden behind empty tmpfs mounts, and `~/.netrc` behind `/dev/null`;
 - the network is a new, empty namespace unless it is on (in allowlist mode with LOW's
   relay to the proxy inside it);
@@ -410,9 +411,11 @@ On other architectures, Landlock can verify only with the network on.
 Landlock cannot say "allow, then deny beneath", so on this path:
 
 - the read-deny list (`~/.ssh` and the rest) is **not** enforced;
-- `.low/`, `.git/hooks` and `.git/config` inside the project are **not** read-only.
-  Trust still guards `.low/`: a server or hook a command adds there makes LOW ask about
-  the folder again before it runs ([trust.md](trust.md)). `.git/hooks` stays writable;
+- `.low/`, `.git/hooks` and `.git/config` inside the project, and the session's
+  `spill/`, `snapshots/`, `agents/`, `procs.json` and `manifest.json`, are **not**
+  read-only. Trust still guards `.low/`: a server or hook a command adds there makes LOW
+  ask about the folder again before it runs ([trust.md](trust.md)). `.git/hooks` stays
+  writable;
 - `/dev/shm` is shared, like `/tmp`.
 
 For tests and CI, `LOW_SANDBOX_MECHANISM` (`seatbelt`, `bwrap`, `landlock` or `none`)
