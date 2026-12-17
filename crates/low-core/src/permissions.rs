@@ -1440,6 +1440,102 @@ fn rule_for_in(text: &str, inline: bool, win: bool) -> Option<String> {
     })
 }
 
+/// Programs `find -exec` may run on every file it finds without changing any: they only
+/// read and print.
+const EXEC_READS: &[&str] = &[
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "ls",
+    "stat",
+    "file",
+    "wc",
+    "cat",
+    "head",
+    "tail",
+    "echo",
+    "printf",
+    "du",
+    "basename",
+    "dirname",
+    "realpath",
+    "readlink",
+    "md5",
+    "md5sum",
+    "shasum",
+    "sha1sum",
+    "sha256sum",
+    "sha512sum",
+    "test",
+    "[",
+    "cmp",
+    "diff",
+    "strings",
+    "od",
+    "hexdump",
+    "mdls",
+];
+
+/// `find`'s arguments delete or change what it finds: `-delete`, or `-exec`, `-execdir`,
+/// `-ok` or `-okdir` running anything but a program of [`EXEC_READS`].
+fn find_deletes(args: &[&str]) -> bool {
+    args.iter().enumerate().any(|(k, a)| match *a {
+        "-delete" => true,
+        "-exec" | "-execdir" | "-ok" | "-okdir" => args.get(k + 1).is_none_or(|p| {
+            let p = Path::new(p)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(p);
+            !EXEC_READS.contains(&p)
+        }),
+        _ => false,
+    })
+}
+
+/// `diskutil`'s verb only reads: `list`, `info`, `activity`, `listFilesystems`, and the
+/// `list` and `info` of `apfs`, `cs` and `appleRAID`. No verb prints its help.
+fn diskutil_reads(args: &[&str]) -> bool {
+    let words: Vec<String> = args
+        .iter()
+        .filter(|a| !a.eq_ignore_ascii_case("quiet"))
+        .map(|a| a.to_ascii_lowercase())
+        .collect();
+    let reads = |v: &str| {
+        matches!(
+            v,
+            "list" | "info" | "information" | "activity" | "listfilesystems" | "help"
+        )
+    };
+    match words.first().map(String::as_str) {
+        None => true,
+        Some("apfs" | "ap" | "cs" | "corestorage" | "ar" | "appleraid") => words
+            .get(1)
+            .is_some_and(|v| reads(v) || v == "listsnapshots"),
+        Some(v) => reads(v),
+    }
+}
+
+/// `fdisk -l` and `parted -l` (`--list`) list the partitions and change nothing; so do
+/// `--help` and `--version`.
+fn partitions_listed(prog: &str, args: &[&str]) -> bool {
+    if matches!(args, ["--help" | "-h" | "--version" | "-V" | "-v"]) {
+        return true;
+    }
+    let quiet: &[&str] = if prog == "parted" {
+        &["-s", "--script", "-m", "--machine"]
+    } else {
+        &[]
+    };
+    args.iter().any(|a| matches!(*a, "-l" | "--list"))
+        && args.iter().all(|a| {
+            matches!(*a, "-l" | "--list")
+                || quiet.contains(a)
+                // `fdisk -l /dev/sda`: the disk to list.
+                || (prog == "fdisk" && !a.starts_with('-'))
+        })
+}
+
 /// Where a command line runs, as far as the classifier can follow it.
 #[derive(Clone)]
 struct Cx<'a> {
@@ -1961,6 +2057,8 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         p if p == "mkfs" || p.starts_with("mkfs.") => {
             out.irreversible(format!("`{p}` erases a disk"));
         }
+        "diskutil" if diskutil_reads(&args) => {}
+        "fdisk" | "parted" if partitions_listed(prog, &args) => {}
         "diskutil" | "fdisk" | "parted" | "shutdown" | "reboot" | "halt" | "poweroff" => {
             out.irreversible(format!("`{prog}` can damage the system"));
         }
@@ -1972,9 +2070,7 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
             out.risk("force-pushes git history")
         }
         "find"
-            if args
-                .iter()
-                .any(|a| matches!(*a, "-delete" | "-exec" | "-execdir"))
+            if find_deletes(&args)
                 && args
                     .iter()
                     .take_while(|a| !a.starts_with('-'))
@@ -2046,6 +2142,10 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
                 .any(|w| matches!(*w, "-exec" | "-execdir" | "-delete" | "-ok" | "-fprint"))
         } else if prog == "command" {
             true
+        } else if prog == "diskutil" {
+            diskutil_reads(&args)
+        } else if matches!(prog, "fdisk" | "parted") {
+            partitions_listed(prog, &args)
         } else {
             READ_ONLY.contains(&prog)
         };
@@ -2192,6 +2292,66 @@ mod tests {
                 "{:?}",
                 c.risks
             );
+        }
+    }
+
+    /// Only what erases or changes a disk, or deletes what `find` finds at the root or in
+    /// the home folder, cannot be undone: listing disks and searching do not.
+    #[test]
+    fn only_destructive_disk_verbs_and_deleting_finds_cannot_be_undone() {
+        let w = ws();
+        let home = std::env::home_dir().unwrap();
+        let at_home = |cmd: &str| classify_at(cmd, &w, Some(&home));
+        for cmd in [
+            "find . -exec grep -l TODO {} +",
+            "find . -name '*.rs' -print",
+            "find . -type f -execdir wc -l {} ;",
+            "find ~/code -name x -exec /usr/bin/grep -H y {} +",
+        ] {
+            let c = at_home(cmd);
+            assert!(c.irreversible.is_empty(), "{cmd}: {:?}", c.irreversible);
+        }
+        for cmd in [
+            "find . -delete",
+            "find . -name '*.tmp' -exec rm {} +",
+            "find . -exec sh -c 'mv \"$1\" x' _ {} ;",
+            "find . -ok chmod 000 {} ;",
+            "find . -exec",
+        ] {
+            assert!(!at_home(cmd).irreversible.is_empty(), "{cmd}");
+        }
+        for cmd in [
+            "diskutil list",
+            "diskutil info disk0",
+            "diskutil apfs list",
+            "diskutil",
+            "fdisk -l",
+            "parted -l",
+            "parted -s --list",
+        ] {
+            let c = classify(cmd, &w);
+            assert!(c.irreversible.is_empty() && c.read_only, "{cmd}: {c:?}");
+        }
+        // A disk named outside the workspace is still a path outside it.
+        assert!(classify("fdisk -l /dev/sda", &w).irreversible.is_empty());
+        for cmd in [
+            "diskutil eraseDisk APFS Empty disk4",
+            "diskutil eraseVolume APFS x disk4s1",
+            "diskutil zeroDisk disk4",
+            "diskutil secureErase 0 disk4",
+            "diskutil reformat disk4s1",
+            "diskutil partitionDisk disk4 GPT APFS x 100%",
+            "diskutil apfs deleteContainer disk4",
+            "diskutil apfs deleteVolume disk4s1",
+            "diskutil appleRAID delete x",
+            "diskutil someNewVerb disk4",
+            "fdisk /dev/sda",
+            "fdisk -l -w always /dev/sda",
+            "parted /dev/sda mklabel gpt",
+            "parted -l /dev/sda rm 1",
+            "shutdown -h now",
+        ] {
+            assert!(!classify(cmd, &w).irreversible.is_empty(), "{cmd}");
         }
     }
 

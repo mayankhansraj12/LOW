@@ -733,6 +733,8 @@ fn a_working_session() -> Vec<Call<'static>> {
         Call::Bash("cat Cargo.toml"),
         Call::Bash("grep -rn 'fn main' src"),
         Call::Bash("find . -name '*.rs' -not -path './target/*'"),
+        Call::Bash("find . -name '*.rs' -exec grep -l TODO {} +"),
+        Call::Bash("diskutil list"),
         Call::Bash("sed -n '1,40p' src/a/x.rs"),
         Call::Bash("git status"),
         Call::Bash("git diff --stat"),
