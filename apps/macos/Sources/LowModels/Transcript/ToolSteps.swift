@@ -16,7 +16,7 @@ public enum ToolStepsMode: String, Hashable, Sendable, CaseIterable {
 
 /// The result of a tool call, as its row marks it.
 public enum ToolCallState: String, Hashable, Sendable, CaseIterable {
-    /// The still spinner; the time so far.
+    /// The spinner, turning; the time so far.
     case running
     /// `diamond_filled` in `warning`; "waiting for approval".
     case waiting

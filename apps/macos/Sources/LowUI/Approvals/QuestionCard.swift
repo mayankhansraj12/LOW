@@ -50,7 +50,7 @@ struct QuestionCard: View {
         } label: {
             HStack(spacing: Tokens.Space.sp6) {
                 if loading {
-                    LowGlyph(.spinner, size: .large)
+                    TurningSpinner(.large)
                 } else if n <= 9 {
                     Keycap(.text(String(n)))
                 }

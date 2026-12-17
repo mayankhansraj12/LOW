@@ -437,7 +437,8 @@ struct AgentCellView: View {
     let node: AgentView
     @Environment(\.look) private var look
 
-    /// The glyph of a sub-agent's line (4.4's table): a still spinner while it runs.
+    /// The glyph of a sub-agent's line (4.4's table): the spinner while it runs, turning
+    /// unless motion is reduced.
     static func glyph(_ node: AgentView) -> AgentGlyph {
         node.status == .running ? .spinner : AgentWords.glyph(node.status)
     }

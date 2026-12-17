@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LowModels
 import LowProtocol
 import SwiftUI
 import Testing
@@ -176,6 +177,49 @@ struct ComponentsStatusTests {
         #expect(mark.isGliding)
     }
 
+    @Test("what runs turns; what waits or ended is still; reduced motion stills it all")
+    func turningSpinners() throws {
+        #expect(TurningSpinner.turns(Look()))
+        #expect(!TurningSpinner.turns(Look(reduceMotion: true)))
+        #expect(!TurningSpinner.turns(Look(lowMemory: true)))
+        var reduced = Look()
+        reduced.motionSetting = .reduced
+        #expect(!TurningSpinner.turns(reduced))
+        var balanced = Look()
+        balanced.motionSetting = .balanced
+        #expect(TurningSpinner.turns(balanced))
+        // A running sub-agent and a running step turn; waiting and ended ones do not.
+        let turning: [AgentGlyph] = [.running, .spinner]
+        for glyph in [AgentGlyph.queued, .running, .waiting, .done, .failed, .stopped, .spinner] {
+            #expect(glyph.turns == turning.contains(glyph), "\(glyph)")
+        }
+
+        // A running tool's row steps on the shared clock while it is on screen.
+        let (window, _) = host(StatusGlyph(tool: .running))
+        defer { window.close() }
+        #expect(SpinnerClock.shared.isTicking)
+        let step = SpinnerClock.shared.step
+        RunLoop.main.run(until: Date().addingTimeInterval(SpinnerClock.interval * 3))
+        #expect(SpinnerClock.shared.step != step)
+        #expect(SpinnerClock.interval == 0.125)
+    }
+
+    @Test("the spinner clock runs while a spinner is on screen and stops after the last")
+    func spinnerClock() {
+        let clock = SpinnerClock()
+        #expect(!clock.isTicking)
+        clock.join()
+        clock.join()
+        #expect(clock.isTicking && clock.users == 2)
+        clock.leave()
+        #expect(clock.isTicking)
+        clock.leave()
+        #expect(!clock.isTicking)
+        clock.leave()
+        #expect(clock.users == 0)
+        #expect(clock.angle.truncatingRemainder(dividingBy: 45) == 0)
+    }
+
     @Test("the light's phase runs from the hole mirrored at the left end to the hole")
     func workingPhase() {
         #expect(abs(WorkingIndicator.lightX(phase: 1) - Double(Brand.hole.x)) < 1e-9)
@@ -183,7 +227,7 @@ struct ComponentsStatusTests {
         #expect(WorkingIndicator.steppedInterval == 0.25)
     }
 
-    @Test("other spinners are still; in the reduced tier the indicator is the stepped glyph")
+    @Test("other spinners are not the indicator; in the reduced tier it is the stepped glyph")
     func stillSpinners() {
         #expect(Spinner(.statusLine, isAnimating: true).isWorkingIndicator)
         #expect(!Spinner(.row, isAnimating: true).isWorkingIndicator)

@@ -407,7 +407,7 @@ private struct AccountRow: View {
     @ViewBuilder private var status: some View {
         HStack(spacing: Tokens.Space.sp6) {
             if model.isSigningIn(provider.id) {
-                LowGlyph(.spinner)
+                TurningSpinner()
             } else if SignIn.isReady(account) {
                 LowGlyph(.check).foregroundStyle(look.color(.success))
             }
@@ -487,7 +487,7 @@ private struct PlanSearchRow: View {
     }
 }
 
-/// The state of a key check at the right of its row: "Testing…" with the still spinner,
+/// The state of a key check at the right of its row: "Testing…" with the spinner,
 /// then the host's words for the result.
 private struct KeyTestView: View {
     let test: SettingsKeyTest?
@@ -497,7 +497,7 @@ private struct KeyTestView: View {
         switch test {
         case .testing:
             HStack(spacing: Tokens.Space.sp6) {
-                LowGlyph(.spinner)
+                TurningSpinner()
                 Text("Testing…").lowFont(.small)
             }
             .foregroundStyle(look.color(.textMuted))

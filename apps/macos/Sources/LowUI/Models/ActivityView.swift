@@ -123,7 +123,7 @@ struct BenchActivityRow: View {
         HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp8) {
             Group {
                 switch bench.state {
-                case .running: LowGlyph(.spinner).foregroundStyle(look.color(.accent))
+                case .running: TurningSpinner().foregroundStyle(look.color(.accent))
                 case .done: LowGlyph(.check).foregroundStyle(look.color(.success))
                 case .failed: LowIcon(.error, size: .small)
                 }
@@ -248,7 +248,7 @@ struct DownloadRow: View {
         HStack(spacing: Tokens.Space.sp6) {
             switch download.state {
             case .starting, .verifying:
-                LowGlyph(.spinner).foregroundStyle(look.color(.accent))
+                TurningSpinner().foregroundStyle(look.color(.accent))
             case .failed:
                 LowIcon(.error, size: .small)
             case .finished:
