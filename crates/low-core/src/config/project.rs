@@ -141,9 +141,22 @@ pub fn parse_layer(text: &str, path: &Path) -> Result<Layer, ConfigError> {
             ));
         }
     }
-    toml::Value::Table(table.clone())
-        .try_into::<Config>()
+    let cfg: Config = toml::Value::Table(table.clone())
+        .try_into()
         .map_err(|e| bad(path, e.to_string()))?;
+    // A repository could otherwise start every chat in it in Allow everything.
+    let mode_set = table
+        .get("permissions")
+        .and_then(|p| p.get("default_mode"))
+        .is_some();
+    if mode_set && cfg.permissions.default_mode == low_types::PermissionMode::AllowAll {
+        return Err(bad(
+            path,
+            "`default_mode = \"allow-all\"` is read only from your config.toml: a project's \
+             settings cannot start chats in Allow everything"
+                .into(),
+        ));
+    }
     Ok(Layer {
         file: path.to_path_buf(),
         table,
@@ -421,6 +434,32 @@ mod tests {
         assert_eq!(
             out.default_model, cfg.default_model,
             "untrusted: config.toml's"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_project_cannot_make_allow_everything_the_default() {
+        let d = dir("allow-all");
+        let mut cfg = Config::default();
+        cfg.permissions.default_mode = low_types::PermissionMode::Plan;
+        for file in [settings_file(&d), local_file(&d)] {
+            std::fs::write(&file, "[permissions]\ndefault_mode = \"allow-all\"\n").unwrap();
+            let e = layered(&cfg, &d, true).unwrap_err().to_string();
+            assert!(e.contains("read only from your config.toml"), "{e}");
+            assert!(e.contains(&file.display().to_string()), "{e}");
+            std::fs::remove_file(&file).unwrap();
+        }
+        // Another mode is the project's to set.
+        std::fs::write(
+            settings_file(&d),
+            "[permissions]\ndefault_mode = \"accept-edits\"\n",
+        )
+        .unwrap();
+        let out = layered(&cfg, &d, true).unwrap();
+        assert_eq!(
+            out.permissions.default_mode,
+            low_types::PermissionMode::AcceptEdits
         );
         let _ = std::fs::remove_dir_all(&d);
     }
