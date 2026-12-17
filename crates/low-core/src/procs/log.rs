@@ -49,17 +49,32 @@ pub(crate) struct Taken {
     pub capped: bool,
 }
 
+/// How a log is opened: read and appended to through one handle, which every read goes
+/// through, so a file put at its path later is never read. A symbolic link at the path is
+/// not followed (Unix): the session's folder may be written by sandboxed commands.
+fn options() -> std::fs::OpenOptions {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW);
+    }
+    o
+}
+
 impl Log {
-    /// A new, empty log at `path` (its folder is made).
+    /// A new, empty log at `path` (its folder is made). What is at the path is removed
+    /// first, never written through.
     pub fn create(path: &Path, cap: u64) -> std::io::Result<Log> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(path)?;
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let file = options().create_new(true).open(path)?;
         Ok(Log {
             path: path.to_path_buf(),
             file,
@@ -79,8 +94,12 @@ impl Log {
     /// The log of a command from an earlier open of the session (it outlived a crash), as
     /// it is: all of it counts as read; `lines` is what its node counted.
     pub fn reopen(path: &Path, cap: u64, lines: u64) -> std::io::Result<Log> {
-        let file = std::fs::OpenOptions::new().append(true).open(path)?;
-        let written = file.metadata()?.len();
+        let file = options().open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(std::io::Error::other("not a file"));
+        }
+        let written = meta.len();
         Ok(Log {
             path: path.to_path_buf(),
             file,
@@ -230,7 +249,8 @@ impl Log {
         if to <= from {
             return Ok(String::new());
         }
-        let mut f = std::fs::File::open(&self.path)?;
+        // Writes append whatever the position, so reading moves nothing they need.
+        let mut f = &self.file;
         f.seek(SeekFrom::Start(from))?;
         let mut buf = Vec::with_capacity((to - from) as usize);
         f.take(to - from).read_to_end(&mut buf)?;
@@ -299,6 +319,29 @@ mod tests {
         assert_eq!(t.text, "out one\nerr\nout two\n100%\nno end\n");
         assert_eq!((l.lines, t.skipped, t.capped), (5, 0, false));
         assert_eq!(l.take().text, "", "read once");
+    }
+
+    /// A sandboxed command can write the session's folder: a link put where a log is, or
+    /// will be, is never read or written through.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_log_s_path_is_never_followed() {
+        let d = std::env::temp_dir().join(format!("low-proclog-link-{}", fastrand::u32(..)));
+        std::fs::create_dir_all(&d).unwrap();
+        let secret = d.join("secret.txt");
+        std::fs::write(&secret, "SECRET LINE\n").unwrap();
+        let path = d.join("b1.txt");
+        std::os::unix::fs::symlink(&secret, &path).unwrap();
+        let mut l = Log::create(&path, LOG_CAP).unwrap();
+        l.push(0, "mine\n");
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "SECRET LINE\n");
+        // Swapped for a link after it was made: reads stay with the log's own file.
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&secret, &path).unwrap();
+        assert_eq!(l.take().text, "mine\n");
+        assert_eq!(l.all(1024), "mine\n");
+        assert!(Log::reopen(&path, LOG_CAP, 0).is_err(), "reopened through a link");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
