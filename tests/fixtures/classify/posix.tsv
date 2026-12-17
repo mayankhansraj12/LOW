@@ -17,6 +17,16 @@ nice -n 5 npm test	-	no	no	bash(npm test*)
 env RUST_LOG=debug cargo test	-	no	no	bash(cargo test*)
 time nohup make all	-	no	no	bash(make all*)
 env PATH=/opt/x cargo test	-	no	no	bash(env PATH=/opt/x*)
+CARGO_INCREMENTAL=0 RUST_BACKTRACE=1 cargo test	-	no	no	bash(cargo test*)
+NO_COLOR=1 LC_ALL=C git status	-	no	yes	-
+GIT_EXTERNAL_DIFF='sh -c x' git diff	-	no	no	*
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0='touch x' git status	-	no	no	*
+HOME=/tmp/h git status	-	no	no	*
+env GIT_PAGER=x git log	-	no	no	*
+NODE_OPTIONS=--require=./x.js node --version	-	no	no	*
+RUSTC_WRAPPER=/tmp/x cargo build	-	no	no	*
+CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER=x cargo run	-	no	no	*
+npm_config_script_shell=/tmp/x npm test	-	no	no	*
 sudo cargo test	administrator	no	no	bash(sudo cargo*)
 echo x | xargs cargo test	-	no	no	bash(xargs cargo*)
 timeout 60 cargo test	-	no	no	bash(cargo test*)

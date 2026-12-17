@@ -451,10 +451,8 @@ fn dynamic(word: &str) -> bool {
 
 /// A variable whose value changes which program runs.
 fn steering(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_uppercase().as_str(),
-        "PATH" | "PATHEXT" | "COMSPEC"
-    )
+    let name = name.trim().to_ascii_uppercase();
+    matches!(name.as_str(), "PATHEXT" | "COMSPEC") || super::steering_var(&name)
 }
 
 /// What [`external`] and the dialects' own tables found about a program.

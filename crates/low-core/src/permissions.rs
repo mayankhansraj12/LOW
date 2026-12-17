@@ -1580,21 +1580,75 @@ fn interpreter(prog: &str) -> bool {
     })
 }
 
-/// A variable whose value changes which program runs or what a shell does.
-fn steering_var(name: &str) -> bool {
-    matches!(
-        name,
-        "PATH"
-            | "BASH_ENV"
-            | "ENV"
-            | "PROMPT_COMMAND"
-            | "IFS"
-            | "SHELLOPTS"
-            | "BASHOPTS"
-            | "GIT_SSH_COMMAND"
-            | "GIT_EXEC_PATH"
-    ) || name.starts_with("LD_")
-        || name.starts_with("DYLD_")
+/// A variable whose value changes which program runs, what a shell does, or what a
+/// program loads or runs besides its own work: `PATH`, every `GIT_*` (`GIT_EXTERNAL_DIFF`,
+/// `GIT_CONFIG_*` setting `core.fsmonitor`), the compilers cargo runs, the interpreters'
+/// start-up options, the pagers and editors programs start, and the configuration a
+/// read-only program reads (`HOME` for git's, `RIPGREP_CONFIG_PATH`). `CARGO_TARGET_DIR`,
+/// `RUST_LOG`, `NODE_ENV`, `LANG` and the like only tune what runs.
+pub(super) fn steering_var(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "PATH",
+        "BASH_ENV",
+        "ENV",
+        "PROMPT_COMMAND",
+        "IFS",
+        "SHELLOPTS",
+        "BASHOPTS",
+        "SHELL",
+        "ZDOTDIR",
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "EDITOR",
+        "VISUAL",
+        "PAGER",
+        "MANPAGER",
+        "LESS",
+        "LESSOPEN",
+        "LESSCLOSE",
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "RUSTC",
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "RUSTDOC",
+        "CARGO_HOME",
+        "PYTHONSTARTUP",
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PERL5OPT",
+        "PERL5LIB",
+        "PERLLIB",
+        "RUBYOPT",
+        "RUBYLIB",
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "GOFLAGS",
+        "GOTOOLCHAIN",
+        "RIPGREP_CONFIG_PATH",
+        "SSH_ASKPASS",
+        "SUDO_ASKPASS",
+        // Which Xcode the `/usr/bin` shims (`git`, `make`, `clang`) run.
+        "DEVELOPER_DIR",
+        "TOOLCHAINS",
+    ];
+    const PREFIXES: &[&str] = &[
+        "LD_",
+        "DYLD_",
+        "GIT_",
+        "GEM_",
+        "RUSTUP_",
+        "CARGO_BUILD_RUSTC",
+    ];
+    let cargo_target = name
+        .strip_prefix("CARGO_TARGET_")
+        .is_some_and(|t| t.ends_with("_RUNNER") || t.ends_with("_LINKER"));
+    NAMES.contains(&name)
+        || PREFIXES.iter().any(|p| name.starts_with(p))
+        || name.starts_with("CARGO_BUILD_RUSTDOC")
+        || cargo_target
+        || name.to_ascii_lowercase().starts_with("npm_config_")
 }
 
 /// A wrapper's options, as GNU and BSD spell them ([`wrapper_options`]).

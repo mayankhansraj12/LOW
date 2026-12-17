@@ -176,6 +176,7 @@ fn allow_rules_get_past_transparent_wrappers_only() {
         "env FOO=1 cargo build",
         "RUST_LOG=debug timeout 10 cargo build",
         "nice timeout 10 env A=1 cargo build",
+        "CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=/tmp/t cargo build",
     ] {
         assert_eq!(check(&p, c), Verdict::Allow, "`{c}`");
     }
@@ -196,6 +197,9 @@ fn allow_rules_get_past_transparent_wrappers_only() {
         "env -C .. cargo build",
         "nohup --foo cargo build",
         "timeout --sig KILL 10 cargo build",
+        "RUSTC_WRAPPER=/tmp/x cargo build",
+        "CARGO_BUILD_RUSTC_WRAPPER=/tmp/x cargo build",
+        "env RUSTC=/tmp/x cargo build",
     ] {
         assert!(
             !matches!(check(&p, c), Verdict::Allow),

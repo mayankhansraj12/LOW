@@ -1092,7 +1092,9 @@ fn steering(lhs: &[Tok]) -> bool {
         matches!(
             l,
             "env:path" | "env:pathext" | "env:comspec" | "env:psmodulepath"
-        )
+        ) || l
+            .strip_prefix("env:")
+            .is_some_and(|n| super::steering_var(&n.to_ascii_uppercase()))
     })
 }
 

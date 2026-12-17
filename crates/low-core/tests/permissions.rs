@@ -707,6 +707,15 @@ fn leaving_the_sandbox_can_be_allowed_for_the_session() {
             ..out
         },
         Case {
+            name: "B a git setting in the environment keeps the grant off",
+            call: Call::Outside(
+                "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.sshCommand GIT_CONFIG_VALUE_0=x git push",
+            ),
+            granted: &["bash-outside(git push*)"],
+            want: Want::Session("runs outside the sandbox"),
+            ..out
+        },
+        Case {
             name: "B administrator is asked every time",
             call: Call::Outside("sudo make install"),
             granted: &["bash-outside(sudo make*)"],

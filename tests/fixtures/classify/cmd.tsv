@@ -45,6 +45,7 @@ cd sub && cargo test	-	no	no	bash(cargo test*)
 cd /d src && npm test	-	no	no	bash(npm test*)
 set RUST_LOG=debug && cargo test	-	no	no	bash(cargo test*)
 set PATH=C:\tools;%PATH% && cargo test	-	no	no	bash(set*)|bash(cargo test*)
+set GIT_EXTERNAL_DIFF=x && git diff	-	no	no	*
 .\gradlew.bat build	-	no	no	bash(.\gradlew.bat build*)
 "C:\Program Files\nodejs\npm.cmd" test	-	no	no	bash(npm test*)
 call build.cmd release	-	no	no	bash(call build.cmd*)
