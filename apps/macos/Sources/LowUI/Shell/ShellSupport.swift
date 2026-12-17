@@ -8,13 +8,14 @@ import SwiftUI
 extension AppModel {
     /// The look of the window (12.3): the palette of the theme in effect (`env.info.theme`,
     /// which `/theme`, Settings and the palette's preview change), the density and text size
-    /// the user chose, `[app] motion`, and low-memory mode from `hello`.
+    /// the user chose, `[app] motion` and `[app] reduce_motion` (the window adds the
+    /// system's Reduce motion), and low-memory mode from `hello`.
     public var look: Look {
         let theme = env.info.theme
         var look = Look(
             palette: Palette.resolved(theme, name: theme.name),
             density: display.compact ? .compact : .comfortable, textScale: display.textScale,
-            lowMemory: env.info.lowMemory)
+            reduceMotion: reduceMotionSetting, lowMemory: env.info.lowMemory)
         look.motionSetting = MotionSetting(rawValue: motionSetting) ?? .auto
         return look
     }

@@ -436,6 +436,16 @@ struct WiringTests {
         #expect(app.motionSetting == "balanced")
     }
 
+    @Test("reduce_motion in config.toml reduces motion as the system's setting does")
+    func reduceMotionSetting() async throws {
+        let (_, plain, _) = try await app()
+        #expect(!plain.reduceMotionSetting)
+        let config: JSONValue = ["app": ["reduce_motion": true]]
+        let (_, app, _) = try await app(config: config)
+        #expect(app.reduceMotionSetting)
+        #expect(AppModel.reduceMotionKey == "app.reduce_motion")
+    }
+
     // MARK: 7. The terminal view's end
 
     @Test("when the terminal view ends, the window remembers the rich view")

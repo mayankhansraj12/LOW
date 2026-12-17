@@ -370,6 +370,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// Settings › Appearance › "Motion" (`app.motion`) as config.toml has it: `auto`,
     /// `full`, `balanced` or `reduced`. The window's look turns it into a tier.
     public private(set) var motionSetting = "auto"
+    /// `[app] reduce_motion` in config.toml: true reduces motion as the system's setting
+    /// does (3.8), whatever that says.
+    public private(set) var reduceMotionSetting = false
     /// Changes when the window gains focus, so relative times are drawn again (5.13).
     public private(set) var clockTick = 0
     /// Ask the sidebar to focus its search field (⇧⌘F) or open the projects menu (⇧⌘N).
@@ -601,6 +604,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         }
         if key == Self.toolStepsKey { setToolSteps(Self.toolSteps(settings.string(key))) }
         if key == Self.motionKey { motionSetting = settings.string(key) ?? "auto" }
+        if key == Self.reduceMotionKey { reduceMotionSetting = settings.bool(key) }
     }
 
     /// Every app-level part, in the order events reach them.
@@ -1410,12 +1414,15 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             density: config.value(DisplayPrefs.densityKey)?.stringValue)
         setToolSteps(Self.toolSteps(config.value(Self.toolStepsKey)?.stringValue))
         motionSetting = config.value(Self.motionKey)?.stringValue ?? "auto"
+        reduceMotionSetting = config.value(Self.reduceMotionKey)?.boolValue ?? false
     }
 
     /// The key of config.toml for "Tool steps".
     public static let toolStepsKey = "app.tool_steps"
     /// The key of config.toml for "Motion".
     public static let motionKey = "app.motion"
+    /// The key of config.toml for "Reduce motion".
+    public static let reduceMotionKey = "app.reduce_motion"
 
     /// "Tool steps" from its value in config.toml: `grouped` (the default), `each` or
     /// `open`.
