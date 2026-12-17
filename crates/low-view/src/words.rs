@@ -448,6 +448,14 @@ words! { SHARED:
     /// Settings › Permissions' switch "Run commands in the OS sandbox" while it is on and
     /// there is no sandbox here.
     SANDBOX_SWITCH_UNAVAILABLE = "On, but there is no sandbox on this computer: commands run unsandboxed";
+    // An approval's "for this session" choice, when its grant is more than a pattern
+    // (`crate::format::session_grant`). `{pattern}`: the commands that may leave the
+    // sandbox (`bash-outside(npm install*)`), `{path}`: the folder or file a read rule
+    // names (`read(/srv/data/**)`).
+    GRANT_OUTSIDE = "Allow {pattern} outside the sandbox for this session";
+    GRANT_OUTSIDE_EXACT = "Allow {pattern} outside the sandbox, and this command, for this session";
+    GRANT_EXACT = "Allow this command for this session";
+    GRANT_READ = "Allow reading {path} for this session";
     // The Windows sandbox and the readers (2.2).
     /// The sandbox's status on Windows: why there is none. The restricted-token sandbox
     /// did not hold (the Windows spike), so Windows commands run in a Job object only.
