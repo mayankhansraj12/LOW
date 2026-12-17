@@ -33,7 +33,7 @@ struct MachineCard: View {
         if model.isLooking {
             Card(padded: true) {
                 HStack(spacing: Tokens.Space.sp8) {
-                    TurningSpinner().foregroundStyle(look.color(.accent))
+                    LowGlyph(.spinner).foregroundStyle(look.color(.accent))
                     Text(ModelsWords.lookingAtComputer)
                         .lowFont(.ui)
                         .foregroundStyle(look.color(.textMuted))

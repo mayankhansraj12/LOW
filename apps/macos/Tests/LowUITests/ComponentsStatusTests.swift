@@ -51,7 +51,7 @@ struct ComponentsStatusTests {
         #expect(ToolState.waiting.glyph == .diamondFilled && ToolState.waiting.role == .warning)
         #expect(ToolState.denied.glyph == .dash && ToolState.denied.role == .textMuted)
         #expect(ToolState.stopped.glyph == .dash && ToolState.stopped.role == .textMuted)
-        #expect(ToolState.running.glyph == .spinner && ToolState.running.role == nil)
+        #expect(ToolState.running.glyph == .spinner && ToolState.running.role == .accent)
         #expect(
             TodoStatus.pending.glyph == .todoPending && TodoStatus.pending.glyphRole == .textMuted)
         #expect(
@@ -177,11 +177,13 @@ struct ComponentsStatusTests {
         #expect(mark.isGliding)
     }
 
-    @Test("what runs turns; what waits or ended is still; reduced motion stills it all")
+    @Test("what runs turns in accent; reduced motion stills it; low memory slows it")
     func turningSpinners() throws {
         #expect(TurningSpinner.turns(Look()))
         #expect(!TurningSpinner.turns(Look(reduceMotion: true)))
-        #expect(!TurningSpinner.turns(Look(lowMemory: true)))
+        #expect(TurningSpinner.turns(Look(lowMemory: true)))
+        #expect(TurningSpinner.stride(Look()) == 1)
+        #expect(TurningSpinner.stride(Look(lowMemory: true)) == 2)
         var reduced = Look()
         reduced.motionSetting = .reduced
         #expect(!TurningSpinner.turns(reduced))
@@ -218,6 +220,7 @@ struct ComponentsStatusTests {
         clock.leave()
         #expect(clock.users == 0)
         #expect(clock.angle.truncatingRemainder(dividingBy: 45) == 0)
+        #expect(clock.angle(stride: 2).truncatingRemainder(dividingBy: 45) == 0)
     }
 
     @Test("the light's phase runs from the hole mirrored at the left end to the hole")

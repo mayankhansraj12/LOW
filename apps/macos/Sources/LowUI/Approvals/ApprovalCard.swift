@@ -362,7 +362,7 @@ struct SessionScopeButton: View {
             }
         } label: {
             HStack(spacing: Tokens.Space.sp6) {
-                if loading { TurningSpinner(.large) }
+                if loading { LowGlyph(.spinner, size: .large) }
                 (Text(label.lead)
                     + Text(label.mono).font(
                         .system(
@@ -501,7 +501,7 @@ struct StopTurnButton: View {
             if !isLoading { action() }
         } label: {
             HStack(spacing: Tokens.Space.sp6) {
-                if isLoading { TurningSpinner(.large) }
+                if isLoading { LowGlyph(.spinner, size: .large) }
                 Text(A11y.stopTurn).lineLimit(1)
             }
             .foregroundStyle(

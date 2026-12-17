@@ -76,11 +76,11 @@ public enum ToolState: Hashable, Sendable, CaseIterable {
         }
     }
 
-    /// The colour of the glyph; nil while running, when the spinner takes the colour of
-    /// the text beside it. Results are quiet marks (5.20): `success_quiet`, `error_quiet`.
-    public var role: ColorRole? {
+    /// The colour of the glyph: the spinner in `accent` while running (5.9). Results are
+    /// quiet marks (5.20): `success_quiet`, `error_quiet`.
+    public var role: ColorRole {
         switch self {
-        case .running: nil
+        case .running: .accent
         case .waiting: .warning
         case .done: .successQuiet
         case .failed: .errorQuiet
@@ -110,8 +110,8 @@ extension TodoStatus {
 }
 
 /// A status glyph (5.9): 12 x 12, centred in a column 16 wide. Glyphs are still pictures,
-/// except a running tool's spinner, which turns (`TurningSpinner`) unless motion is
-/// reduced; a tool's glyph pops once when its call finishes (1.7 #10). Hidden from
+/// except a running tool's spinner, which turns in `accent` (`TurningSpinner`) unless the
+/// user asked for reduced motion; a tool's glyph pops once when its call finishes (1.7 #10). Hidden from
 /// assistive technology; the row says the word.
 public struct StatusGlyph: View {
     private enum Mark {
@@ -152,12 +152,10 @@ public struct StatusGlyph: View {
                 }
             case .tool(let state):
                 Group {
-                    if let glyphRole = state.role {
-                        LowGlyph(state.glyph).foregroundStyle(role(glyphRole))
-                    } else if state == .running {
+                    if state == .running {
                         TurningSpinner()
                     } else {
-                        LowGlyph(state.glyph)
+                        LowGlyph(state.glyph).foregroundStyle(role(state.role))
                     }
                 }
                 .id(state)
@@ -223,10 +221,11 @@ public enum SpinnerSize: Hashable, Sendable {
 
 /// The spinner (5.9, 3.8): the `spinner` glyph, three quarters of a ring. The chat status
 /// line's animating spinner is the working indicator instead (`WorkingIndicator`): the mark
-/// whose light glides, drawn by the render server, or in the reduced tier the glyph
-/// stepping 45 degrees 4 times a second. Every other spinner turns (`TurningSpinner`), and
-/// is still in the reduced tier. Its role is a progress indicator named "Working". Remove
-/// it when nothing runs: its animation exists only while it is on screen.
+/// whose light glides, drawn by the render server; still when the user asked for reduced
+/// motion; in low-memory mode the glyph stepping 45 degrees 4 times a second. Every other
+/// spinner here is still; what runs turns through `TurningSpinner`. Its role is a progress
+/// indicator named "Working". Remove it when nothing runs: its animation exists only while
+/// it is on screen.
 public struct Spinner: View {
     let size: SpinnerSize
     let isAnimating: Bool
@@ -274,11 +273,13 @@ public struct Spinner: View {
         }
     }
 
+    /// A spinner that is not the working indicator: the still glyph (5.9: in buttons,
+    /// chips and pages that load it does not turn), in `accent` in the status line.
     @ViewBuilder private var glyph: some View {
         if size == .statusLine {
-            TurningSpinner(size.glyph).foregroundStyle(look.color(.accent))
+            LowGlyph(.spinner, size: size.glyph).foregroundStyle(look.color(.accent))
         } else {
-            TurningSpinner(size.glyph)
+            LowGlyph(.spinner, size: size.glyph)
         }
     }
 }

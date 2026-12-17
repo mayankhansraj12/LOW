@@ -222,8 +222,8 @@ public struct AgentChip: Hashable, Sendable {
 public enum AgentGlyph: String, Hashable, Sendable {
     /// `clock`, `text_muted`.
     case queued
-    /// `ring_dot`, `accent`; the Mac app turns the spinner in its place unless motion is
-    /// reduced.
+    /// `ring_dot`, `accent`; the Mac app turns the spinner in its place unless the user
+    /// asked for reduced motion.
     case running
     /// `diamond_filled`, `warning`.
     case waiting
@@ -234,7 +234,7 @@ public enum AgentGlyph: String, Hashable, Sendable {
     /// `dash`, `text_muted`: stopped, denied.
     case stopped
     /// `spinner`, `accent`: a running step, a running sub-agent's transcript line. It
-    /// turns unless motion is reduced.
+    /// turns unless the user asked for reduced motion.
     case spinner
 }
 

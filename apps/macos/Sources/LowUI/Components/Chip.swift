@@ -31,7 +31,7 @@ public enum ChipVariant: Hashable, Sendable, CaseIterable {
 public enum ChipMark: Hashable, Sendable {
     case glyph(Glyph)
     case icon(Icon)
-    /// The spinner, turning, for something under way ("Checking").
+    /// The still spinner glyph, for something under way ("Checking").
     case spinner
 }
 
@@ -179,7 +179,7 @@ public struct Chip: View {
                     switch mark {
                     case .glyph(let glyph): LowGlyph(glyph)
                     case .icon(let icon): LowIcon(icon, size: .mini)
-                    case .spinner: TurningSpinner()
+                    case .spinner: LowGlyph(.spinner)
                     }
                 }
                 .foregroundStyle(markRole.map { look.color($0) } ?? look.color(a.foreground))

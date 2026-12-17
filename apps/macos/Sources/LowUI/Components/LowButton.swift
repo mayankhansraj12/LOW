@@ -227,7 +227,7 @@ public struct LowButton: View {
         .overlay {
             if isLoading {
                 HStack(spacing: Tokens.Space.sp6) {
-                    TurningSpinner(.large)
+                    LowGlyph(.spinner, size: .large)
                     Text(title).lineLimit(1)
                 }
             }
