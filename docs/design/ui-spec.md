@@ -2210,7 +2210,10 @@ pops.
   answering this one; with focus on the card `]` shows the next and `[` the one before.
   The card draws `AppState::current_pending` (the request stepped to while it still
   waits, else the oldest). A sub-agent's request says "From the sub-agent: {task}" above
-  the header, a link that shows that sub-agent in the Agents tab. The question is built from the request's title: `edit X` gives "Allow edit to
+  the header, a link that shows that sub-agent in the Agents tab. Sub-agents that ask the
+  same thing (the same tool with the same command or target) while one of them waits share
+  one request, so they make one card: it names the first of them, each of them shows as
+  waiting, and the answer, "once" and "deny" included, goes to all of them. The question is built from the request's title: `edit X` gives "Allow edit to
   X?", `write X` "Allow writing X?", `bash …` "Allow this command?", `fetch …` "Allow
   fetching from host?", anything else "Allow title?".
 - **Risk**, one strip per entry of `risk`: fill `warning_soft`, padding 8 x 12, an `alert`
@@ -2227,7 +2230,7 @@ pops.
   | Button | Kind | Sends |
   |---|---|---|
   | Allow once | primary, with its keycap legible: `on_primary` at 0.7 on a 1 pt `on_primary` 0.25 outline | `Decision::AllowOnce` |
-  | Allow … for this session | soft secondary with a menu. Its label names the default scope in words: "Allow `cargo test` for this session", "Allow edits in `src/a/` for this session". The menu lists exactly the request's `scopes`: "This pattern: `bash(cargo test*)`" (`AllowSession`, one rule per segment of a compound command), "Every bash command, this session" (`AllowTool`; offered on ordinary asks only, never on a risk), "This pattern, for this project · saved to .low/settings.toml" (`AllowProject`). Without a rule, "this pattern" is not offered. When only "once" is offered (a risk, a leave-the-sandbox ask, the user's own `ask` rule), the button is gone and a line under the header says why: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time". | as chosen |
+  | Allow … for this session | soft secondary with a menu. Its label names the default scope in words: "Allow `cargo test` for this session", "Allow edits in `src/a/` for this session". The menu lists exactly the request's `scopes`: "This pattern: `bash(cargo test*)`" (`AllowSession`, one rule per segment of a compound command), "Every bash command, this session" (`AllowTool`; offered on ordinary asks only, never on a risk), "This pattern, for this project · saved to .low/settings.toml" (`AllowProject`). Without a rule, "this pattern" is not offered. A grant that is more than a pattern of the tool says what it covers (`format::session_grant`, the words `GRANT_*`), its pattern or path in the code font: "Allow `npm install` outside the sandbox for this session" (`bash-outside` rules), "Allow this command for this session" (`bash-exact`: that command line only), "Allow `npm install` outside the sandbox, and this command, for this session" (both), "Allow reading `/srv/data` for this session" (`read` rules, the folder without its `/**`). When only "once" is offered (a risk, a leave-the-sandbox ask no rule may cover, the user's own `ask` rule), the button is gone. The request's `why`, whenever it has one, is a line under the header, whatever the buttons: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time", "For this session at most: runs outside the sandbox". | as chosen |
   | Deny… | soft secondary | opens the deny form |
   | Stop turn | ghost in `text_muted`, `error` on hover (not red at rest), at the right, with no keycap: Esc is in its tooltip ("Stop turn (Esc)") and its shortcut, since a second keycap beside Allow once's would make two loud things | `Op::Interrupt` |
 
