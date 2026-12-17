@@ -19,3 +19,4 @@ heading Prompt cache
 menu-button Keep the instructions cached for
 menu-button Keep the conversation cached for
 toggle Remind the model to say what it is doing
+text-field Most steps for one message

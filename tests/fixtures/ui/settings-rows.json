@@ -1040,6 +1040,22 @@
     },
     {
       "control": {
+        "kind": "number",
+        "max": 1000,
+        "min": 10,
+        "unit": ""
+      },
+      "default": 200,
+      "detail": "Model requests one message may make. At the limit LOW asks the model, once more and without tools, what is done and what is not. Applies from the next message.",
+      "id": "agent.max_steps",
+      "label": "Most steps for one message",
+      "section": "context",
+      "store": {
+        "config": "agent.max_steps"
+      }
+    },
+    {
+      "control": {
         "choices": [
           {
             "label": "Automatic",

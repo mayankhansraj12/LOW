@@ -480,6 +480,11 @@ pub fn local_agents_words(config: &Value, now: Option<(&str, u32)>) -> String {
     }
 }
 
+/// The line under "Most steps for one message" (`[agent] max_steps`).
+pub const MAX_STEPS_HELP: &str = "Model requests one message may make. At the limit LOW asks \
+     the model, once more and without tools, what is done and what is not. Applies from the \
+     next message.";
+
 pub const UPDATES_HELP: &str = "LOW asks its releases page only when you click.";
 
 /// The line under "Let cloud models search the web".
@@ -1493,6 +1498,26 @@ pub static ROWS: &[Row] = &[
                 Store::Config("agent.narrate"),
             ),
             NARRATE_HELP,
+        ),
+        Applies::Now,
+    ),
+    applies(
+        with_default(
+            with_detail(
+                row(
+                    "agent.max_steps",
+                    S::Context,
+                    "Most steps for one message",
+                    Control::Number {
+                        unit: "",
+                        min: 10,
+                        max: 1000,
+                    },
+                    Store::Config("agent.max_steps"),
+                ),
+                MAX_STEPS_HELP,
+            ),
+            V::Int(200),
         ),
         Applies::Now,
     ),

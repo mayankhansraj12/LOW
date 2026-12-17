@@ -295,7 +295,7 @@ const CONTEXT: &[Group] = &[
     ),
     g(words::MEMORY_HERE, &["+memory-here"]),
     g("Prompt cache", &["cache.stable_ttl", "cache.tail_ttl"]),
-    top(&["agent.narrate"]),
+    top(&["agent.narrate", "agent.max_steps"]),
 ];
 
 const PROJECTS: &[Group] = &[top(&["+projects", "+add-project"])];

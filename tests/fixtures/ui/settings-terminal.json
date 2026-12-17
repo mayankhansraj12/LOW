@@ -322,7 +322,8 @@
         {
           "heading": null,
           "slots": [
-            "agent.narrate"
+            "agent.narrate",
+            "agent.max_steps"
           ]
         }
       ],
@@ -536,6 +537,10 @@
     },
     "advanced.setup": {
       "applies": "new_sessions",
+      "shows": "all"
+    },
+    "agent.max_steps": {
+      "applies": "now",
       "shows": "all"
     },
     "agent.narrate": {
