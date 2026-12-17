@@ -186,6 +186,65 @@ public struct ApprovalScopes: Hashable, Sendable {
         return why
     }
 
+    /// The line under the header: why only "once" is offered, or how long a session grant
+    /// can last ("For this session at most: runs outside the sandbox"); `nil` when the
+    /// host says nothing and more than "once" is offered.
+    public var whyLine: String? {
+        if onlyOnce { return onceLine }
+        guard let why, !why.isEmpty else { return nil }
+        return why
+    }
+
+    /// "Allow {pattern} outside the sandbox for this session", … (`low_view::words`).
+    public static let grantOutside = "Allow {pattern} outside the sandbox for this session"
+    public static let grantOutsideExact =
+        "Allow {pattern} outside the sandbox, and this command, for this session"
+    public static let grantExact = "Allow this command for this session"
+    public static let grantRead = "Allow reading {path} for this session"
+
+    /// What a session grant covers when its rules say more than a pattern of the tool:
+    /// commands that may run outside the sandbox (`bash-outside(npm install*)`), one exact
+    /// command line (`bash-exact(…)`), a folder or file to read (`read(/srv/data/**)`), as
+    /// (lead, mono, trail): "Allow ", "npm install", " outside the sandbox for this
+    /// session". `nil` for any other rules. As `low_view::format::session_grant`.
+    public static func sessionGrant(_ rules: [String]) -> (
+        lead: String, mono: String, trail: String
+    )? {
+        var outside: [String] = []
+        var reads: [String] = []
+        var exact = false
+        for rule in rules {
+            guard let open = rule.firstIndex(of: "("), rule.hasSuffix(")") else { return nil }
+            let tool = rule[..<open].trimmingCharacters(in: .whitespaces)
+            let inner = rule[rule.index(after: open)..<rule.index(before: rule.endIndex)]
+                .trimmingCharacters(in: .whitespaces)
+            switch tool {
+            case "bash-outside":
+                var pattern = inner
+                while pattern.hasSuffix("*") { pattern.removeLast() }
+                outside.append(pattern.trimmingCharacters(in: .whitespaces))
+            case "bash-exact": exact = true
+            case "read": reads.append(inner.hasSuffix("/**") ? String(inner.dropLast(3)) : inner)
+            default: return nil
+            }
+        }
+        // Around `{name}` in `template`: the words before, `value`, the words after.
+        func split(_ template: String, _ name: String, _ value: String) -> (String, String, String)
+        {
+            guard let r = template.range(of: name) else { return (template, "", "") }
+            return (String(template[..<r.lowerBound]), value, String(template[r.upperBound...]))
+        }
+        switch (outside.isEmpty, reads.isEmpty, exact) {
+        case (true, false, false): return split(grantRead, "{path}", reads.joined(separator: ", "))
+        case (false, true, false):
+            return split(grantOutside, "{pattern}", outside.joined(separator: ", "))
+        case (false, true, true):
+            return split(grantOutsideExact, "{pattern}", outside.joined(separator: ", "))
+        case (true, true, true): return (grantExact, "", "")
+        default: return nil
+        }
+    }
+
     /// What a rule is about, without its tool and wildcard: `bash(cargo test*)` gives
     /// "cargo test", `edit(src/a/*)` gives "src/a/".
     public static func subject(_ rule: String) -> String {
@@ -200,6 +259,8 @@ public struct ApprovalScopes: Hashable, Sendable {
     /// "Allow every bash command this session".
     public var button: (lead: String, mono: String, trail: String) {
         if offersRule {
+            // Leaving the sandbox, one exact command, a folder to read.
+            if let grant = ApprovalScopes.sessionGrant(rules) { return grant }
             let subjects = rules.map(ApprovalScopes.subject).filter { !$0.isEmpty }
             let subject = subjects.joined(separator: ", ")
             if subject.isEmpty { return ("Allow for this session", "", "") }

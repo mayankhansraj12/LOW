@@ -167,9 +167,9 @@ struct ApprovalCard: View {
             ForEach(approval.risk, id: \.self) { risk in
                 RiskStrip(text: risk)
             }
-            if ApprovalScopes(approval).onlyOnce {
-                // Only "once": the line says why (5.21).
-                Text(ApprovalScopes(approval).onceLine)
+            if let why = ApprovalScopes(approval).whyLine {
+                // Why only "once" (5.21), or how long a session grant can last.
+                Text(why)
                     .lowFont(.small)
                     .foregroundStyle(look.color(.textMuted))
                     .padding(.horizontal, Tokens.Space.sp12)
