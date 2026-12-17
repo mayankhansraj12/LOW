@@ -16,7 +16,7 @@ use egui::{
     Color32, Context, CursorIcon, Galley, Id, Label, Pos2, Rect, Sense, Stroke, Ui, UiBuilder,
     pos2, vec2,
 };
-use low_view::markdown::{BlockKind, MdBlock, Ref, Span, SpanStyle};
+use low_view::markdown::{self as markdown, BlockKind, MdBlock, Ref, RefKind, Span, SpanStyle};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -697,7 +697,8 @@ pub enum MdOutcome {
     CopyCode(usize, String),
     /// A code block's "Show all n lines".
     ShowAll(usize),
-    /// A reference chip: go to the block it names, or open the file.
+    /// A reference chip, or a link to a local file (as a [`RefKind::Path`] reference to the
+    /// file and its lines): go to the block it names, or open the file.
     Ref(Ref),
 }
 
@@ -746,7 +747,11 @@ pub fn paint(
                     Stroke::new(t.stroke.hairline, c.border_subtle),
                 );
             }
-            PieceKind::Table(table) => table_paint(ui, rect, table, pid),
+            PieceKind::Table(table) => {
+                if let Some(r) = table_paint(ui, rect, table, pid) {
+                    out.push(MdOutcome::Ref(r));
+                }
+            }
             PieceKind::Code(code) => {
                 let r = Rect::from_min_size(rect.min, vec2(rect.width(), code.height));
                 match code::paint(ui, r, code, pid, copied(piece.block)) {
@@ -761,10 +766,26 @@ pub fn paint(
     }
 }
 
+/// What a click on a link does: a link to a local file (`low:file:`) is a reference to
+/// the file, opened as a chip's is; any other address opens in the browser (`None`).
+pub fn link_ref(href: &str) -> Option<Ref> {
+    let f = markdown::file_of_href(href)?;
+    let target = match f.lines {
+        Some((a, Some(b))) => format!("{}:{a}-{b}", f.path),
+        Some((a, None)) => format!("{}:{a}", f.path),
+        None => f.path,
+    };
+    Some(Ref {
+        kind: RefKind::Path,
+        target,
+    })
+}
+
 /// Draw a prose galley at `pos`: the fills of its inline code, the text as a selectable
 /// label, and its links (underlined under the pointer, with the address in a tooltip; a
-/// click opens it in the browser). `fill` is what inline code sits on. Its reference chips
-/// are links of their own: returns the one clicked.
+/// click opens a web address in the browser). `fill` is what inline code sits on. Its
+/// reference chips are links of their own: returns the one clicked, or the local file of
+/// the link clicked ([`link_ref`]).
 pub(crate) fn prose_paint(
     ui: &mut Ui,
     pos: Pos2,
@@ -833,7 +854,10 @@ pub(crate) fn prose_paint(
                 Stroke::new(look.tokens().stroke.hairline, c.accent),
             );
         }
-        tooltip::show(&resp, href, None);
+        match link_ref(href) {
+            Some(r) => tooltip::show(&resp, &r.target, None),
+            None => tooltip::show(&resp, href, None),
+        }
     }
     // A click on link text opens it: the character clicked decides which link.
     if resp.clicked()
@@ -841,19 +865,23 @@ pub(crate) fn prose_paint(
         && let Some(i) = char_at(&p.galley, (at - pos).to_pos2())
         && let Some(href) = p.link_at(i)
     {
-        ui.ctx().open_url(egui::OpenUrl::new_tab(href));
+        match link_ref(href) {
+            Some(r) => went = Some(r),
+            None => ui.ctx().open_url(egui::OpenUrl::new_tab(href)),
+        }
     }
     went
 }
 
 /// Draw a table: header cells on `surface`, a hairline grid, scrolling sideways when wider
-/// than the message.
-fn table_paint(ui: &mut Ui, rect: Rect, table: &Table, id: Id) {
+/// than the message. Returns the reference or local file clicked in a cell.
+fn table_paint(ui: &mut Ui, rect: Rect, table: &Table, id: Id) -> Option<Ref> {
+    let mut went = None;
     let look = theme::look(ui);
     let c = look.colors();
     let line = look.tokens().stroke.hairline;
     let area = Rect::from_min_size(rect.min, vec2(rect.width(), table.height));
-    let draw = |ui: &mut Ui, origin: Pos2| {
+    let mut draw = |ui: &mut Ui, origin: Pos2| {
         let stroke = Stroke::new(line, c.border_subtle);
         let mut y = origin.y;
         for (ri, row) in table.rows.iter().enumerate() {
@@ -869,13 +897,15 @@ fn table_paint(ui: &mut Ui, rect: Rect, table: &Table, id: Id) {
                 let w = table.cols[ci];
                 if let Some(p) = cell {
                     let fill = if row.header { c.hover } else { c.surface };
-                    let _ = prose_paint(
+                    if let Some(r) = prose_paint(
                         ui,
                         pos2(x + CELL_PAD_X, y + CELL_PAD_Y + line),
                         p,
                         id.with(("cell", ri, ci)),
                         fill,
-                    );
+                    ) {
+                        went = Some(r);
+                    }
                 }
                 x += w;
             }
@@ -905,6 +935,7 @@ fn table_paint(ui: &mut Ui, rect: Rect, table: &Table, id: Id) {
                 draw(ui, r.min);
             });
     }
+    went
 }
 
 #[cfg(test)]
@@ -989,6 +1020,24 @@ mod tests {
         };
         assert_eq!(colored(&laid_streaming(text, true)), [true, false]);
         assert_eq!(colored(&laid(text)), [true, true]);
+    }
+
+    /// A click on a link to a local file is a reference to the file, its path decoded;
+    /// any other address is left to the browser.
+    #[test]
+    fn a_file_link_is_a_reference_to_the_file() {
+        let path = |href: &str| link_ref(href).map(|r| (r.kind, r.target));
+        assert_eq!(
+            path("low:file:out%20dir/my%20clip.mp4"),
+            Some((RefKind::Path, "out dir/my clip.mp4".into()))
+        );
+        assert_eq!(
+            path("low:file:src/a.rs:12-20"),
+            Some((RefKind::Path, "src/a.rs:12-20".into()))
+        );
+        assert_eq!(path("https://docs.rs"), None);
+        assert_eq!(path("mailto:a@b.example"), None);
+        assert_eq!(path("low:#6.3"), None);
     }
 
     #[test]
