@@ -2844,8 +2844,13 @@ mod tests {
         risky("echo $(cat /etc/passwd)", "outside");
         risky("echo hi > /etc/hosts", "outside");
         risky("git push --force", "force");
-        // An awk program's strings that name a path are checked as paths.
-        let home = std::env::home_dir().unwrap().display().to_string();
+        // An awk program's strings that name a path are checked as paths. With `/`, as
+        // one is written on Windows too: a backslash starts an escape in awk's strings.
+        let home = std::env::home_dir()
+            .unwrap()
+            .display()
+            .to_string()
+            .replace('\\', "/");
         risky(
             &format!("awk 'BEGIN{{while((getline l < \"{home}/.ssh/id_rsa\")>0) print l}}'"),
             "SSH keys",
