@@ -39,7 +39,8 @@ import Observation
     public private(set) var isLoadingEarlier = false
     /// The project folder; relative paths are in it.
     public private(set) var cwd = ""
-    /// Files the session changed: their chips open the diff.
+    /// Files the session changed whose diff has lines: their chips open the diff. A binary
+    /// file's diff has none (a video, an image the session made), so it opens as a file.
     public private(set) var changedPaths: [String] = []
     /// A turn is running.
     public private(set) var busy = false
@@ -283,7 +284,7 @@ import Observation
         cwd = state.cwd
         set(\.pending, state.pending)
         updateWaiting()
-        set(\.changedPaths, state.changes.map(\.path))
+        set(\.changedPaths, TranscriptModel.diffPaths(state.changes))
         status(state.status)
         set(\.agentNodes, AgentNodes(state.agents ?? []))
         nodesChanged()
@@ -372,7 +373,7 @@ import Observation
             structure = true
             updateWaiting()
         }
-        if let changes = update.changes { set(\.changedPaths, changes.map(\.path)) }
+        if let changes = update.changes { set(\.changedPaths, TranscriptModel.diffPaths(changes)) }
         var nodes = agentNodes
         if nodes.apply(update) {
             agentNodes = nodes
@@ -1265,7 +1266,7 @@ import Observation
     }
 
     /// A file chip or a link to a file: the file's diff in the inspector when the session
-    /// changed it, else the file itself (`openOnDisk`) (5.22).
+    /// changed it and the diff has lines, else the file itself (`openOnDisk`) (5.22).
     public func openFile(_ path: String) {
         if let changed = changedPath(path) {
             request = .showDiff(path: changed)
@@ -1294,6 +1295,11 @@ import Observation
     /// there".
     public nonisolated static func openFailed(_ path: String) -> String {
         "Could not open \(path): it is not there"
+    }
+
+    /// The paths of `changes` whose diff the inspector shows lines of: not the binary ones.
+    nonisolated static func diffPaths(_ changes: [ChangedFile]) -> [String] {
+        changes.filter { !$0.binary }.map(\.path)
     }
 
     /// The path as the session's changes name it, when the session changed the file.

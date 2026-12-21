@@ -2295,8 +2295,8 @@ sent from the composer; each sends `Op::AskAnswer`.
 
 **File chip.** A neutral chip with the `file` icon at 12 and the path, with an optional
 line range, in `code_small`: `src/lexer.rs:40-52`. A click opens the file's diff in the
-inspector when the session changed that file, else opens the file with the system's
-default application. Its context menu: Open, Show in the file manager, Copy path, Mention
+inspector when the session changed that file and its diff has lines (not a binary file),
+else opens the file with the system's default application. Its context menu: Open, Show in the file manager, Copy path, Mention
 in the composer.
 
 ### 5.23 Diff view

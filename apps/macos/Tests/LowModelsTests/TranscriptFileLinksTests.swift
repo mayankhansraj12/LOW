@@ -11,17 +11,21 @@ import Testing
 struct TranscriptFileLinksTests {
     let id: SessionID = "s1"
 
-    /// A session whose folder is `cwd`, with no cells; `changes` are files it changed.
-    private func session(cwd: String, changes: [String] = []) -> (
+    /// A session whose folder is `cwd`, with no cells; `changes` are text files it changed,
+    /// `binary` binary ones.
+    private func session(cwd: String, changes: [String] = [], binary: [String] = []) -> (
         SessionModel, RecordingURLOpener
     ) {
         let env = AppEnvironment.testing()
         let model = SessionModel(id: id, client: FakeHost(), env: env)
+        let text = changes.map { ChangedFile(path: $0, added: 1, removed: 0) }
+        let made = binary.map {
+            ChangedFile(path: $0, created: true, added: 0, removed: 0, hunks: 0, binary: true)
+        }
         model.reset(
             SessionState(
                 id: id, seq: 0, cwd: cwd, totalCells: 0, cells: [],
-                status: Status(model: "local/m"),
-                changes: changes.map { ChangedFile(path: $0, added: 1, removed: 0) }))
+                status: Status(model: "local/m"), changes: text + made))
         return (model, env.urls as! RecordingURLOpener)
     }
 
@@ -141,5 +145,20 @@ struct TranscriptFileLinksTests {
         transcript.open(try #require(URL(string: "low:file:src/lib.rs:4")))
         #expect(transcript.takeRequest() == .showDiff(path: "src/lib.rs"))
         #expect(urls.opened.isEmpty)
+    }
+
+    @Test("a binary file the session made opens as the file: its diff has no lines")
+    func changedBinaryFile() throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (model, urls) = session(cwd: root.path, binary: ["out dir/my clip.mp4"])
+        let transcript = model.transcript
+        transcript.onRequest = nil
+        transcript.open(try #require(URL(string: "out%20dir/my%20clip.mp4")))
+        #expect(transcript.takeRequest() == nil)
+        transcript.open(try #require(URL(string: "low:file:out%20dir/my%20clip.mp4")))
+        #expect(transcript.takeRequest() == nil)
+        let clip = root.appendingPathComponent("out dir/my clip.mp4").path
+        #expect(urls.opened.map(\.path) == [clip, clip])
     }
 }
