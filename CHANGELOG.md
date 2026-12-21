@@ -6,6 +6,8 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-21
+
 Links to files open, the agent works a task through, Allow everything stops asking, the
 sandbox says the truth about itself, up to 24 sub-agents at once, and a calmer look.
 
@@ -1185,7 +1187,8 @@ was built; read them as a detailed description of how 0.1.0 behaves.
 - gpt-oss, Gemma 2/3 and other models whose sliding-window layout llama.cpp hard-codes
   are sized correctly (half of gpt-oss's layers use full attention, not none).
 
-[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/mayankhansraj12/LOW/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/mayankhansraj12/LOW/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/mayankhansraj12/LOW/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/mayankhansraj12/LOW/compare/v0.2.3...v0.3.0
