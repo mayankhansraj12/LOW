@@ -47,9 +47,9 @@ sandbox says the truth about itself, up to 24 sub-agents at once, and a calmer l
 - **Leaving the sandbox, a flagged command and a read outside the project can be allowed
   for the session.** In the other modes "this pattern" allows the same pattern outside
   the sandbox ("Allow npm install outside the sandbox for this session"), the same command
-  line, or the folder, until the session ends. Nothing is saved to the project, and
-  running as administrator or what cannot be undone is still asked every time. The
-  approval says what its session grant covers, and why it is limited when it is.
+  line, or the folder (not yet on Windows), until the session ends. Nothing is saved to
+  the project, and running as administrator or what cannot be undone is still asked every
+  time. The approval says what its session grant covers, and why it is limited when it is.
 - **Sub-agents that ask the same thing are asked once.** One answer, "once" and "deny"
   included, goes to each of them, and each shows as waiting while the question is open.
 - **A rule covers its command behind `timeout`, `nice`, `time`, `nohup`, `stdbuf`,

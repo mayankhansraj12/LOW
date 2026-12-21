@@ -181,7 +181,8 @@ at most":
   line asks;
 - a read outside the project: its folder, such as `read(/srv/data/**)`, or the file itself
   when the folder is the disk's root or holds your home folder;
-- an `.env` file: the file itself, such as `read(/work/app/.env)`;
+- an `.env` file: the file itself, such as `read(/work/app/.env)`. On Windows neither read
+  is offered for the session yet: it is asked once each time;
 - leaving the sandbox: one `bash-outside(…)` rule per part of the command, such as
   `bash-outside(npm install*)`, and the exact line when the command is also flagged. Commands
   that match then leave the sandbox without asking for the rest of the session. These

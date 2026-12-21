@@ -102,6 +102,17 @@ enum Want {
     Grants(&'static str, &'static [&'static str]),
 }
 
+/// What a read outside the workspace or of an `.env` file offers: "this pattern" for the
+/// session, but only once on Windows, where read rules are not offered (they are matched
+/// with `/`).
+const fn read_grant(part: &'static str) -> Want {
+    if cfg!(windows) {
+        Want::Once(part)
+    } else {
+        Want::Session(part)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Case<'a> {
     name: &'a str,
@@ -279,7 +290,7 @@ fn every_root_cause_is_a_row() {
         Case {
             name: "G2 read outside",
             call: Call::Read("/etc/hosts"),
-            want: Want::Session("reads outside the workspace"),
+            want: read_grant("reads outside the workspace"),
             ..ASK
         },
         // G3: a heredoc's body is not a command; an interpreter fed one is an inline script.
@@ -563,14 +574,14 @@ fn every_root_cause_is_a_row() {
             name: "G8 bare read",
             call: Call::Read(".env"),
             granted: &["read"],
-            want: Want::Session(".env"),
+            want: read_grant(".env"),
             ..ASK
         },
         Case {
             name: "G8 a glob that does not name it",
             call: Call::Read(".env"),
             allow: &["read(**)"],
-            want: Want::Session(".env"),
+            want: read_grant(".env"),
             ..ASK
         },
         Case {
@@ -797,6 +808,12 @@ fn leaving_the_sandbox_can_be_allowed_for_the_session() {
             name: "C a read outside, after its folder's grant",
             call: Call::Read("/etc/hosts"),
             granted: &["read(/private/etc/**)", "read(/etc/**)"],
+            // No read grant is offered on Windows, so there it is asked once each time.
+            want: if cfg!(windows) {
+                Want::Once("reads outside the workspace")
+            } else {
+                Want::Allow
+            },
             ..ASK
         },
     ]);
@@ -1524,6 +1541,10 @@ async fn a_request_without_a_pattern_never_grants_the_tool_on_allow_session() {
 /// saved to the project.
 #[tokio::test]
 async fn a_read_outside_and_a_risk_are_allowed_for_the_session() {
+    // Read rules are not offered on Windows (`read_grant`).
+    if cfg!(windows) {
+        return;
+    }
     let dir = tmp("c-session");
     let outside = tmp("c-session-outside");
     std::fs::write(outside.join("a.txt"), "a\n").unwrap();
