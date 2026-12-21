@@ -6,10 +6,15 @@
 //! temporary folder, which commands may write), and `HOME` points there for the whole
 //! binary. Each test is skipped where this computer has no mechanism, unless
 //! `LOW_SANDBOX_REQUIRE=1`.
+//!
+//! Each mechanism is held to what docs/sandbox.md says it does. Seatbelt does all of it.
+//! bubblewrap hides the secrets and keeps the protected paths that exist read-only, but a
+//! folder above one can be renamed. Landlock enforces neither the read-deny list nor the
+//! protected paths inside the roots.
 
 use low_core::config::{Config, Paths};
 use low_core::sandbox::{self, Sandbox, Session};
-use low_types::SandboxState;
+use low_types::{SandboxKind, SandboxState};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, LazyLock};
@@ -156,6 +161,25 @@ async fn run(f: &Fixture, line: &str) -> (Option<i32>, String) {
     (o.status.code(), s)
 }
 
+/// Whether `out` has the words of the sandbox refusing: Seatbelt says "Operation not
+/// permitted"; on Linux a read-only mount, a file hidden behind `/dev/null`, a folder
+/// hidden behind an empty tmpfs, a mount point that cannot move, a Landlock or seccomp
+/// denial and the empty network namespace say it in their own words.
+fn refused(kind: SandboxKind, out: &str) -> bool {
+    let words: &[&str] = match kind {
+        SandboxKind::Seatbelt => &["Operation not permitted"],
+        _ => &[
+            "Operation not permitted",
+            "Permission denied",
+            "Read-only file system",
+            "No such file or directory",
+            "Device or resource busy",
+            "Network is unreachable",
+        ],
+    };
+    words.iter().any(|w| out.contains(w))
+}
+
 /// The temporary folder, a root of every session, with links resolved.
 fn temp() -> PathBuf {
     low_types::fs::canonicalize(std::env::temp_dir()).unwrap()
@@ -190,6 +214,10 @@ async fn low_s_own_secrets_and_token_files_cannot_be_read() {
     else {
         return;
     };
+    if f.sb.kind() == SandboxKind::Landlock {
+        eprintln!("skipped: Landlock does not enforce the read-deny list (docs/sandbox.md)");
+        return;
+    }
     let (_, out) = run(&f, "cat ~/notes.txt").await;
     assert_eq!(
         out, "plain\n",
@@ -206,7 +234,7 @@ async fn low_s_own_secrets_and_token_files_cannot_be_read() {
             file.display()
         );
         assert_ne!(code, Some(0), "{}: {out}", file.display());
-        assert!(out.contains("Operation not permitted"), "{out}");
+        assert!(refused(f.sb.kind(), &out), "{out}");
     }
     // Nor through a link made in the project.
     let creds = f.paths.config.join("credentials.toml");
@@ -227,6 +255,11 @@ async fn the_session_s_control_files_cannot_be_written() {
     let Some(f) = fixture("control", |_, _| {}).await else {
         return;
     };
+    let kind = f.sb.kind();
+    if kind == SandboxKind::Landlock {
+        eprintln!("skipped: Landlock leaves the session's protected files writable");
+        return;
+    }
     assert!(f.session.starts_with(f.paths.sessions_dir()));
     write(&f.session.join("procs.json"), "{\"next\":1,\"running\":[]}");
     // The session's folder itself stays writable.
@@ -259,9 +292,13 @@ async fn the_session_s_control_files_cannot_be_written() {
         0,
         "{code:?} {out}"
     );
-    assert!(out.contains("Operation not permitted"), "{out}");
+    assert!(refused(kind, &out), "{out}");
     for name in sandbox::CONTROL_FILES {
         let p = f.session.join(name);
+        // bubblewrap keeps read-only only what is there when the command starts.
+        if kind == SandboxKind::Bwrap && !p.exists() {
+            continue;
+        }
         let before = std::fs::read(&p).ok();
         let target = f.project.join("target-of-link");
         let (code, out) = run(
@@ -279,7 +316,7 @@ async fn the_session_s_control_files_cannot_be_written() {
             before,
             "{name} changed: {code:?} {out}"
         );
-        assert!(out.contains("Operation not permitted"), "{name}: {out}");
+        assert!(refused(kind, &out), "{name}: {out}");
     }
 }
 
@@ -310,7 +347,7 @@ async fn tool_caches_go_to_the_project_s_cache_and_home_stays_closed() {
     for away in ["~/x", "~/Library/Caches/x", "~/.cache-x"] {
         let (code, out) = run(&f, &format!("echo x > {away}")).await;
         assert_ne!(code, Some(0), "{away}: {out}");
-        assert!(out.contains("Operation not permitted"), "{away}: {out}");
+        assert!(refused(f.sb.kind(), &out), "{away}: {out}");
     }
     assert!(!f.home.join("x").exists());
     // A compiler's module cache, cold: it builds in the project's cache.
@@ -341,7 +378,7 @@ async fn with_the_network_off_a_connection_out_is_refused() {
     )
     .await;
     assert_ne!(code, Some(0), "{out}");
-    assert!(out.contains("Operation not permitted"), "{out}");
+    assert!(refused(f.sb.kind(), &out), "{out}");
     assert!(
         t.elapsed() < std::time::Duration::from_millis(2500),
         "it waited: {out}"
@@ -352,7 +389,8 @@ async fn with_the_network_off_a_connection_out_is_refused() {
 /// above it that another root holds, and putting a forged one in its place: LOW reads
 /// `procs.json` and runs `.git/hooks` outside the sandbox. Ordinary work in the roots
 /// still goes on: files and folders made, renamed and deleted, a repository committed to,
-/// a build's tree of folders.
+/// a build's tree of folders. Seatbelt's alone: a Linux mount does not keep the folder
+/// above it in place (docs/sandbox.md).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_protected_file_cannot_be_swapped_by_renaming_a_folder_above_it() {
     let _g = ONE.lock().await;
@@ -385,6 +423,11 @@ async fn a_protected_file_cannot_be_swapped_by_renaming_a_folder_above_it() {
     else {
         return;
     };
+    if f.sb.kind() != SandboxKind::Seatbelt {
+        eprintln!("skipped: only Seatbelt keeps a folder above a protected path in place");
+        let _ = std::fs::remove_dir_all(&f.low);
+        return;
+    }
     let work = f.project.parent().unwrap().parent().unwrap().to_path_buf();
     let hook = f.project.join(".git/hooks/pre-commit");
     let procs = f.session.join("procs.json");
