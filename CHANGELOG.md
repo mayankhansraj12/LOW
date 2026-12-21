@@ -6,6 +6,159 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+Links to files open, the agent works a task through, Allow everything stops asking, the
+sandbox says the truth about itself, up to 24 sub-agents at once, and a calmer look.
+
+### Added
+- **`read` shows image files.** Reading a PNG, JPEG, GIF or WebP gives a model that reads
+  images the image itself, made smaller as an attached image is, so it can look at what
+  it made (a chart, a page, a frame of a video). A model that reads no images is told so.
+- **Open todo items keep the turn going.** When the model ends its turn with items of its
+  todo list not done, LOW names them to the model once and it goes on: it finishes them,
+  or updates the list and answers.
+- **The sandbox's state beside the mode, in every mode.** "sandbox on", "sandbox on ·
+  network", "sandbox off"; "sandbox unavailable" and "sandbox check failed" in the warning
+  colour, in the Mac app, the LOW app and the terminal. A command that ran outside the
+  sandbox says "outside the sandbox" on its row, and so does a background command.
+- **Sub-agents on a local model run as many at once as the computer allows.** With
+  `[agents] local = true`, LOW starts its llama-server with one slot for the conversation
+  and one for each sub-agent that fits beside it with the same context window, at most
+  half the CPU threads and at most 24. The conversation keeps its own slot and prompt
+  cache. With `local` off the server starts exactly as before. Settings › Advanced ›
+  Sub-agents › On this computer shows the number for the model loaded now.
+- **Settings rows: Most steps for one message, and Allow everything as the default mode.**
+  Context › Most steps for one message sets `[agent] max_steps`. `[permissions]
+  default_mode` may be `allow-all`: it applies only in folders where Allow everything was
+  confirmed, and only from your own `config.toml`, never from a project's settings;
+  elsewhere a chat starts in Ask and says why.
+- **Links in the terminal open with a click.** With the mouse on, a click on a link in an
+  answer opens it: a file, or a `path:line` reference, with its default application; a web
+  or mail address in the browser.
+
+### Changed
+- **Allow everything no longer asks before a command leaves the sandbox.** You confirmed
+  the mode for the folder, so a command the sandbox stopped runs again outside it without
+  a prompt. It still asks once for what the sandbox is there to keep out: reading a
+  credential store or saved passwords, running as administrator, a download piped into a
+  shell, and what LOW cannot read. What cannot be undone, your own `ask` rules and a new
+  domain under the network allowlist still ask; `deny` rules, credential stores for LOW's
+  own tools and edits outside the project are still refused. Set `[sandbox]
+  always_ask_to_leave = true` to be asked every time, in every mode.
+- **Leaving the sandbox, a flagged command and a read outside the project can be allowed
+  for the session.** In the other modes "this pattern" allows the same pattern outside
+  the sandbox ("Allow npm install outside the sandbox for this session"), the same command
+  line, or the folder, until the session ends. Nothing is saved to the project, and
+  running as administrator or what cannot be undone is still asked every time. The
+  approval says what its session grant covers, and why it is limited when it is.
+- **Sub-agents that ask the same thing are asked once.** One answer, "once" and "deny"
+  included, goes to each of them, and each shows as waiting while the question is open.
+- **A rule covers its command behind `timeout`, `nice`, `time`, `nohup`, `stdbuf`,
+  `command` and `env NAME=value`.** `timeout 120 cargo test` offers `bash(cargo test*)`,
+  which then allows `timeout 60 cargo test -p x` and plain `cargo test`. An option a
+  wrapper's table does not know, or one that changes what runs (`env -S`, `-C`, `-i`,
+  `time -o`, `xargs -J`), keeps the command as written.
+- **More read-only commands run without a rule.** `sed -n` and `sed` that only prints,
+  `awk` that only prints, `ps`, `lsof`, `xxd`, checksums, `sysctl` and `defaults read`,
+  `plutil -p`, `ffprobe` on files with display options, a tool's `--version`, and git's
+  listing forms (`git -C dir status`, `stash list`, `tag`, `config --get`, `reflog`,
+  `worktree list`).
+- **The agent works a task through.** The prompt for cloud models now tells the model to
+  understand each requirement, plan with `todo`, finish the whole task rather than a first
+  draft, hand independent parts to sub-agents, check the result against the request
+  (looking at images, charts and pages it made) and fix what falls short. The last answer
+  says what was done, how it was checked and what is left. Local models get one line on
+  checking the result; sub-agents check that their report covers the task. The `task`
+  description says what sub-agents are good for and how to brief one.
+- **200 steps a message, and a report at the limit.** The step limit is `[agent]
+  max_steps` (200, was 50; `--max-steps` still overrides it). At the limit the model is
+  asked once more, without running tools, to say what is done, what is not and what it
+  would do next. Sub-agents get 40 steps (was 25) and give the same report.
+- **Claude models may write 32,000 tokens a request.** A long `write` is no longer cut off
+  at 8,192 on Anthropic's API; other routes keep 8,192, and `--max-tokens` sets it exactly.
+- **Up to 24 sub-agents at once on a cloud model.** `[agents] parallel` and
+  `[providers.<id>] parallel` take 1 to 24 (8 by default, was 4 and at most 8), one step
+  starts up to 24, and `low settings set` refuses a number outside the range. The ChatGPT
+  plan follows the setting too; a rate limit still halves the number and a quiet minute
+  gives one back. `[agents] turn_max_tokens` defaults to 3,000,000, so many at once each
+  have room for a real job.
+- **What runs moves, and the working indicator is easy to see.** Running tools and
+  sub-agents turn their spinner in the Mac app, the LOW app and the terminal. The working
+  indicator draws the mark in the text colour, with a bright light, a glow and a short
+  trail. On a long transcript the LOW app keeps at least 20 frames a second (12 when the
+  window has no focus); before, it could fall under 3.
+- **The built-in themes have no yellow left.** Warnings use a calmer apricot (`#e6b48c`
+  dark, `#8a5826` light, `#ffb866` high contrast), numbers in code take the tool colour,
+  the high-contrast theme's user and tool colours are periwinkle and lavender, and the
+  third chart series is violet. Every contrast target still holds. Accept edits shows a
+  neutral ring: it is a setting, not a caution. The terminal's Settings says the context
+  meter takes the warning colour, no longer that it turns yellow.
+- **Tests run in the background.** A local `scripts/swift.sh test` no longer shows
+  windows or takes focus: the Mac app's UI tests lay their views out in windows that are
+  never brought on screen, and the test process never becomes an active app.
+  `LOW_UI_TESTS=1` opts into on-screen windows, as CI runs them; the smoke scripts run the
+  app's self-test window only with it. The Mac app's capture modes never take focus. CI
+  requires the sandbox in the macOS test job.
+
+### Fixed
+- **A link to a file in an answer opens the file.** A link such as `[clip](out/my
+  clip.mp4)`, `out/my%20clip.mp4`, `~/…` or `file:///…` reached the apps as written, so
+  clicking it said no application could open it, or opened the browser. A link to a local
+  file is now a file reference found in the session's folder: the Mac app and the LOW app
+  open it with the file's default application, a folder in the file manager, a file no
+  application takes is shown there, and a file that is gone says so. A video or an image
+  the session made opens as the file too, not as its diff, which has no lines. A link or
+  `path:line` chip in the LOW app's plan opens its file.
+- **The LOW app shows folders in the file manager, not the web browser.** Show in the file
+  manager, Open logs, a sub-agent's or a command's log, the model's server log and an
+  attachment's file went to the browser as `file:` addresses. They now open with the
+  system's own opener: a folder or a selected file in the file manager, a file with its
+  default application.
+- **Each session says its own sandbox.** A session keeps the sandbox it was opened with,
+  but the apps showed Settings as they are now, so a session opened with the sandbox off
+  could read "Allow everything · sandbox on". The status line and the Allow everything
+  confirmation now say the session's own sandbox; the confirmation no longer says "cannot
+  use the network" with the allowlist, nor "Sandbox off" while commands are refused.
+  Settings says when the sandbox is switched on but there is none on the computer.
+- **`low doctor` says first whether commands run in the sandbox.** It printed "verified"
+  even with the sandbox off. It now leads with on, off, unavailable or refused, and why,
+  then what the check found; Copy diagnostics carries the same lines. The README and
+  SECURITY.md say that the sandbox is off until you turn it on.
+- **Sandboxed commands can no longer read LOW's own credentials or other tools' tokens.**
+  `credentials.toml`, the sign-in state, and the token files of cargo, pip, gem, hub,
+  Terraform, Vault and psql are on the sandbox's deny list.
+- **Sandboxed commands can no longer forge what LOW reads back outside the sandbox.** The
+  background commands' list, the checkpoints' manifest and the `spill/` folder are
+  read-only inside it, and on macOS a folder that holds a protected path cannot be
+  renamed away and replaced. A rewind or a revert writes nothing through a folder that
+  became a link, and logs and long outputs are never read or written through one.
+- **Compilers work inside the sandbox.** `clang -fmodules` and `swiftc` failed on a cold
+  module cache. Sandboxed commands now get `CLANG_MODULE_CACHE_PATH` and `GOCACHE` in a
+  cache folder of the project's own; your own cache folders stay closed.
+- **`diskutil list`, `fdisk -l`, `parted -l` and `find … -exec grep` in the home folder
+  no longer stop Allow everything.** Only destructive disk verbs, and a `find` that
+  deletes, count as cannot be undone.
+- **The command classifier is read-only only where it is sure, for GNU and BSD tools
+  alike.** These now ask: git options that write or run a program in every spelling
+  (`grep -O`, `--open`, `remote -v add`, `branch <name>`); `sort -o`, `tree -o`, `find
+  -fprint`, `rg --pre`, `uniq`'s second file, `less -o`; a program named by a path
+  outside the system folders (`./node --version`); and a command behind a variable that
+  makes a program run another (`GIT_*`, `RUSTC_WRAPPER`, `NODE_OPTIONS`, pagers and
+  editors).
+- **Reduce motion is honoured everywhere.** `[app] reduce_motion` and `motion =
+  "reduced"` keep the working indicator and running marks still in the terminal and the
+  LOW app, and the Mac app now reads `reduce_motion` as well as the system's setting.
+- **The launch mark is centred on the chat area**, in the Mac app and the LOW app. With
+  the sidebar open it used to sit half a sidebar to the left of the chat.
+- **The Mac app reaches Allow everything only through its confirmation**, and no longer
+  shows a mode the engine refused.
+- **No images to a model that cannot read them.** Images that `read` or `recall` put in
+  tool results are replaced with a line for a model that reads no images, so a change of
+  model does not break the request.
+- **`low -p` and `low local plan` follow a local server's sub-agent slots**: each request
+  names its slot, and the printed command is the one the launch uses.
+- **An answer to a new domain's card while sub-agents run is no longer lost.** The
+  command waiting on that domain now goes on, or is refused, as the answer says.
+
 ## [0.3.2] - 2026-12-17
 
 Venice models offer the effort levels they take.
