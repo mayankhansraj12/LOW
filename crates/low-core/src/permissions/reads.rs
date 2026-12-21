@@ -459,8 +459,8 @@ fn awk_program(p: &str) -> bool {
     !actions.contains('>') && actions.split("||").all(|s| !s.contains('|'))
 }
 
-/// The string literals of an awk program that read as paths (`"/etc/x"`, `"~/.ssh/x"`):
-/// the classifier checks them as it checks the command's arguments.
+/// The string literals of an awk program that read as paths (`"/etc/x"`, `"~/.ssh/x"`,
+/// `"C:/Users/x"`): the classifier checks them as it checks the command's arguments.
 pub(super) fn awk_paths<'a>(prog: &str, args: &[&'a str]) -> Vec<&'a str> {
     if !matches!(prog, "awk" | "gawk" | "mawk" | "nawk") {
         return Vec::new();
@@ -485,7 +485,12 @@ pub(super) fn awk_paths<'a>(prog: &str, args: &[&'a str]) -> Vec<&'a str> {
             }
         }
         let lit = &body[..end];
-        if lit.starts_with('/') || lit.starts_with('~') {
+        let b = lit.as_bytes();
+        let drive = b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'/' | b'\\');
+        if lit.starts_with('/') || lit.starts_with('~') || drive {
             out.push(lit);
         }
         rest = body.get(end + 1..).unwrap_or("");
@@ -1244,6 +1249,21 @@ mod tests {
         assert!(awk(&["-v", "n=1", "{print n}"]));
         assert!(!awk(&["-f", "prog.awk", "a"]));
         assert!(!awk(&["-i", "inplace", "{print}", "a"]));
+    }
+
+    #[test]
+    fn awk_strings_that_read_as_paths_are_checked_as_paths() {
+        let prog = r#"BEGIN{getline a < "/etc/x"; getline b < "~/.ssh/k"; getline c < "C:/Users/me/.ssh/k"; getline d < "C:\Users\me\.netrc"; getline e < "rel/f"; print "x"}"#;
+        assert_eq!(
+            awk_paths("awk", &[prog]),
+            [
+                "/etc/x",
+                "~/.ssh/k",
+                "C:/Users/me/.ssh/k",
+                r"C:\Users\me\.netrc"
+            ]
+        );
+        assert!(awk_paths("sed", &[prog]).is_empty());
     }
 
     #[test]
