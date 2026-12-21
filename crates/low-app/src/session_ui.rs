@@ -1785,7 +1785,14 @@ impl SessionUi {
             }
             Action::ToggleThinking => self.toggle_thinking(),
             Action::OpenFile(path) => {
-                if self.state.changes.iter().any(|c| c.path == path) {
+                // A binary file's diff has no lines (a video, an image the session made):
+                // it opens as a file.
+                if self
+                    .state
+                    .changes
+                    .iter()
+                    .any(|c| c.path == path && !c.binary)
+                {
                     // The inspector shows the diff the engine sends (Changes, 6.9).
                     self.sink.send(Op::FileDiff { path });
                 } else {

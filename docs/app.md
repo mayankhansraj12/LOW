@@ -238,7 +238,8 @@ are laid out.
 - **Links in answers.** A web address opens in the browser. A link to a file (a path
   relative to the session's folder, an absolute path, `~/…` or a `file:` URL) and a
   `path:line` chip open the file with the system's default application for it, never the
-  browser; a file the session changed opens in Review instead. A folder opens in the file
+  browser; a text file the session changed opens in Review instead (a binary one, such as
+  a video it made, has no lines to review and opens as the file). A folder opens in the file
   manager, and a file no application opens is shown there. A file that is gone says so:
   "Could not open out/clip.mp4: it is not there any more".
 - **Reasoning** reads "Thinking · 96 words" while it streams and "Thought 14 s" after.

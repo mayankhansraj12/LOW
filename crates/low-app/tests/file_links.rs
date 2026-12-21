@@ -116,6 +116,17 @@ fn answer(text: &str) -> Event {
 
 /// The session view in `cwd` showing `text` as an answer, opening files with `opener`.
 fn view(cwd: &Path, text: &str, opener: Opener, rec: &Recorder) -> Harness<'static, SessionUi> {
+    view_with(cwd, text, opener, rec, Vec::new())
+}
+
+/// [`view`] of a session that changed the files in `changes`.
+fn view_with(
+    cwd: &Path,
+    text: &str,
+    opener: Opener,
+    rec: &Recorder,
+    changes: Vec<low_types::FileChangeSummary>,
+) -> Harness<'static, SessionUi> {
     let opts = GuiOptions {
         theme: low_view::theme::low_dark(),
         themes_dir: cwd.join(".ui/themes"),
@@ -123,7 +134,11 @@ fn view(cwd: &Path, text: &str, opener: Opener, rec: &Recorder) -> Harness<'stat
         prefs_file: cwd.join(".ui/ui.toml"),
         auto_allowed: false,
     };
-    let mut ui = SessionUi::new(&snapshot(cwd), Box::new(rec.clone()), opts);
+    let snap = Snapshot {
+        changes,
+        ..snapshot(cwd)
+    };
+    let mut ui = SessionUi::new(&snap, Box::new(rec.clone()), opts);
     ui.set_opener(opener);
     ui.apply(&answer(text));
     let mut h = Harness::builder()
@@ -202,6 +217,51 @@ fn a_link_to_a_file_opens_it_from_the_session_folder() {
         assert!(browsed.is_empty(), "not through the browser: {browsed:?}");
         assert!(toasts(&mut h).is_empty());
         assert!(rec.0.lock().unwrap().is_empty(), "no diff asked for");
+    }
+}
+
+/// A link to a text file the session changed shows its diff; one to a binary file it made
+/// (the video) opens the file, as its diff has no lines.
+#[test]
+fn a_link_to_a_changed_file_shows_its_diff_unless_it_is_binary() {
+    let dir = tmp("changed");
+    let clip = write(&dir, "out/clip.mp4");
+    write(&dir, "src/lib.rs");
+    let changes = vec![
+        low_types::FileChangeSummary {
+            path: "src/lib.rs".into(),
+            added: 2,
+            edits: 1,
+            ..Default::default()
+        },
+        low_types::FileChangeSummary {
+            path: "out/clip.mp4".into(),
+            created: true,
+            edits: 1,
+            hunks: Some(0),
+            binary: true,
+            ..Default::default()
+        },
+    ];
+    for (md, words) in [
+        ("[the code](src/lib.rs)", "the code"),
+        ("[the clip](out/clip.mp4)", "the clip"),
+    ] {
+        let (opener, opened) = recording(None);
+        let rec = Recorder::default();
+        let mut h = view_with(&dir, md, opener, &rec, changes.clone());
+        click_text(&mut h, words);
+        let ops = rec.0.lock().unwrap().clone();
+        if words == "the code" {
+            assert!(opened.lock().unwrap().is_empty(), "{md}");
+            assert!(
+                matches!(ops.as_slice(), [Op::FileDiff { path }] if path == "src/lib.rs"),
+                "{ops:?}"
+            );
+        } else {
+            assert_eq!(*opened.lock().unwrap(), std::slice::from_ref(&clip));
+            assert!(ops.is_empty(), "no diff asked for: {ops:?}");
+        }
     }
 }
 
