@@ -39,9 +39,10 @@ pub struct Cli {
     #[arg(long, value_name = "TEXT")]
     pub system: Option<String>,
 
-    /// Maximum output tokens per model request.
-    #[arg(long, value_name = "N", default_value_t = 8192)]
-    pub max_tokens: u32,
+    /// Maximum output tokens per model request [default: 32000 for a Claude model on
+    /// Anthropic's API, 8192 elsewhere].
+    #[arg(long, value_name = "N")]
+    pub max_tokens: Option<u32>,
 
     /// Print the model's reasoning (to stderr) in `-p` text mode.
     #[arg(long)]
@@ -69,9 +70,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub dangerously_allow_all: bool,
 
-    /// Maximum model requests per turn.
-    #[arg(long, value_name = "N", default_value_t = 50)]
-    pub max_steps: u32,
+    /// Maximum model requests per message [default: `[agent] max_steps`, 200]. At the
+    /// limit the model is asked, without tools, what is done and what is not.
+    #[arg(long, value_name = "N")]
+    pub max_steps: Option<u32>,
 
     /// Answer directly without tools (plain chat).
     #[arg(long)]
@@ -345,6 +347,7 @@ impl Cli {
             auto_allowed: self.dangerously_auto || self.dangerously_allow_all,
             allow_all: self.dangerously_allow_all,
             allow_all_acked: None,
+            // Not given: the route's (`default_output`).
             max_output: self.max_tokens,
             reasoning: self.effort,
             max_steps: self.max_steps,
@@ -352,5 +355,26 @@ impl Cli {
             headless,
             trusted: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_and_output_are_left_to_config_and_route_unless_given() {
+        let p = std::path::PathBuf::from("/p");
+        let plain = Cli::parse_from(["low"]).session_options(p.clone(), false);
+        assert_eq!((plain.max_steps, plain.max_output), (None, None));
+        let given = Cli::parse_from(["low", "--max-steps", "300", "--max-tokens", "16000"])
+            .session_options(p.clone(), false);
+        assert_eq!(
+            (given.max_steps, given.max_output),
+            (Some(300), Some(16_000))
+        );
+        // The old default, asked for, is honoured: it is not "not given".
+        let asked = Cli::parse_from(["low", "--max-tokens", "8192"]).session_options(p, false);
+        assert_eq!(asked.max_output, Some(8192));
     }
 }

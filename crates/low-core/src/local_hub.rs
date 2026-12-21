@@ -717,6 +717,7 @@ impl LocalHub {
             l.task.abort();
         }
         let stopped = self.starter.stop(model).await?;
+        local::forget_slots(model);
         self.send(model, ServerEvent::Exited { code: None });
         Ok(loading || stopped)
     }

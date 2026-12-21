@@ -37,7 +37,7 @@ fn memory_here(t: &TerminalState) -> Vec<Item> {
 /// The help of the rows the apps leave without one (plan-tui-settings 3.10, new words).
 fn help(id: &str) -> Option<&'static str> {
     Some(match id {
-        "context.warn_pct" => "The context meter turns yellow at this fill.",
+        "context.warn_pct" => "The context meter takes the warning colour at this fill.",
         "context.compact_pct_local" | "context.compact_pct_cloud" => {
             "The fill of the context window at which LOW compacts the conversation, or \
              suggests it."

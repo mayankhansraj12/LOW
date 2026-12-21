@@ -120,9 +120,12 @@ pub struct ComposerProps<'a> {
     /// what reading the conversation again costs when the local model's cache holds
     /// another session ("This session is not in the model's cache: …").
     pub note: Option<&'a str>,
-    /// Commands run inside the OS sandbox (`None`: not known): "Allow everything · sandbox
-    /// on" on the idle status line.
-    pub sandbox: Option<bool>,
+    /// How the session runs its commands, as the host says (`None`: not said): the chip
+    /// beside the mode picker, and "Allow everything · sandbox on" on the idle status line.
+    pub sandbox: Option<&'a low_types::SessionSandbox>,
+    /// The sandbox as Settings has it now: the chip's tooltip says when it differs from the
+    /// session's own.
+    pub sandbox_now: Option<&'a low_types::SandboxStatus>,
     /// The files that go with the message: the tray inside the box, above the text.
     pub tray: Option<&'a Tray>,
     /// Why Send waits for the tray: a file read, or a choice to make.
@@ -159,7 +162,8 @@ impl<'a> ComposerProps<'a> {
             activity: None,
             plan: false,
             note: None,
-            sandbox: None,
+            sandbox: state.sandbox.as_ref(),
+            sandbox_now: None,
             tray: None,
             hold: None,
             files_line: None,
@@ -225,6 +229,29 @@ fn plan_badge(ui: &mut Ui, look: &Look) {
         ui.ctx()
             .open_url(egui::OpenUrl::new_tab(low_types::CHATGPT_USAGE_URL));
     }
+}
+
+/// Beside the mode picker: how the session runs its commands, in `small` text ("sandbox
+/// on", "sandbox off"; `text_muted`, the warning colour only when commands are refused or
+/// there is no sandbox here), and on hover what that means ([`low_view::sandbox::tip`]).
+fn sandbox_chip(
+    ui: &mut Ui,
+    look: &Look,
+    sb: &low_types::SessionSandbox,
+    mode: PermissionMode,
+    now: Option<&low_types::SandboxStatus>,
+) {
+    let c = look.colors();
+    let chip = low_view::sandbox::chip(sb);
+    let ink = if chip.warn { c.warning } else { c.text_muted };
+    ui.add_space(look.tokens().space.sp6);
+    let g = look.layout(ui.ctx(), chip.text, Type::Small, ink, Fit::Extend);
+    let (r, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    ui.painter().galley(r.min, g, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, chip.text));
+    let tip = low_view::sandbox::tip(sb, mode, now);
+    crate::ui::widgets::tooltip::show(&resp, &tip, None);
+    ui.add_space(look.tokens().space.sp6);
 }
 
 /// Where a session's model runs: as the host says (`AppState::place`, from the snapshot
@@ -860,6 +887,9 @@ pub fn composer_area(
     );
     if all {
         out.push(DockAction::AllowEverything);
+    }
+    if !compact_window && let Some(sb) = props.sandbox {
+        sandbox_chip(&mut row, &look, sb, state.mode, props.sandbox_now);
     }
     let (_, model) = pickers::model_picker(
         &mut row,

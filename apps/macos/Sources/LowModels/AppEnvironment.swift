@@ -40,7 +40,17 @@ public struct UserNote: Sendable, Hashable {
 }
 
 @MainActor public protocol URLOpener: AnyObject, Sendable {
+    /// A web page, a mail address or a folder, in the system's handler for it.
     func open(_ url: URL)
+    /// Whether a file or folder that is there opens in an application without surprises:
+    /// one is registered for its type, and it is not a program, an app or a script that
+    /// would run.
+    func canOpen(_ url: URL) -> Bool
+    /// A file or folder in its default application (a folder in the file manager); when
+    /// the open fails, it is shown selected in the file manager instead.
+    func openFile(_ url: URL)
+    /// The file manager, with the file selected.
+    func reveal(_ url: URL)
 }
 
 /// Layout state that outlives the app: sidebar width, open sessions, drafts.
@@ -94,12 +104,6 @@ public protocol Ticker: Sendable {
         theme = hello.theme
         showThinking = hello.showThinking
         sandbox = hello.sandbox
-    }
-
-    /// Commands run inside the OS sandbox: it is on and its check passed. `nil` from a host
-    /// that has not said.
-    public var sandboxOn: Bool? {
-        sandbox.map { $0.enabled && $0.state == .verified }
     }
 
     public var commands: [CommandInfo] { hello?.commands ?? [] }
@@ -187,9 +191,17 @@ public struct AppEnvironment: Sendable {
 }
 
 @MainActor public final class RecordingURLOpener: URLOpener {
+    /// What `open` and `openFile` were given.
     public private(set) var opened: [URL] = []
+    /// What `reveal` was given.
+    public private(set) var revealed: [URL] = []
+    /// File extensions no application is registered for.
+    public var unknownTypes: Set<String> = []
     public init() {}
     public func open(_ url: URL) { opened.append(url) }
+    public func canOpen(_ url: URL) -> Bool { !unknownTypes.contains(url.pathExtension) }
+    public func openFile(_ url: URL) { opened.append(url) }
+    public func reveal(_ url: URL) { revealed.append(url) }
 }
 
 @MainActor public final class MemoryDefaults: Defaults {

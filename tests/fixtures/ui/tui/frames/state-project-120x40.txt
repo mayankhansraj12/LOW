@@ -26,7 +26,7 @@
                         │ · Keep the instructions cach… not set · yours: 1 hour ▾ ●│
                         │ · Keep the conversation c… not set · yours: 5 minutes ▾ ●│
                         │ · Remind the model to say what… [ ] not set · yours: on ●│
-                        │                                                          │
+                        │ · Most steps for one message       not set · yours: 200 ●│
                         │                                                          │
                         │                                                          │
                         │                                                          │

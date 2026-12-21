@@ -388,8 +388,8 @@ fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
         stop: StopReason::ToolUse,
     };
     let todo = serde_json::json!({"todos": [
-        {"text": "Find why number() rejects leading zeros", "status": "in_progress"},
-        {"text": "Fix it and run the tests", "status": "pending"},
+        {"text": "Find why number() rejects leading zeros", "status": "done"},
+        {"text": "Fix it and run the tests", "status": "done"},
     ]});
     let mut edit = calls(vec![(
         "e1",

@@ -60,8 +60,8 @@ pub struct StatusProps<'a> {
     pub local: bool,
     /// `context.auto_compact` is on.
     pub auto_compact: bool,
-    /// Commands run inside the OS sandbox (`None`: not known).
-    pub sandbox: Option<bool>,
+    /// How the session runs its commands (`None`: not said).
+    pub sandbox: Option<&'a low_types::SessionSandbox>,
 }
 
 /// What the user asked for from the status line that the session carries out.
@@ -129,18 +129,17 @@ pub fn line(props: &StatusProps<'_>) -> StatusLine {
 }
 
 /// An idle session in Allow everything says so first (plan-frontier 3.1.3): "Allow
-/// everything · sandbox on" (or off; left out while the host has not said), then what the
-/// line said.
+/// everything · sandbox on" (or off, unavailable, …: the session's own, left out while the
+/// host has not said), then what the line said.
 fn allow_all(props: &StatusProps<'_>, activity: Activity<'_>, l: StatusLine) -> StatusLine {
     let idle = matches!(activity, Activity::Fresh | Activity::Done(_));
     if !idle || props.state.mode != low_types::PermissionMode::AllowAll {
         return l;
     }
-    let sandbox = match props.sandbox {
-        Some(true) => " · sandbox on",
-        Some(false) => " · sandbox off",
-        None => "",
-    };
+    let sandbox = props
+        .sandbox
+        .map(|s| format!(" · {}", low_view::sandbox::chip(s).text))
+        .unwrap_or_default();
     let rest = format!("{}{}", l.text, l.detail);
     let rest = if rest.trim().is_empty() {
         String::new()
@@ -266,9 +265,10 @@ pub fn status_line(
         0.0
     };
     let glyph_w = match glyph {
-        // The working indicator: the mark at 16, the stepped spinner at 14 when reduced.
+        // The working indicator: the mark at 16, the stepped spinner at 14 in low-memory
+        // mode.
         Some(LineGlyph::Spinner | LineGlyph::SpinnerReading)
-            if look.motion != low_view::motion::Tier::Reduced =>
+            if crate::ui::widgets::status::working_mark(&look) =>
         {
             t.size.fixed.icon
         }

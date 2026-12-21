@@ -457,12 +457,14 @@ impl App {
             self.places = (Some(key), places);
         }
         let show = self.state.show_thinking;
+        let st = &self.state;
         self.cache.sync(
-            &self.state.cells,
+            &st.cells,
             &self.places.1,
             self.transcript_width,
             &self.pal,
             show,
+            &|c| st.outside_mark(c),
         );
     }
 

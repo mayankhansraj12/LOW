@@ -135,6 +135,12 @@ extension Look {
     /// second (3.8 and 10.3 agree since the frontier round).
     public var reducesMotion: Bool { motion == .reduced }
 
+    /// What runs stands still (5.9): the user asked for reduced motion (the system's
+    /// setting, `[app] reduce_motion`, `[app] motion = "reduced"`). Low-memory mode only
+    /// slows it: running spinners step 4 times a second, the working indicator is the
+    /// stepped glyph.
+    public var marksStill: Bool { reduceMotion || motionSetting == .reduced }
+
     /// The animation for something appearing or growing (`easing.enter`), or nil when
     /// motion is reduced.
     public func animation(_ speed: MotionSpeed) -> Animation? {

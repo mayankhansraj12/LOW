@@ -29,11 +29,10 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 /// The most sub-agents at once (`[agents] parallel`, `[providers.<id>] parallel`).
-pub const PARALLEL_MAX: u32 = 8;
-/// The most at once on the ChatGPT plan, until a live test says otherwise.
-pub const PLAN_PARALLEL: u32 = 4;
-/// The most `task` calls one answer starts; the rest are refused.
-pub const BATCH_MAX: usize = 16;
+pub const PARALLEL_MAX: u32 = 24;
+/// The most `task` calls one answer starts; the rest are refused. As many as may run at
+/// once, so one step can fill every slot.
+pub const BATCH_MAX: usize = PARALLEL_MAX as usize;
 /// A live sub-agent's steps kept in a snapshot.
 pub const STEPS_KEPT: usize = 50;
 
@@ -96,17 +95,24 @@ impl ChildOf {
     }
 }
 
-/// How many sub-agents run at once for a session on `model` (of `kind`): 1 for a local
-/// model, `[providers.<id>] parallel` when set, 1 for an OpenAI-compatible server on a
-/// private address, `[agents] parallel` (at most [`PLAN_PARALLEL`] on the ChatGPT plan)
-/// otherwise.
+/// How many sub-agents run at once for a session on `model` (of `kind`): on LOW's own
+/// llama-server (`local/<id>`), one for each slot its server has beside the
+/// conversation's ([`crate::local::server_slots`], which the computer decides), at least
+/// 1; else `[providers.<id>] parallel` when set; 1 for another local server (Ollama, a
+/// llama-server LOW did not start) and for an OpenAI-compatible server on a private
+/// address; `[agents] parallel` otherwise (the ChatGPT plan too: its rate limits halve the
+/// number while a batch runs, as any provider's do).
 pub fn parallel_for(cfg: &Config, model: &ModelRef, kind: ProviderKind) -> u32 {
-    if kind.is_local() {
-        return 1;
+    if kind == ProviderKind::LlamaServer && model.provider == "local" {
+        let slots = crate::local::server_slots(&model.model);
+        return slots.saturating_sub(1).clamp(1, PARALLEL_MAX);
     }
     let pc = cfg.providers.get(&model.provider);
     if let Some(n) = pc.and_then(|p| p.parallel) {
         return n.clamp(1, PARALLEL_MAX);
+    }
+    if kind.is_local() {
+        return 1;
     }
     if kind == ProviderKind::OpenAiCompat
         && pc
@@ -115,12 +121,17 @@ pub fn parallel_for(cfg: &Config, model: &ModelRef, kind: ProviderKind) -> u32 {
     {
         return 1;
     }
-    let n = cfg.agents.parallel();
-    if kind == ProviderKind::OpenAiResponses {
-        n.min(PLAN_PARALLEL)
-    } else {
-        n
-    }
+    cfg.agents.parallel()
+}
+
+/// Whether a sub-agent on `model` (of `kind`) reads its prompt into the conversation's own
+/// cache: on a local server, unless it is LOW's own with a slot for each sub-agent
+/// ([`crate::local::server_slots`]).
+pub fn shares_cache(model: &ModelRef, kind: ProviderKind) -> bool {
+    kind.is_local()
+        && !(kind == ProviderKind::LlamaServer
+            && model.provider == "local"
+            && crate::local::server_slots(&model.model) > 1)
 }
 
 /// Whether `url`'s host is this computer or a private network: loopback (`localhost`,
@@ -600,7 +611,7 @@ pub fn saved(log: &Path) -> std::io::Result<Snapshot> {
 }
 
 /// The notice when one step asked for more sub-agents than start from one step:
-/// "Only 16 sub-agents start from one step; 4 were not started."
+/// "Only 24 sub-agents start from one step; 4 were not started."
 pub fn too_many_notice(left_out: usize) -> String {
     let were = if left_out == 1 { "was" } else { "were" };
     format!("Only {BATCH_MAX} sub-agents start from one step; {left_out} {were} not started.")
@@ -799,9 +810,11 @@ mod tests {
     fn parallel_for_follows_the_model_and_the_provider() {
         let mut cfg = Config::default();
         let claude = ModelRef::new("anthropic", "claude");
-        assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 4);
+        assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 8);
         cfg.agents.parallel = 6;
         assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 6);
+        cfg.agents.parallel = 24;
+        assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 24);
         cfg.agents.parallel = 40;
         assert_eq!(
             parallel_for(&cfg, &claude, ProviderKind::OpenAi),
@@ -810,19 +823,28 @@ mod tests {
         cfg.agents.parallel = 0;
         assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 1);
 
-        // A local model: one, whatever is set.
+        // LOW's own local server: a slot each beside the conversation's, whatever is set;
+        // one until its server is known.
         let mut cfg = with_provider("local", "llama-server", None, Some(4));
         cfg.agents.parallel = 8;
-        let local = ModelRef::new("local", "qwen");
+        let local = ModelRef::new("local", "parallel-for-qwen");
         assert_eq!(parallel_for(&cfg, &local, ProviderKind::LlamaServer), 1);
-        assert_eq!(parallel_for(&cfg, &local, ProviderKind::Ollama), 1);
+        crate::local::note_slots("parallel-for-qwen", 4);
+        assert_eq!(parallel_for(&cfg, &local, ProviderKind::LlamaServer), 3);
+        crate::local::note_slots("parallel-for-qwen", 1);
+        assert_eq!(parallel_for(&cfg, &local, ProviderKind::LlamaServer), 1);
+        crate::local::forget_slots("parallel-for-qwen");
+        // Another local server: one, unless its provider says.
+        let ollama = ModelRef::new("ollama", "qwen");
+        assert_eq!(parallel_for(&cfg, &ollama, ProviderKind::Ollama), 1);
+        let cfg_ollama = with_provider("ollama", "ollama", None, Some(3));
+        assert_eq!(parallel_for(&cfg_ollama, &ollama, ProviderKind::Ollama), 3);
 
-        // The ChatGPT plan: `[agents] parallel`, at most four.
+        // The ChatGPT plan: `[agents] parallel`, as on any cloud model.
         let plan = ModelRef::new("chatgpt", "gpt-6.2-sol");
-        assert_eq!(
-            parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses),
-            PLAN_PARALLEL
-        );
+        assert_eq!(parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses), 8);
+        cfg.agents.parallel = 24;
+        assert_eq!(parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses), 24);
         cfg.agents.parallel = 2;
         assert_eq!(parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses), 2);
 
@@ -847,10 +869,10 @@ mod tests {
             None,
         );
         let hosted = ModelRef::new("hosted", "m");
-        assert_eq!(parallel_for(&cfg, &hosted, ProviderKind::OpenAiCompat), 4);
+        assert_eq!(parallel_for(&cfg, &hosted, ProviderKind::OpenAiCompat), 8);
 
-        // `[providers.<id>] parallel` wins over both, clamped to 1 to 8.
-        for (set, want) in [(3, 3), (0, 1), (12, PARALLEL_MAX)] {
+        // `[providers.<id>] parallel` wins over both, clamped to 1 to 24.
+        for (set, want) in [(3, 3), (0, 1), (24, 24), (30, PARALLEL_MAX)] {
             let cfg = with_provider(
                 "lan",
                 "openai-compatible",
@@ -866,6 +888,19 @@ mod tests {
         }
         let cfg = with_provider("chatgpt", "chatgpt", None, Some(6));
         assert_eq!(parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses), 6);
+    }
+
+    #[test]
+    fn only_a_server_without_slots_of_their_own_shares_the_conversations_cache() {
+        let claude = ModelRef::new("anthropic", "claude");
+        assert!(!shares_cache(&claude, ProviderKind::Anthropic));
+        let ollama = ModelRef::new("ollama", "qwen");
+        assert!(shares_cache(&ollama, ProviderKind::Ollama));
+        let local = ModelRef::new("local", "shares-cache-qwen");
+        assert!(shares_cache(&local, ProviderKind::LlamaServer));
+        crate::local::note_slots("shares-cache-qwen", 3);
+        assert!(!shares_cache(&local, ProviderKind::LlamaServer));
+        crate::local::forget_slots("shares-cache-qwen");
     }
 
     #[test]
@@ -1350,11 +1385,11 @@ mod tests {
         }
         assert_eq!(
             too_many_notice(4),
-            "Only 16 sub-agents start from one step; 4 were not started."
+            "Only 24 sub-agents start from one step; 4 were not started."
         );
         assert_eq!(
             too_many_notice(1),
-            "Only 16 sub-agents start from one step; 1 was not started."
+            "Only 24 sub-agents start from one step; 1 was not started."
         );
         assert_eq!(
             throttled_notice(2),

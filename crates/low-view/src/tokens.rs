@@ -1340,11 +1340,14 @@ table! {
         ambient_fps: u32,
         ambient_fps_balanced: u32,
         ambient_duty_pct: u32,
+        ambient_floor_fps: u32,
+        ambient_fps_unfocused: u32,
         spinner_fps: u32,
         spinner_fps_reading: u32,
         status_fps_background: u32,
         shimmer_ms: u32,
         working_ms: u32,
+        working_trail_ms: u32,
         pulse_ms: u32,
         tooltip_delay_ms: u32,
         toast_ms: u32,
@@ -1725,7 +1728,7 @@ mod tests {
         let p = Palette::resolve(&theme::high_contrast());
         let json = serde_json::to_value(&p).unwrap();
         assert_eq!(json["base"]["text_muted"], "#d2d2d2");
-        assert_eq!(json["user_bubble"], "#2d2d0e");
+        assert_eq!(json["user_bubble"], "#22242d");
         assert_eq!(json["hover"]["color"], "#ffffff");
         assert_eq!(json["hover"]["alpha"], 0.12);
         assert_eq!(json["high_contrast"], true);

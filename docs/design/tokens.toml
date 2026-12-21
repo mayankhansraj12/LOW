@@ -39,14 +39,14 @@ assistant = "#e4e4ec"
 thinking = "#8d8da1"
 tool = "#a8a8bc"
 success = "#7cc39a"
-warning = "#d6b06c"
+warning = "#e6b48c"
 error = "#e58f95"
 selection = "#2a2d4a"
 code = "#c3c6d8"
 diff_add = "#7cc39a"
 diff_del = "#e58f95"
 meter_ok = "#8f9dff"
-meter_warn = "#d6b06c"
+meter_warn = "#e6b48c"
 meter_crit = "#e58f95"
 
 [themes.low-dark.derived]
@@ -63,7 +63,7 @@ on_accent = "#141624"
 on_error = "#201415"
 quiet = "#858596"
 error_quiet = "#c196a3"
-warning_quiet = "#b9a68e"
+warning_quiet = "#c1a89e"
 success_quiet = "#8cb0a5"
 diff_add_quiet = "#8ab1a4"
 diff_del_quiet = "#c495a1"
@@ -90,14 +90,14 @@ assistant = "#15151f"
 thinking = "#6a6a7e"
 tool = "#55556a"
 success = "#1f7a4a"
-warning = "#8a5a0a"
+warning = "#8a5826"
 error = "#b83a44"
 selection = "#dfe3ff"
 code = "#33384d"
 diff_add = "#1f7a4a"
 diff_del = "#b83a44"
 meter_ok = "#3340c2"
-meter_warn = "#8a5a0a"
+meter_warn = "#8a5826"
 meter_crit = "#b83a44"
 
 [themes.low-light.derived]
@@ -114,7 +114,7 @@ on_accent = "#ffffff"
 on_error = "#ffffff"
 quiet = "#6c6c7e"
 error_quiet = "#8a4b5a"
-warning_quiet = "#735b3d"
+warning_quiet = "#735a4b"
 success_quiet = "#3e6b5d"
 diff_add_quiet = "#3a6d5b"
 diff_del_quiet = "#8f4958"
@@ -136,25 +136,25 @@ border = "#ffffff"
 text = "#ffffff"
 text_muted = "#d2d2d2"
 accent = "#00e5ff"
-user = "#ffff00"
+user = "#a9b4ff"
 assistant = "#ffffff"
 thinking = "#bdbdbd"
-tool = "#ffb000"
+tool = "#d4c6ff"
 success = "#00ff6a"
-warning = "#ffd000"
+warning = "#ffb866"
 error = "#ff9090"
 selection = "#303060"
 code = "#e0e0ff"
 diff_add = "#00ff6a"
 diff_del = "#ff9090"
 meter_ok = "#00e5ff"
-meter_warn = "#ffd000"
+meter_warn = "#ffb866"
 meter_crit = "#ff9090"
 
 [themes.high-contrast.derived]
 sidebar = "#000000"
 overlay = "#1e1e1e"
-user_bubble = "#2d2d0e"
+user_bubble = "#22242d"
 border_subtle = "#ffffff"
 border_strong = "#ffffff"
 text_strong = "#ffffff"
@@ -165,7 +165,7 @@ on_accent = "#002024"
 on_error = "#241414"
 quiet = "#d2d2d2"
 error_quiet = "#ff9090"
-warning_quiet = "#ffd000"
+warning_quiet = "#ffb866"
 success_quiet = "#00ff6a"
 diff_add_quiet = "#00ff6a"
 diff_del_quiet = "#ff9090"
@@ -366,7 +366,7 @@ dark_mix = 0.86
 plain = "code"
 keyword = "accent"
 string = "success"
-number = "warning"
+number = "tool"
 type = "tool"
 func = "user"
 comment = "thinking"
@@ -381,16 +381,18 @@ other = "border_strong"
 
 # The built-in themes' series, checked with the dataviz skill's palette validator
 # (frontier S3; OKLab x100, Machado 2009 at severity 1, adjacent pairs, since series only
-# touch their neighbours in a stack): the lit ink first, then magenta, yellow, aqua and
-# orange, never a status colour's role. No other order of these hues keeps `other` (grey,
-# next to the last slot) apart under protanopia.
-#   low-dark on surface:  L 0.48-0.70, chroma >= 0.10, worst CVD dE 11.1, normal 21.1,
-#                         every slot >= 3:1; other vs orange CVD 14.0, normal 22.8
+# touch their neighbours in a stack): the lit ink first, then magenta, violet, aqua and
+# orange, never a status colour's role and never yellow. No other order of these hues keeps
+# `other` (grey, next to the last slot) apart under protanopia.
+#   low-dark on surface:  L 0.48-0.70, chroma >= 0.10, worst CVD dE 12.8, normal 21.5,
+#                         every slot >= 3:1 (violet 3.4); other vs orange CVD 14.0,
+#                         normal 22.8
 #   high-contrast:        the same steps on #101010, every slot >= 3:1; other vs orange
 #                         CVD 18.0, normal 22.4
-#   low-light on white:   L 0.43-0.78, chroma >= 0.10, worst CVD dE 11.8, normal 20.5;
-#                         slots 2-5 are 2.0-2.9:1, so the chart is never the only place a
-#                         number is: the tooltip names every series and the table has them
+#   low-light on white:   L 0.43-0.78, chroma >= 0.10, worst CVD dE 12.6, normal 20.3;
+#                         slots 2, 4 and 5 are 2.5-2.9:1 (violet 3.9), so the chart is never
+#                         the only place a number is: the tooltip names every series and the
+#                         table has them
 #   mono:                 one grey ramp, light to dark (an ordinal ramp: monotone, each
 #                         step >= 0.06 L apart, the darkest 3.2:1); identity comes from the
 #                         legend's order and the 2 pt gaps between segments
@@ -399,15 +401,15 @@ other = "border_strong"
 ink_ramp = [0.85, 0.65, 0.5, 0.38, 0.28, 0.2]
 
 [chart.themes.low-dark]
-series = ["#7b87db", "#e24d8b", "#d28e05", "#00a888", "#e76624"]
+series = ["#7b87db", "#e24d8b", "#7052ea", "#00a888", "#e76624"]
 other = "#6a6a76"
 
 [chart.themes.low-light]
-series = ["#3340c2", "#ee7fac", "#f2a600", "#00b894", "#f47230"]
+series = ["#3340c2", "#ee7fac", "#8f6ae6", "#00b894", "#f47230"]
 other = "#85858e"
 
 [chart.themes.high-contrast]
-series = ["#7b87db", "#e24d8b", "#d28e05", "#00a888", "#e76624"]
+series = ["#7b87db", "#e24d8b", "#7052ea", "#00a888", "#e76624"]
 other = "#bdbdbd"
 
 [chart.themes.mono]
@@ -751,14 +753,17 @@ intro_ms = 2000         # the launch animation, the one exception to page_ms
 intro_max_ms = 2200     # what the self-test allows the launch
 stream_fps = 30         # text layouts a second while a reply streams
 stream_reveal_ms = 160  # the ink edge stays this long after a stream ends
-ambient_fps = 30        # the one ambient indicator, egui and the terminal (macOS composites its own)
+ambient_fps = 30        # what moves while work runs, egui and the terminal (macOS composites its own)
 ambient_fps_balanced = 15
-ambient_duty_pct = 8    # ambient frames use at most this share of one core
+ambient_duty_pct = 8    # ambient frames use at most this share of one core,
+ambient_floor_fps = 20  # but come at least this often (the tier's rate when lower), so they move
+ambient_fps_unfocused = 12  # an unfocused, visible window's ambient frames
 spinner_fps = 8         # the stepped glyph of the reduced tier
 spinner_fps_reading = 4
 status_fps_background = 4
 shimmer_ms = 1400       # one skeleton sweep
 working_ms = 1600       # the working indicator's dot: along the lower bar and back
+working_trail_ms = 200  # its trail: where the dot was this long before
 pulse_ms = 320          # a meter crossing its warning mark pulses once
 tooltip_delay_ms = 600
 toast_ms = 5000

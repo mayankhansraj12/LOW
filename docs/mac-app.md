@@ -103,7 +103,9 @@ Window tabs are off, and the window remembers its size and layout.
   widens a small window.
 
 **The message box** works as in [app.md](app.md#the-message-box): **+** (Attach files…
-⇧⌘I, Mention a file `@`, Command `/`, Remember a note in LOW.md `#`), the mode, the model
+⇧⌘I, Mention a file `@`, Command `/`, Remember a note in LOW.md `#`), the mode, the
+session's own sandbox ("sandbox on", "sandbox off", …; pointing at it says what that means
+for its commands, [sandbox.md](sandbox.md#what-each-session-says)), the model
 (your recent models first, then the rest, with "Filter models" and **Manage models**), the
 effort, and Send or Stop. Enter sends, Shift+Enter, ⌥Enter or ⌃J adds a line, ↑ in an
 empty box recalls your last messages, Tab accepts a completion, ⇧Tab changes the mode,
@@ -223,7 +225,14 @@ servers, Keybindings, Context, Projects, Advanced and About, with the same rows.
 Mac app:
 
 - There is no Renderer row: the app draws with AppKit and SwiftUI.
-- Appearance › Reduce motion follows System Settings › Accessibility › Display.
+- Appearance › Reduce motion follows System Settings › Accessibility › Display, and is
+  also on with `reduce_motion = true` under `[app]` in config.toml. With it (or with
+  Motion set to Reduced), the working indicator in the chat's status line stands still
+  with its light at the hole, and running spinners stand still. Otherwise the spinner of
+  what runs turns, in the accent colour: a running tool's row, a running sub-agent's
+  line, its row in the sub-agent sheet and in the Agents tab; in low-memory mode they
+  turn half as often and the working indicator is a stepped spinner. Spinners in buttons,
+  chips and pages that load are still.
 - The skills LOW found, each with a switch, are under Context.
 - General › Notifications says when macOS has notifications for LOW turned off, with
   **Open System Settings**.
@@ -233,6 +242,8 @@ Mac app:
   ([install.md](install.md)).
 - Advanced › Commands has the command limits; the shell on Windows is not shown, since the
   app runs on macOS only.
+- Advanced › Sub-agents › On this computer says how many sub-agents work at once on the
+  local model the helper loaded last, as the helper reports it when Settings opens.
 
 ## Models, usage and sessions
 
@@ -334,6 +345,14 @@ app's socket and passes each request on), or start it ([app.md](app.md#low-app))
 handle), `low://project/<path>` and `low://open?project=<path>&session=<id>`; any other
 link brings LOW to the front.
 
+A link in a message that names a file (a relative path, which is the session's folder's,
+an absolute path, a `~/` path or a `file:` URL, with or without spaces) opens the file in
+its default application, and a folder in Finder. A text file the session changed opens its
+diff in the inspector instead; a binary one, such as a video it made, has no lines to show
+and opens as the file. A file no application opens, or a program or script that would
+run, is shown selected in Finder; a file that is not there is said in a toast ("Could not
+open out/clip.mp4: it is not there"). Web and mail links open in the browser and Mail.
+
 ## For contributors
 
 ### What you need
@@ -356,7 +375,9 @@ scripts/swift.sh run LowApp --demo      # the app on a recorded conversation, no
 `scripts/swift.sh` runs `swift` in `apps/macos` with the full Xcode. The package and its
 targets are described in [architecture.md](architecture.md#the-mac-apps-swift-package).
 `--no-parallel` is how CI runs the tests: the UI tests drive the main run loop, and in
-parallel they wait on each other.
+parallel they wait on each other. A local run shows no window and takes no focus: the UI
+tests lay their views out in windows that are never ordered in. `LOW_UI_TESTS=1` orders
+them in, as CI does, and runs the tests marked `.shownWindow`.
 
 `--demo` replays `tests/fixtures/bridge/chat_basic.jsonl` through FakeHost (`--fixture
 NAME|PATH` picks another, `--pace-ms N` sets the speed, 30 by default). The app finds the
@@ -366,7 +387,9 @@ draws every screen of the design review (`mac-workspace-chat`, `mac-review-mode`
 variants) into `DIR` and exits. `--hero-frames DIR [--light]` draws the frames of the
 README's animated picture (the launch, then a message sent and answered on the agents
 screen) into `DIR` and exits; `scripts/hero-gif.sh` turns them into
-`docs/assets/hero-mac-dark.gif` and `hero-mac-light.gif`. `--help` lists the options.
+`docs/assets/hero-mac-dark.gif` and `hero-mac-light.gif`. Both draw in windows far off
+the screens and never become the active app, so they take no focus. `--help` lists the
+options.
 
 To run the integration tests against a real helper:
 
@@ -550,6 +573,8 @@ The self-test never posts notifications and keeps its preferences in memory.
 `scripts/smoke-mac.sh` does what CI does: bundles (passing on flags such as `--release`),
 checks the plist and the signature, and runs the demo self-test; `--app PATH` and
 `--dmg PATH` test something already built, `--host` adds the self-test on the real host.
+The self-test opens the app's window, so it runs only with `LOW_UI_TESTS=1` or where `CI`
+is set; otherwise the script skips it and says so.
 It points `LOW_HOME` at an empty temporary folder for everything it starts.
 
 The self-test's `attach` and `attach_drop` cases hold a tray of three files with a
@@ -608,9 +633,9 @@ of the Apple Developer Program.
 ### CI and releases
 
 - **CI** (`.github/workflows/ci.yml`, job `swift`, on `macos-26` with the runner's default
-  Xcode): `scripts/swift.sh build`, `scripts/swift.sh test --no-parallel` and
-  `scripts/swift.sh format lint --strict -r Sources Tests Package.swift`; `cargo build -p
-  low`; the Swift integration tests against that `low`
+  Xcode and `LOW_UI_TESTS=1`): `scripts/swift.sh build`, `scripts/swift.sh test
+  --no-parallel` and `scripts/swift.sh format lint --strict -r Sources Tests
+  Package.swift`; `cargo build -p low`; the Swift integration tests against that `low`
   (`LOW_HOST_BIN="$PWD/target/debug/low" scripts/swift.sh test --filter Integration`);
   `cargo xtask bundle-mac --sign -`; then `plutil -lint` on its `Info.plist`, the demo
   self-test of the bundle, and the `switch` and `history` cases on the bundled host with

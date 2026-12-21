@@ -446,6 +446,54 @@ fn the_shell_starts_on_the_users_keys_and_sends_a_user_command_expanded() {
     );
 }
 
+/// "Open logs" and a project's "Show in the file manager" go to the system's file manager,
+/// never to the web browser (which egui opens even a `file:` address in). The file manager
+/// is a recorder here, so nothing is launched.
+#[test]
+fn folders_are_shown_in_the_file_manager_not_the_browser() {
+    let mut env = Env::new("reveal", vec![]);
+    let dir = env.folder("proj");
+    env.host.add_project(&dir).unwrap();
+    let id = project_id(&env.host, &dir);
+    let mut shell = env.shell(AppModel::new(true), dir.clone(), None);
+    let shown: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+    let log = shown.clone();
+    let record: low_app::effects::PathFn = Arc::new(move |p: &Path| {
+        log.lock().unwrap().push(p.to_path_buf());
+        Ok(())
+    });
+    shell.set_files(low_app::effects::Files {
+        open: record.clone(),
+        reveal: record,
+    });
+    let mut h = harness(shell);
+    wait(&mut h, "the project", |h| {
+        h.state().model().project(&id).is_some()
+    });
+    h.state_mut()
+        .dispatch(AppAction::Ui(UiAction::RevealProject(id.clone())));
+    h.state_mut().dispatch(AppAction::Ui(UiAction::OpenLogs));
+    h.run();
+    let browsed: Vec<String> = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(browsed.is_empty(), "not through the browser: {browsed:?}");
+    let shown = shown.lock().unwrap().clone();
+    let project = low_types::fs::canonicalize(&dir).unwrap();
+    assert_eq!(
+        shown,
+        [project, env.paths.logs_dir()],
+        "the project's folder, then the logs folder"
+    );
+}
+
 #[test]
 fn an_idle_shell_requests_no_repaint() {
     let mut env = Env::new("idle", vec![vec![MockReply::text("done")]]);

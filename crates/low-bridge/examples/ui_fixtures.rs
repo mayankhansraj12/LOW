@@ -198,6 +198,7 @@ fn cell(index: usize, c: &vs::Cell) -> Cell {
         files: c.files.clone().into_boxed_slice(),
         process: c.process.clone(),
         call: (kind == CellKind::Tool).then(|| c.call.clone()).flatten(),
+        outside_sandbox: false,
     }
 }
 
@@ -351,6 +352,7 @@ fn attached(s: &AppState) -> SessionState {
             inputs: s.inputs.clone().map(Box::new),
             agents_off: s.agents_off,
             processes: s.running_processes() as u32,
+            sandbox: s.sandbox.clone(),
         },
         pending: s.pending.iter().map(pending).collect(),
         todos: s.todos.clone(),

@@ -107,7 +107,7 @@ struct TranscriptMarkdownTests {
         #expect(colours["str"] == look.color(.tool))
         #expect(colours["number"] == look.color(.user))
         #expect(colours["\"007\""] == look.color(.success))
-        #expect(colours["7"] == look.color(.warning))
+        #expect(colours["7"] == look.color(.tool))
         #expect(colours[")?;"] == look.color(.textMuted))
         #expect(colours[" (rest, n): (&"] == look.color(.code))
         #expect(
@@ -138,6 +138,26 @@ struct TranscriptMarkdownTests {
         let strike = try #require(last.text.runs.first { $0.strikethroughStyle != nil })
         #expect(String(last.text.characters[strike.range]) == "leading-zero check")
         #expect(strike.strikethroughStyle == .single)
+    }
+
+    @Test("a link to a path with spaces, brackets or accents is still a link, decoded once")
+    func fileLinks() throws {
+        let hrefs = [
+            "out dir/my clip.mp4", "out%20dir/my%20clip.mp4", "renders/[final] café.mp4",
+            "/tmp/100% done.txt", "low:file:out%20dir/my%20clip.mp4",
+        ]
+        for href in hrefs {
+            let text = renderer.inline(
+                [Span("the clip", .link, href: href)], role: .body, color: .text)
+            let url = try #require(text.runs.first?.link, "\(href)")
+            #expect(text.runs.first?.foregroundColor == look.color(.accent))
+            if href.hasPrefix("low:") {
+                #expect(url.absoluteString == href)
+            } else {
+                // What the transcript reads back as the file's path.
+                #expect(TranscriptModel.filePath(of: url) == href.removingPercentEncoding ?? href)
+            }
+        }
     }
 
     @Test("table rows become one grid; the header row in body_strong")

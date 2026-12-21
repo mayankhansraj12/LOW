@@ -10,6 +10,8 @@ struct AllowAllDialog: View {
     let model: AllowAllModel
     let asking: AllowAllModel.Asking
     let project: String
+    /// The session's own sandbox (`Status.sandbox`); `nil` from a host that does not say.
+    let sandbox: SessionSandbox?
     let onError: (Error) -> Void
     @Environment(\.look) private var look
     @Environment(\.openSettings) private var openSettings
@@ -18,14 +20,16 @@ struct AllowAllDialog: View {
         let info = asking.info
         DialogShell(AllowAllWords.title(project: project), message: AllowAllWords.message) {
             VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
-                if info.sandbox {
-                    line(.shield, .textMuted, AllowAllWords.sandbox(info))
-                } else {
-                    // Sandbox off: the first line is a warning strip.
+                switch AllowAllWords.sandbox(info, session: sandbox) {
+                case .shield(let words):
+                    line(.shield, .textMuted, words)
+                case .warning(let words):
+                    // Commands run unsandboxed or are refused: the first line is a warning
+                    // strip.
                     HStack(alignment: .top, spacing: Tokens.Space.sp8) {
                         LowIcon(.alert, size: .small).foregroundStyle(look.color(.warning))
                             .lineBox(.small)
-                        Text(AllowAllWords.sandbox(info))
+                        Text(words)
                             .lowFont(.small)
                             .foregroundStyle(look.color(.text))
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -93,7 +97,8 @@ private struct AllowAllPresenter: ViewModifier {
             if let asking = allowAll.asking {
                 AllowAllDialog(
                     model: allowAll, asking: asking,
-                    project: app.projects.first { $0.id == asking.project }?.name ?? ""
+                    project: app.projects.first { $0.id == asking.project }?.name ?? "",
+                    sandbox: app.sessions.model(for: asking.session)?.status.status?.sandbox
                 ) { error in
                     app.toast("\(error)", level: .error)
                 }

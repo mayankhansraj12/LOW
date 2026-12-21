@@ -30,7 +30,7 @@ struct SmokeTests {
 
     /// Lay a view out in an offscreen window, as the app would.
     private func hosted(_ view: some View) -> NSView {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
             backing: .buffered, defer: true)
         let host = NSHostingView(rootView: view)

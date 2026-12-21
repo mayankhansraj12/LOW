@@ -125,13 +125,13 @@ fn sandbox_line(m: &AppModel, os: Os) -> (String, Vec<String>) {
     let Some(st) = &s.facts.sandbox else {
         return (words::SANDBOX_NOT_CHECKED.into(), s.sandbox_lines(os));
     };
-    let (glyph, state) = match st.state {
-        SandboxState::Off => ("", words::SANDBOX_OFF),
-        SandboxState::Checking => (BUSY, words::SANDBOX_CHECKING),
-        SandboxState::Verified => (DONE, words::SANDBOX_VERIFIED),
-        SandboxState::Failed => (BAD, words::SANDBOX_FAILED),
-        SandboxState::Unavailable => ("", words::SANDBOX_UNAVAILABLE),
+    let glyph = match st.state {
+        SandboxState::Off | SandboxState::Unavailable => "",
+        SandboxState::Checking => BUSY,
+        SandboxState::Verified => DONE,
+        SandboxState::Failed => BAD,
     };
+    let state = crate::sandbox::status_word(st);
     let mut parts = vec![if glyph.is_empty() {
         state.to_string()
     } else {

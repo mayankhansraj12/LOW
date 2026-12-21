@@ -229,7 +229,7 @@ api_key_env = "LAB_API_KEY"       # or save one with: low auth set lab
 headers = { "X-Team" = "research" }   # sent with every request; not for secrets
 models = [{ id = "qwen3-32b", context_window = 32768, vision = false, pdf = false }]
 hide = []                         # model ids to leave out of the pickers
-parallel = 2                      # sub-agents at once on this server, 1 to 8
+parallel = 2                      # sub-agents at once on this server, 1 to 24
 ```
 
 Then `default_model = "lab/qwen3-32b"`. The app's Settings › Providers, "A server I run",

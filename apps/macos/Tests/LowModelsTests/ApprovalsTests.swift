@@ -151,10 +151,54 @@ struct ApprovalsTests {
         #expect(risky.onceLine == "Asked every time: runs as administrator")
         #expect(ApprovalScopes(approval("bash x", scopes: [.once])).onceLine == "Asked every time")
 
+        #expect(risky.whyLine == "Asked every time: runs as administrator")
+        #expect(bash.whyLine == nil)
+
+        // A grant that is more than a pattern says what it covers, and the why line stays.
+        let why = "For this session at most: runs outside the sandbox"
+        for (rule, words) in [
+            (
+                "bash-outside(npm install*)",
+                "Allow npm install outside the sandbox for this session"
+            ),
+            ("bash-exact(git push --force)", "Allow this command for this session"),
+            ("read(/srv/data/**)", "Allow reading /srv/data for this session"),
+            ("read(.env)", "Allow reading .env for this session"),
+        ] {
+            let s = ApprovalScopes(
+                approval("bash x", scopes: [.once, .rule], rules: [rule], why: why))
+            #expect(!s.onlyOnce && s.sessionDefault == .allowSession, "\(rule)")
+            #expect(s.whyLine == why, "\(rule)")
+            let b = s.button
+            #expect(b.lead + b.mono + b.trail == words, "\(rule)")
+        }
+        #expect(
+            ApprovalScopes.sessionGrant(["bash-outside(npm install*)"])! == (
+                "Allow ", "npm install", " outside the sandbox for this session"
+            ))
+        #expect(
+            ApprovalScopes.sessionGrant([
+                "bash-outside(npm install*)", "bash-exact(npm install && git push -f)",
+            ]).map { $0.lead + $0.mono + $0.trail }
+                == "Allow npm install outside the sandbox, and this command, for this session")
+        #expect(ApprovalScopes.sessionGrant(["bash(cargo test*)"]) == nil)
+        #expect(ApprovalScopes.sessionGrant(["read(/srv/**)", "bash-exact(ls)"]) == nil)
+        #expect(ApprovalScopes.sessionGrant(["bash-outside(npm*)", "bash(ls*)"]) == nil)
+
         // An older host: its suggested rule, or the session grant, as before.
         let old = ApprovalScopes(approval("bash ls", scopes: []))
         #expect(old.sessionDefault == .allowSession && !old.onlyOnce)
         #expect(ApprovalScopes.subject("bash(cargo test*)") == "cargo test")
+    }
+
+    @Test("a session grant's words are low_view's (words.json)")
+    func grantWords() throws {
+        let words = try #require(
+            try AgentsWordsTests.ui("words.json")["words"] as? [String: String])
+        #expect(words["GRANT_OUTSIDE"] == ApprovalScopes.grantOutside)
+        #expect(words["GRANT_OUTSIDE_EXACT"] == ApprovalScopes.grantOutsideExact)
+        #expect(words["GRANT_EXACT"] == ApprovalScopes.grantExact)
+        #expect(words["GRANT_READ"] == ApprovalScopes.grantRead)
     }
 
     @Test("the fixture's decisions are sent exactly as recorded")
@@ -184,7 +228,11 @@ struct ApprovalsTests {
             Issue.record("expected the risky command, got \(model.pending)")
             return
         }
-        #expect(risky.risk == ["force-pushes git history"] && risky.suggestedRule == nil)
+        #expect(risky.risk == ["force-pushes git history"])
+        // A risk is offered for this exact command line, for the session at most.
+        let scopes = ApprovalScopes(risky)
+        #expect(scopes.whyLine == "For this session at most: force-pushes git history")
+        #expect(scopes.button.lead == "Allow this command for this session")
         model.openDenyForm()
         model.denyNote = "Don't commit; I'll review the change first."
         model.submitDeny()

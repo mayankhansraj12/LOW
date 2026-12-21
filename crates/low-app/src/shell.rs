@@ -114,6 +114,15 @@ fn first_message_title(ui: &SessionUi) -> Option<String> {
     (!line.trim().is_empty()).then_some(line)
 }
 
+/// A sub-agent's or a command's log as the inspector names it: `~/…` is in the home folder.
+fn log_path(path: &str) -> std::path::PathBuf {
+    low_core::open::resolve(
+        std::path::Path::new(""),
+        std::env::home_dir().as_deref(),
+        path,
+    )
+}
+
 pub struct Shell {
     model: AppModel,
     /// What the screens keep between frames.
@@ -192,8 +201,8 @@ impl Shell {
             low_view::keymap::Keymap::from_config(platform, &exec.host().config().keys).0;
         // config.toml did not read at start: the banner says so from the first frame.
         model.config_problem = exec.host().config_problem();
-        // The sandbox as last checked, for "Allow everything · sandbox on" (its `sandbox`
-        // events keep it current).
+        // The sandbox as last checked, for Settings and the sandbox chip's tooltip (its
+        // `sandbox` events keep it current).
         model.settings.facts.sandbox = Some(exec.host().sandbox_status());
         let queued = model.start(saved);
         let intro = parts.options.intro.then(crate::ui::intro::Intro::new);
@@ -346,6 +355,11 @@ impl Shell {
     pub fn start_intro(&mut self) {
         self.intro = Some(crate::ui::intro::Intro::new());
         self.bus.waker().now();
+    }
+
+    /// Open and show files and folders with `files` instead of the system's (tests).
+    pub fn set_files(&mut self, files: crate::effects::Files) {
+        self.exec.set_files(files);
     }
 
     /// Feed an action from outside the frame loop (start-up arguments, tests). Its effects
@@ -723,7 +737,9 @@ impl Shell {
                     });
                     match file {
                         Some(f) => {
-                            ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", f.display())))
+                            if let Err(text) = self.exec.open_path(&f) {
+                                self.open_failed(text, ctx);
+                            }
                         }
                         None => self.apply(
                             AppAction::Ui(UiAction::OpenModels(low_view::app::ModelsView::Library)),
@@ -775,12 +791,15 @@ impl Shell {
                         ctx.request_repaint();
                     }
                 }
+                // With the system's own opener and file manager, never the browser.
                 InspectorAction::OpenLog(path) => {
-                    ctx.open_url(egui::OpenUrl::new_tab(format!("file://{path}")));
+                    if let Err(text) = self.exec.open_path(&log_path(&path)) {
+                        self.open_failed(text, ctx);
+                    }
                 }
                 InspectorAction::RevealLog(path) => {
-                    if let Some(dir) = std::path::Path::new(&path).parent() {
-                        ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", dir.display())));
+                    if let Err(text) = self.exec.reveal(&log_path(&path)) {
+                        self.open_failed(text, ctx);
                     }
                 }
             }
@@ -928,10 +947,24 @@ impl Shell {
         let mut facts = Vec::new();
         let mut switched = Vec::new();
         let mut speeds = Vec::new();
-        let sandbox = self.model.sandbox_on();
+        // Each session's own sandbox, never the one Settings has now (a session keeps the
+        // one it was opened with); the Allow everything dialog reads it from the model.
+        let now = self.model.settings.facts.sandbox.as_ref();
         let low_memory = theme::look_of(ctx).low_memory;
+        let views = &self.views;
+        self.model.sandboxes.retain(|id, _| views.contains_key(id));
         for (id, v) in self.views.iter_mut() {
-            v.ui.set_sandbox(sandbox);
+            let own = self.exec.host().session_sandbox(id);
+            match &own {
+                Some(s) if self.model.sandboxes.get(id) != Some(s) => {
+                    self.model.sandboxes.insert(id.clone(), s.clone());
+                }
+                None => {
+                    self.model.sandboxes.remove(id);
+                }
+                _ => {}
+            }
+            v.ui.set_sandbox(own, now);
             v.ui.set_low_memory(low_memory);
             let scratch = self
                 .model

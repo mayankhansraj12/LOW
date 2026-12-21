@@ -96,7 +96,6 @@ struct Session {
     plan: bool,
     /// The user's own commands.
     commands: Vec<CommandItem>,
-    sandbox: Option<bool>,
 }
 
 impl Session {
@@ -121,7 +120,6 @@ impl Session {
             loading: false,
             plan: false,
             commands: Vec::new(),
-            sandbox: None,
         }
     }
 
@@ -150,7 +148,6 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
         loading,
         plan,
         commands,
-        sandbox,
     } = s;
     egui::Panel::bottom("dock").show(ui, |ui| {
         let mut props = ComposerProps::new(state);
@@ -162,7 +159,6 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
         props.commands = commands;
         props.chat_height = 800.0;
         props.plan = *plan;
-        props.sandbox = *sandbox;
         if *loading {
             props.activity = Some(Activity::Loading {
                 model: "bonsai-2.5-27b",
@@ -1311,22 +1307,45 @@ fn allow_everything_is_last_and_asks_first() {
             .as_deref(),
         Some("Allow everything")
     );
-    // Idle, the status line says the mode and the sandbox (when the host has said).
+    // Idle, the status line says the mode and the session's own sandbox (when the host has
+    // said), and so does the chip beside the mode picker.
     assert_eq!(status_name(&h), "Allow everything");
-    h.state_mut().sandbox = Some(true);
+    assert!(h.query_by_label("sandbox on").is_none());
+    h.state_mut()
+        .state
+        .set_sandbox(Some(low_types::SessionSandbox {
+            state: low_types::SandboxState::Verified,
+            ..Default::default()
+        }));
     h.run();
     assert!(
         status(&h).starts_with("Allow everything · sandbox on"),
         "{}",
         status(&h)
     );
-    h.state_mut().sandbox = Some(false);
+    assert!(h.query_by_label("sandbox on").is_some());
+    h.state_mut()
+        .state
+        .set_sandbox(Some(low_types::SessionSandbox::default()));
     h.run();
     assert!(
         status(&h).starts_with("Allow everything · sandbox off"),
         "{}",
         status(&h)
     );
+    assert!(h.query_by_label("sandbox off").is_some());
+    // In every mode, not only Allow everything.
+    h.state_mut().state.apply(&Event::ModeChanged {
+        mode: PermissionMode::Ask,
+    });
+    h.state_mut()
+        .state
+        .set_sandbox(Some(low_types::SessionSandbox {
+            state: low_types::SandboxState::Unavailable,
+            ..Default::default()
+        }));
+    h.run();
+    assert!(h.query_by_label("sandbox unavailable").is_some());
 }
 
 /// A pasted image's PNG decodes to the same pixels (the `image` crate reads it back).

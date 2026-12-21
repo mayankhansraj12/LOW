@@ -235,7 +235,7 @@ struct ComposerTests {
         #expect(ComposerModes.next(after: .auto, autoAllowed: true) != .allowAll)
         // Neutral chips with a state dot (5.17).
         #expect(ComposerModes.dot(.plan) == .accent && ComposerModes.dot(.ask) == nil)
-        #expect(ComposerModes.dot(.acceptEdits) == .hollowWarning)
+        #expect(ComposerModes.dot(.acceptEdits) == .hollowText)
         #expect(ComposerModes.dot(.auto) == .warning && ComposerModes.dot(.allowAll) == .warning)
     }
 

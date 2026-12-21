@@ -370,6 +370,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// Settings › Appearance › "Motion" (`app.motion`) as config.toml has it: `auto`,
     /// `full`, `balanced` or `reduced`. The window's look turns it into a tier.
     public private(set) var motionSetting = "auto"
+    /// `[app] reduce_motion` in config.toml: true reduces motion as the system's setting
+    /// does (3.8), whatever that says.
+    public private(set) var reduceMotionSetting = false
     /// Changes when the window gains focus, so relative times are drawn again (5.13).
     public private(set) var clockTick = 0
     /// Ask the sidebar to focus its search field (⇧⌘F) or open the projects menu (⇧⌘N).
@@ -486,7 +489,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                     guard let ref = ModelRef(chosen) else { return }
                     Task { await self?.setModel(ref, for: id) }
                 case .manageModels: self?.openModels()
-                case .allowEverything: Task { await self?.chooseAllowAll() }
+                case .allowEverything: Task { await self?.chooseAllowAll(for: id) }
                 case .toggleThinking: break
                 case .help, .pickTheme, .note, .quit, .switchView, .openUsage, .openSettings,
                     .openModels:
@@ -504,6 +507,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.terminal.introAllowed = self?.terminalIntro ?? false
             model.inspector.onToast = { [weak self] text in
                 self?.toast(Toast(id: 0, kind: .success, title: text))
+            }
+            model.transcript.onToast = { [weak self] text in
+                self?.toast(Toast(id: 0, kind: .warning, title: text))
             }
             // A sub-agent's line in the chat, and the Agents tab's "Open transcript".
             model.transcript.onOpenAgent = { [weak self, id = model.id] call in
@@ -598,6 +604,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         }
         if key == Self.toolStepsKey { setToolSteps(Self.toolSteps(settings.string(key))) }
         if key == Self.motionKey { motionSetting = settings.string(key) ?? "auto" }
+        if key == Self.reduceMotionKey { reduceMotionSetting = settings.bool(key) }
     }
 
     /// Every app-level part, in the order events reach them.
@@ -1117,11 +1124,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         }
     }
 
-    /// Choose Allow everything for the session on screen: at once in a confirmed project,
-    /// else after the dialog (`allowAll.asking`). Lane MAC routes the mode picker, the
-    /// palette and `/mode allow-all` here.
-    public func chooseAllowAll() async {
-        guard let id = selection, let project = project(of: id) else { return }
+    /// Choose Allow everything for `session`, else the session on screen: at once in a
+    /// confirmed project, else after the dialog (`allowAll.asking`). The mode picker, the
+    /// palette, `/mode allow-all` and `ComposerModel.setMode` all come here.
+    public func chooseAllowAll(for session: SessionID? = nil) async {
+        guard let id = session ?? selection, let project = project(of: id) else { return }
         do {
             try await allowAll.choose(session: id, project: project)
         } catch {
@@ -1407,12 +1414,15 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             density: config.value(DisplayPrefs.densityKey)?.stringValue)
         setToolSteps(Self.toolSteps(config.value(Self.toolStepsKey)?.stringValue))
         motionSetting = config.value(Self.motionKey)?.stringValue ?? "auto"
+        reduceMotionSetting = config.value(Self.reduceMotionKey)?.boolValue ?? false
     }
 
     /// The key of config.toml for "Tool steps".
     public static let toolStepsKey = "app.tool_steps"
     /// The key of config.toml for "Motion".
     public static let motionKey = "app.motion"
+    /// The key of config.toml for "Reduce motion".
+    public static let reduceMotionKey = "app.reduce_motion"
 
     /// "Tool steps" from its value in config.toml: `grouped` (the default), `each` or
     /// `open`.

@@ -331,6 +331,20 @@ import Observation
         }
     }
 
+    /// The "Default mode" cards: the row's choices, and the mode config.toml holds when
+    /// the row does not list it (`auto`), so a card is always the one selected.
+    public func defaultModeChoices(_ row: SettingRow) -> [SettingChoice] {
+        guard case .string(let held)? = current(row),
+            !row.choices.contains(where: {
+                $0.value == .string(held)
+            }), let mode = PermissionMode(rawValue: held), mode != .unknown
+        else { return row.choices }
+        return row.choices + [
+            SettingChoice(
+                .string(held), ComposerModes.label(mode), detail: ComposerModes.about(mode))
+        ]
+    }
+
     /// Whether a row's toggle is on.
     public func isOn(_ row: SettingRow) -> Bool {
         guard case .toggle(let on, _) = row.control else { return false }
@@ -662,6 +676,32 @@ import Observation
 
     /// `HF_TOKEN` is set in the environment.
     public var hfTokenSet: Bool { system.isSet("HF_TOKEN") }
+
+    /// What "On this computer" (`agents.local_parallel`) shows: how many sub-agents work at
+    /// once on a local model, from `[agents] enabled` and `local` as the controls show them
+    /// and the host's `local_agents`, read when Settings loads: "Up to 3 at once with
+    /// qwen3-8b".
+    public var localAgentsLine: String {
+        let on = (value("agents.enabled")?.boolValue ?? true) && bool("agents.local")
+        return Self.localAgentsLine(on: on, now: settings?.localAgents)
+    }
+
+    /// "On this computer"'s words: off unless sub-agents run on local models, then from the
+    /// local model loaded now and how many sub-agents its server runs beside the
+    /// conversation.
+    public static func localAgentsLine(on: Bool, now: LocalAgents?) -> String {
+        guard on else { return agentsHereOff }
+        guard let now else { return agentsHereUnknown }
+        if now.agents <= 1 { return agentsHereOne }
+        return agentsHereUpTo.replacingOccurrences(of: "{n}", with: String(now.agents))
+            .replacingOccurrences(of: "{model}", with: now.model)
+    }
+
+    /// The words of "On this computer", low_view's `AGENTS_HERE_*`.
+    public static let agentsHereOff = "Off for local models"
+    public static let agentsHereUnknown = "Chosen when a local model is loaded"
+    public static let agentsHereOne = "One at a time on this computer"
+    public static let agentsHereUpTo = "Up to {n} at once with {model}"
 
     /// The `low` command is installed.
     public var lowCommandInstalled: Bool {

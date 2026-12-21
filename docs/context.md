@@ -105,11 +105,26 @@ The model can then page through it with ranged reads (`read` with `offset`/`limi
 `grep`. Reading the same unchanged lines twice in one epoch returns a one-line stub
 instead of the text again.
 
+**Images in your folder.** When the model reads an image file with `read` (PNG, JPEG, GIF
+or WebP), it gets the image itself with a line of its facts (`chart.png: image (245112
+bytes, 3000×2000, shown at 1344×896).`), made smaller to what its route takes, as an
+attached image is ([attachments.md](attachments.md)); the smaller copy is made in LOW's
+store. A model that does not read images gets the facts and a line saying it cannot see
+the image; a file over `[attachments] max_file_mb` gets the reason it was not shown. The
+image the model was sent stays with its tool result in the conversation log, as an
+attached image that `recall` reads back does, so a resumed chat sends it again; a model
+that reads no images (after a change of model) is sent a line in its place. Sub-agents
+read images the same way. An image in a tool result counts as about 1,500 tokens until
+the provider reports the request.
+
 ## Compaction
 
 When the conversation reaches 90% of the window (80% for cloud models), LOW compacts it.
-The window here is the model's own less the room kept for its answer; a cloud model's is
-counted as at most 200,000 tokens (`cloud_max_tokens`), whatever the model allows.
+The window here is the model's own less the room kept for its answer: the output budget
+(32,000 tokens for a Claude model, 8,192 for other cloud models, `--max-tokens` when
+given), at most a fifth of the window; a local model keeps at most 8,192. A cloud model's
+window is counted as at most 200,000 tokens (`cloud_max_tokens`), whatever the model
+allows.
 
 1. The model writes a summary of the conversation so far.
 2. A new epoch starts with your pinned notes, the summary, the todo list and the list of
@@ -160,7 +175,7 @@ memory and summary, pins, your messages, replies, reasoning, tool results) and b
 item; for local models it also shows how much is cached on the server, the measured
 reading speed and how long re-reading everything would take. `/files` lists the attached
 files with their tokens, and the apps' meter counts them as "Attached files". The meter in the status bar
-turns yellow at 70% and red at the compaction point.
+takes the warning colour at 70% and turns red at the compaction point.
 
 ## Settings
 

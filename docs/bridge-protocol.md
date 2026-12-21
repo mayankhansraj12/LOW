@@ -1241,6 +1241,7 @@ Rules:
 | `sources` | `[WebSource]`? | Assistant cells: the pages the answer cited (Anthropic's `citations`, OpenAI's `url_citation` annotations), once per URL in the order first cited, each `{"url", "title"?}`: the "Sources" row under the answer. Left out when there are none. |
 | `process` | string? | Tool cells: the background command this `bash` call started (`b1`, section 9.11): its row says "Started in the background · b1" with Show output. Left out for other cells; a `put` brings it when the call moves to the background. |
 | `call` | string? | Tool cells: the tool call's id (`toolu_07`): what `session.op`'s `background_call` names, so a running `bash` cell can offer Keep running in the background. Left out for other cells. |
+| `outside_sandbox` | bool, left out when false | Tool cells: a `bash` call that ran outside the OS sandbox (the model asked to leave it and the user or Allow everything let it; a denied call is not marked). When the session's commands start inside the sandbox (`Status.sandbox`), its row says "outside the sandbox". A `put` brings it once the engine says so. |
 
 What `text` holds:
 
@@ -1348,7 +1349,7 @@ and `spans`, a list of `Span`:
 | `t` | string | The text. |
 | `s` | int, left out when 0 | Style bits: 1 bold, 2 italic, 4 code, 8 link, 16 strikethrough, 32 reference (a `path:line` or `#6.3` in prose, drawn as a chip; `href` is `low:#6.3` or `low:file:src/x.rs:40`). |
 | `c` | string? | Syntax class in highlighted code: `keyword`, `string`, `comment`, `number`, `type`, `func`, `punct`. The app maps classes to theme colours. |
-| `href` | string? | Link target. |
+| `href` | string? | Link target: a URL as written (`https:`, `mailto:`, …), or, for a link to a local file (a relative or absolute path, `~/…`, a `file:` URL of this machine), the file's reference `low:file:<path>[:<line>[-<end>]]`. The path is decoded from the link once and percent-encoded as UTF-8, every byte but ASCII letters, digits, `-`, `.`, `_`, `~` and `/` as `%XX` (so a `:` in it is `%3A`); the line comes from `#L12`, `#L12-L20`, `:12` or `:12-20` in the link. A relative path is in the session's folder. |
 
 The host classes code blocks of up to 400 lines in a known language (`low_view::highlight`);
 the app colours a block only once it is complete and not in low-memory mode. Every such
@@ -1388,8 +1389,27 @@ Sent whole whenever any part changes.
 | `inputs` | `InputLimits`? | What the model takes of attached files (section 13), so the app can say what a file will cost before it asks `attach.plan`; left out by a host that does not say. |
 | `agents_off` | string? | Why the session's model is not offered sub-agents, for the Agents tab's empty state: `model` (a model on this computer, with `[agents] local` off) or `off` (`[agents] enabled` is off). Left out when it is offered, or not known. |
 | `processes` | int, left out when 0 | The session's background commands that run now, for the status line ("1 background command running") (section 9.11). |
+| `sandbox` | `SessionSandbox`? | How this session runs its shell commands (`bash`, `!`, background commands): the sandbox it was opened with, which a later change of `[sandbox]` does not alter, and its check's answer, which may come after it opened. For the chip beside the mode, the Allow everything dialog and the command rows; never what Settings has now (that is `SandboxStatus`, section 12). Left out when the host does not run the session. See below. |
 
 The leaf types are the engine's (section 13).
+
+**`SessionSandbox`** (`Status.sandbox`):
+
+```json
+{"state":"verified","kind":"seatbelt","net":"allowlist"}
+```
+
+| Field | Type | |
+|---|---|---|
+| `state` | `off`, `checking`, `verified`, `failed`, `unavailable` | `verified`: commands run inside the sandbox. `checking`: they will once the check passes; the first command waits for it. `failed`: commands are refused. `off` (`[sandbox]` was off when the session opened) and `unavailable` (no mechanism on this computer): they run unsandboxed. |
+| `kind` | `seatbelt`, `bwrap`, `landlock`, `none` | The mechanism, when there is one (`SandboxStatus.kind`, section 12). |
+| `net` | `off`, `on`, `allowlist` | What sandboxed commands may do on the network; `off` when commands are not sandboxed. |
+| `reason` | string? | Why commands do not run inside it, in a sentence: the failing probe, or why there is no mechanism. Left out when there is none. |
+| `always_ask_to_leave` | bool, left out when false | `[sandbox] always_ask_to_leave` as the session has it: a command that leaves the sandbox asks, in Allow everything too. |
+
+The host reads it each time it sends the status, so a check that ends after the session
+opened shows in the next status sent. A host that does not run the session leaves
+`sandbox` out.
 
 Two values changed meaning with the usage history, without a change of shape: a live
 session's `stats.requests` no longer counts each turn request twice (it now equals what a
@@ -1425,7 +1445,7 @@ as the `server` event does (section 7.5a).
 | `suggested_rule` | string? | The rule "always" would add, e.g. `bash(cargo test*)` or `mcp(tracker:create_issue)`: the first of `rules`, for older clients. Left out for a risky call. |
 | `scopes` | `[ApprovalScope]`, left out when empty | The choices the card offers, in its order: `once` (`allow_once`), `rule` (`allow_session`: the `rules` for this session), `tool` (`allow_tool`: every call of the tool this session), `project` (`allow_project`: the `rules`, saved to `.low/settings.toml`). A risky call offers `once` only; a call without a rule offers no `rule` or `project`. Left out by an older host, and for plan approvals: once, session and project as before. |
 | `rules` | `[string]`, left out when empty | The rules `rule` and `project` grant, one per part of a compound command. |
-| `why` | string? | Why only `once` is offered, for the line under the card's header: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time". |
+| `why` | string? | Why the choices are few, for the line under the card's header: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time" (only `once`), or "For this session at most: runs outside the sandbox" (`once` and `rule`). |
 | `agent` | string? | A sub-agent asks (the `task` tool): its task's description, shown as "From the sub-agent: …" above the title. Left out for the session's own calls. |
 | `call` | string? | A sub-agent asks: the parent's `task` call of that sub-agent, so the client marks that row (and that node) as waiting without matching names. Left out for the session's own calls (section 9.10). |
 
@@ -1847,10 +1867,14 @@ modest context against `budget_mb`, `tight` when that would not fit in 95% of it
 `unknown` when nothing is known of the memory. `installed`: a configured model came from
 its repo.
 
-**`Settings`**: `{file, exists, config, error?}`. `config` is the whole configuration as
-JSON with the defaults filled in, with the same keys as config.toml (see
+**`Settings`**: `{file, exists, config, error?, local_agents?}`. `config` is the whole
+configuration as JSON with the defaults filled in, with the same keys as config.toml (see
 `docs/config.md`). When the file does not parse, `error` says why and `config` holds the
-defaults.
+defaults. `local_agents` is `{model, agents}`: the local model the host loaded last and
+how many sub-agents its server runs at once beside the conversation (its slots less one;
+`0` for a server started outside LOW), for Settings' "On this computer" row
+(`agents.local_parallel`). Left out when the host has no local model it started or
+adopted (none yet, or the last one was stopped).
 
 **`Theme`**: `{name, dark, terminal_default, colors}`; `colors` has `background`,
 `surface`, `border`, `text`, `text_muted`, `accent`, `user`, `assistant`, `thinking`,

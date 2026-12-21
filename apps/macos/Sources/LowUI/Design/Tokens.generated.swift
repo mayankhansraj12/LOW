@@ -210,11 +210,14 @@ public enum Tokens {
         public static let ambientFps: Int = 30
         public static let ambientFpsBalanced: Int = 15
         public static let ambientDutyPct: Int = 8
+        public static let ambientFloorFps: Int = 20
+        public static let ambientFpsUnfocused: Int = 12
         public static let spinnerFps: Int = 8
         public static let spinnerFpsReading: Int = 4
         public static let statusFpsBackground: Int = 4
         public static let shimmerMs: Int = 1400
         public static let workingMs: Int = 1600
+        public static let workingTrailMs: Int = 200
         public static let pulseMs: Int = 320
         public static let tooltipDelayMs: Int = 600
         public static let toastMs: Int = 5000
@@ -338,7 +341,7 @@ public enum Tokens {
         "plain": "code",
         "keyword": "accent",
         "string": "success",
-        "number": "warning",
+        "number": "tool",
         "type": "tool",
         "func": "user",
         "comment": "thinking",
@@ -357,13 +360,13 @@ public enum Tokens {
     /// rest's, `#rrggbb`.
     public static let chartThemes: [String: (series: [String], other: String)] = [
         "high-contrast": (
-            series: ["#7b87db", "#e24d8b", "#d28e05", "#00a888", "#e76624"], other: "#bdbdbd"
+            series: ["#7b87db", "#e24d8b", "#7052ea", "#00a888", "#e76624"], other: "#bdbdbd"
         ),
         "low-dark": (
-            series: ["#7b87db", "#e24d8b", "#d28e05", "#00a888", "#e76624"], other: "#6a6a76"
+            series: ["#7b87db", "#e24d8b", "#7052ea", "#00a888", "#e76624"], other: "#6a6a76"
         ),
         "low-light": (
-            series: ["#3340c2", "#ee7fac", "#f2a600", "#00b894", "#f47230"], other: "#85858e"
+            series: ["#3340c2", "#ee7fac", "#8f6ae6", "#00b894", "#f47230"], other: "#85858e"
         ),
         "mono": (
             series: ["#ffffff", "#d0d0d0", "#a8a8a8", "#848484", "#646464"], other: "#333333"
@@ -977,11 +980,11 @@ public struct Palette: Codable, Hashable, Sendable {
             textMuted: Rgb(0x9c, 0x9c, 0xb0), accent: Rgb(0x8f, 0x9d, 0xff),
             user: Rgb(0xa9, 0xb4, 0xff), assistant: Rgb(0xe4, 0xe4, 0xec),
             thinking: Rgb(0x8d, 0x8d, 0xa1), tool: Rgb(0xa8, 0xa8, 0xbc),
-            success: Rgb(0x7c, 0xc3, 0x9a), warning: Rgb(0xd6, 0xb0, 0x6c),
+            success: Rgb(0x7c, 0xc3, 0x9a), warning: Rgb(0xe6, 0xb4, 0x8c),
             error: Rgb(0xe5, 0x8f, 0x95), selection: Rgb(0x2a, 0x2d, 0x4a),
             code: Rgb(0xc3, 0xc6, 0xd8), diffAdd: Rgb(0x7c, 0xc3, 0x9a),
             diffDel: Rgb(0xe5, 0x8f, 0x95), meterOk: Rgb(0x8f, 0x9d, 0xff),
-            meterWarn: Rgb(0xd6, 0xb0, 0x6c), meterCrit: Rgb(0xe5, 0x8f, 0x95)
+            meterWarn: Rgb(0xe6, 0xb4, 0x8c), meterCrit: Rgb(0xe5, 0x8f, 0x95)
         ),
         sidebar: Rgb(0x0e, 0x0e, 0x13),
         overlay: Rgb(0x26, 0x26, 0x30),
@@ -996,7 +999,7 @@ public struct Palette: Codable, Hashable, Sendable {
         onError: Rgb(0x20, 0x14, 0x15),
         quiet: Rgb(0x85, 0x85, 0x96),
         errorQuiet: Rgb(0xc1, 0x96, 0xa3),
-        warningQuiet: Rgb(0xb9, 0xa6, 0x8e),
+        warningQuiet: Rgb(0xc1, 0xa8, 0x9e),
         successQuiet: Rgb(0x8c, 0xb0, 0xa5),
         diffAddQuiet: Rgb(0x8a, 0xb1, 0xa4),
         diffDelQuiet: Rgb(0xc4, 0x95, 0xa1),
@@ -1010,7 +1013,7 @@ public struct Palette: Codable, Hashable, Sendable {
         selected: Layer(color: Rgb(0xe4, 0xe4, 0xec), alpha: 0.09),
         accentSoft: Layer(color: Rgb(0x8f, 0x9d, 0xff), alpha: 0.16),
         successSoft: Layer(color: Rgb(0x7c, 0xc3, 0x9a), alpha: 0.16),
-        warningSoft: Layer(color: Rgb(0xd6, 0xb0, 0x6c), alpha: 0.1),
+        warningSoft: Layer(color: Rgb(0xe6, 0xb4, 0x8c), alpha: 0.1),
         errorSoft: Layer(color: Rgb(0xe5, 0x8f, 0x95), alpha: 0.1),
         diffAddBg: Layer(color: Rgb(0x7c, 0xc3, 0x9a), alpha: 0.1),
         diffDelBg: Layer(color: Rgb(0xe5, 0x8f, 0x95), alpha: 0.1),
@@ -1032,11 +1035,11 @@ public struct Palette: Codable, Hashable, Sendable {
             textMuted: Rgb(0x5c, 0x5c, 0x70), accent: Rgb(0x33, 0x40, 0xc2),
             user: Rgb(0x33, 0x40, 0xc2), assistant: Rgb(0x15, 0x15, 0x1f),
             thinking: Rgb(0x6a, 0x6a, 0x7e), tool: Rgb(0x55, 0x55, 0x6a),
-            success: Rgb(0x1f, 0x7a, 0x4a), warning: Rgb(0x8a, 0x5a, 0x0a),
+            success: Rgb(0x1f, 0x7a, 0x4a), warning: Rgb(0x8a, 0x58, 0x26),
             error: Rgb(0xb8, 0x3a, 0x44), selection: Rgb(0xdf, 0xe3, 0xff),
             code: Rgb(0x33, 0x38, 0x4d), diffAdd: Rgb(0x1f, 0x7a, 0x4a),
             diffDel: Rgb(0xb8, 0x3a, 0x44), meterOk: Rgb(0x33, 0x40, 0xc2),
-            meterWarn: Rgb(0x8a, 0x5a, 0x0a), meterCrit: Rgb(0xb8, 0x3a, 0x44)
+            meterWarn: Rgb(0x8a, 0x58, 0x26), meterCrit: Rgb(0xb8, 0x3a, 0x44)
         ),
         sidebar: Rgb(0xf6, 0xf6, 0xf6),
         overlay: Rgb(0xff, 0xff, 0xff),
@@ -1051,7 +1054,7 @@ public struct Palette: Codable, Hashable, Sendable {
         onError: Rgb(0xff, 0xff, 0xff),
         quiet: Rgb(0x6c, 0x6c, 0x7e),
         errorQuiet: Rgb(0x8a, 0x4b, 0x5a),
-        warningQuiet: Rgb(0x73, 0x5b, 0x3d),
+        warningQuiet: Rgb(0x73, 0x5a, 0x4b),
         successQuiet: Rgb(0x3e, 0x6b, 0x5d),
         diffAddQuiet: Rgb(0x3a, 0x6d, 0x5b),
         diffDelQuiet: Rgb(0x8f, 0x49, 0x58),
@@ -1065,7 +1068,7 @@ public struct Palette: Codable, Hashable, Sendable {
         selected: Layer(color: Rgb(0x15, 0x15, 0x1f), alpha: 0.07),
         accentSoft: Layer(color: Rgb(0x33, 0x40, 0xc2), alpha: 0.12),
         successSoft: Layer(color: Rgb(0x1f, 0x7a, 0x4a), alpha: 0.12),
-        warningSoft: Layer(color: Rgb(0x8a, 0x5a, 0x0a), alpha: 0.07),
+        warningSoft: Layer(color: Rgb(0x8a, 0x58, 0x26), alpha: 0.07),
         errorSoft: Layer(color: Rgb(0xb8, 0x3a, 0x44), alpha: 0.07),
         diffAddBg: Layer(color: Rgb(0x2f, 0xb8, 0x6e), alpha: 0.16),
         diffDelBg: Layer(color: Rgb(0xb8, 0x3a, 0x44), alpha: 0.09),
@@ -1085,17 +1088,17 @@ public struct Palette: Codable, Hashable, Sendable {
             background: Rgb(0x00, 0x00, 0x00), surface: Rgb(0x10, 0x10, 0x10),
             border: Rgb(0xff, 0xff, 0xff), text: Rgb(0xff, 0xff, 0xff),
             textMuted: Rgb(0xd2, 0xd2, 0xd2), accent: Rgb(0x00, 0xe5, 0xff),
-            user: Rgb(0xff, 0xff, 0x00), assistant: Rgb(0xff, 0xff, 0xff),
-            thinking: Rgb(0xbd, 0xbd, 0xbd), tool: Rgb(0xff, 0xb0, 0x00),
-            success: Rgb(0x00, 0xff, 0x6a), warning: Rgb(0xff, 0xd0, 0x00),
+            user: Rgb(0xa9, 0xb4, 0xff), assistant: Rgb(0xff, 0xff, 0xff),
+            thinking: Rgb(0xbd, 0xbd, 0xbd), tool: Rgb(0xd4, 0xc6, 0xff),
+            success: Rgb(0x00, 0xff, 0x6a), warning: Rgb(0xff, 0xb8, 0x66),
             error: Rgb(0xff, 0x90, 0x90), selection: Rgb(0x30, 0x30, 0x60),
             code: Rgb(0xe0, 0xe0, 0xff), diffAdd: Rgb(0x00, 0xff, 0x6a),
             diffDel: Rgb(0xff, 0x90, 0x90), meterOk: Rgb(0x00, 0xe5, 0xff),
-            meterWarn: Rgb(0xff, 0xd0, 0x00), meterCrit: Rgb(0xff, 0x90, 0x90)
+            meterWarn: Rgb(0xff, 0xb8, 0x66), meterCrit: Rgb(0xff, 0x90, 0x90)
         ),
         sidebar: Rgb(0x00, 0x00, 0x00),
         overlay: Rgb(0x1e, 0x1e, 0x1e),
-        userBubble: Rgb(0x2d, 0x2d, 0x0e),
+        userBubble: Rgb(0x22, 0x24, 0x2d),
         borderSubtle: Rgb(0xff, 0xff, 0xff),
         borderStrong: Rgb(0xff, 0xff, 0xff),
         textStrong: Rgb(0xff, 0xff, 0xff),
@@ -1106,7 +1109,7 @@ public struct Palette: Codable, Hashable, Sendable {
         onError: Rgb(0x24, 0x14, 0x14),
         quiet: Rgb(0xd2, 0xd2, 0xd2),
         errorQuiet: Rgb(0xff, 0x90, 0x90),
-        warningQuiet: Rgb(0xff, 0xd0, 0x00),
+        warningQuiet: Rgb(0xff, 0xb8, 0x66),
         successQuiet: Rgb(0x00, 0xff, 0x6a),
         diffAddQuiet: Rgb(0x00, 0xff, 0x6a),
         diffDelQuiet: Rgb(0xff, 0x90, 0x90),
@@ -1120,7 +1123,7 @@ public struct Palette: Codable, Hashable, Sendable {
         selected: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.16),
         accentSoft: Layer(color: Rgb(0x00, 0xe5, 0xff), alpha: 0.24),
         successSoft: Layer(color: Rgb(0x00, 0xff, 0x6a), alpha: 0.24),
-        warningSoft: Layer(color: Rgb(0xff, 0xd0, 0x00), alpha: 0.24),
+        warningSoft: Layer(color: Rgb(0xff, 0xb8, 0x66), alpha: 0.24),
         errorSoft: Layer(color: Rgb(0xff, 0x90, 0x90), alpha: 0.24),
         diffAddBg: Layer(color: Rgb(0x00, 0xff, 0x6a), alpha: 0.24),
         diffDelBg: Layer(color: Rgb(0xff, 0x90, 0x90), alpha: 0.24),

@@ -58,12 +58,12 @@ struct AllowAllIndicationTests {
     @Test("the idle status line says Allow everything and the sandbox")
     func statusLine() {
         let fresh = ChatStatusLine.of(.fresh, elapsed: 0)
-        let on = fresh.allowingEverything(sandbox: true)
+        let on = fresh.allowingEverything(sandbox: SessionSandbox(state: .verified))
         #expect(on.text == "Allow everything")
         #expect(on.detail.hasPrefix(" · sandbox on · Enter to send"))
         #expect(on.glyph == nil && !on.stops)
         #expect(
-            fresh.allowingEverything(sandbox: false).spoken.hasPrefix(
+            fresh.allowingEverything(sandbox: SessionSandbox()).spoken.hasPrefix(
                 "Allow everything · sandbox off"))
         #expect(
             fresh.allowingEverything(sandbox: nil).spoken.hasPrefix(

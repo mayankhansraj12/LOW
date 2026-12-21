@@ -47,8 +47,8 @@ Contents: 1 Principles · 2 What users of other agent apps expect · 3 Design to
    people who know other agent apps find everything where they expect it. Colours, icons
    and wording are LOW's own.
 3. **Still when idle, fluid when alive.** Nothing repaints unless the user or a session
-   did something. Every change of state has a transition, and every transition ends. One
-   ambient indicator at most (3.8).
+   did something. Every change of state has a transition, and every transition ends.
+   Ambient motion only for work that runs (3.8).
 4. **Time is the unit.** On a slow machine the cost of an action is seconds of reading.
    The context meter, compaction, switching sessions on a shared local model and model
    loading all state their cost in time before the user commits.
@@ -171,19 +171,19 @@ Values of the built-in themes:
 | `text` | `#e4e4ec` | `#15151f` | `#ffffff` | `#ffffff` |
 | `text_muted` | `#9c9cb0` | `#5c5c70` | `#d2d2d2` | `#a0a0a0` |
 | `accent` | `#8f9dff` | `#3340c2` | `#00e5ff` | `#ffffff` |
-| `user` | `#a9b4ff` | `#3340c2` | `#ffff00` | `#ffffff` |
+| `user` | `#a9b4ff` | `#3340c2` | `#a9b4ff` | `#ffffff` |
 | `assistant` | `#e4e4ec` | `#15151f` | `#ffffff` | `#ffffff` |
 | `thinking` | `#8d8da1` | `#6a6a7e` | `#bdbdbd` | `#a0a0a0` |
-| `tool` | `#a8a8bc` | `#55556a` | `#ffb000` | `#ffffff` |
+| `tool` | `#a8a8bc` | `#55556a` | `#d4c6ff` | `#ffffff` |
 | `success` | `#7cc39a` | `#1f7a4a` | `#00ff6a` | `#ffffff` |
-| `warning` | `#d6b06c` | `#8a5a0a` | `#ffd000` | `#ffffff` |
+| `warning` | `#e6b48c` | `#8a5826` | `#ffb866` | `#ffffff` |
 | `error` | `#e58f95` | `#b83a44` | `#ff9090` | `#ffffff` |
 | `selection` | `#2a2d4a` | `#dfe3ff` | `#303060` | `#404040` |
 | `code` | `#c3c6d8` | `#33384d` | `#e0e0ff` | `#ffffff` |
 | `diff_add` | `#7cc39a` | `#1f7a4a` | `#00ff6a` | `#ffffff` |
 | `diff_del` | `#e58f95` | `#b83a44` | `#ff9090` | `#a0a0a0` |
 | `meter_ok` | `#8f9dff` | `#3340c2` | `#00e5ff` | `#ffffff` |
-| `meter_warn` | `#d6b06c` | `#8a5a0a` | `#ffd000` | `#ffffff` |
+| `meter_warn` | `#e6b48c` | `#8a5826` | `#ffb866` | `#ffffff` |
 | `meter_crit` | `#e58f95` | `#b83a44` | `#ff9090` | `#ffffff` |
 
 **Ink, paper and one light.** `low-dark` and `low-light` come from the brand's ink
@@ -250,7 +250,7 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 |---|---|---|---|---|
 | `sidebar` | `#0e0e13` | `#f6f6f6` | `#000000` | `#000000` |
 | `overlay` | `#262630` | `#ffffff` | `#1e1e1e` | `#1f1f1f` |
-| `user_bubble` | `#2b2c3e` | `#e1e2f2` | `#2d2d0e` | `#2e2e2e` |
+| `user_bubble` | `#2b2c3e` | `#e1e2f2` | `#22242d` | `#2e2e2e` |
 | `border_subtle` | `#21212c` | `#ececf1` | `#ffffff` | `#404040` |
 | `border_strong` | `#6a6a76` | `#85858e` | `#ffffff` | `#a9a9a9` |
 | `text_strong` | `#f4f4f7` | `#08080c` | `#ffffff` | `#ffffff` |
@@ -261,7 +261,7 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 | `on_error` | `#201415` | `#ffffff` | `#241414` | `#242424` |
 | `quiet` | `#858596` | `#6c6c7e` | `#d2d2d2` | `#858585` |
 | `error_quiet` | `#c196a3` | `#8a4b5a` | `#ff9090` | `#d0d0d0` |
-| `warning_quiet` | `#b9a68e` | `#735b3d` | `#ffd000` | `#d0d0d0` |
+| `warning_quiet` | `#c1a89e` | `#735a4b` | `#ffb866` | `#d0d0d0` |
 | `success_quiet` | `#8cb0a5` | `#3e6b5d` | `#00ff6a` | `#d0d0d0` |
 | `diff_add_quiet` | `#8ab1a4` | `#3a6d5b` | `#00ff6a` | `#d4d4d4` |
 | `diff_del_quiet` | `#c495a1` | `#8f4958` | `#ff9090` | `#a0a0a0` |
@@ -344,16 +344,16 @@ Unknown keys in `[app]` are an error naming the key, as for `[colors]`. Layers c
 overridden. `docs/themes.md` gains this table and the `high_contrast` flag (W0).
 
 **Syntax colours.** Highlighted code uses seven classes, each mapped to a base role in
-`[syntax]`: keyword `accent`, string `success`, number `warning`, type `tool`, function
+`[syntax]`: keyword `accent`, string `success`, number and type `tool`, function
 `user`, comment `thinking` (italic), punctuation `text_muted`; everything else `code`.
 
 **Chart colours.** Each built-in theme has its own five series colours and `other`, the
 series that gathers the rest (`[chart.themes.<name>]`): the lit ink first, then magenta,
-yellow, aqua and orange, never a status colour, checked with the dataviz palette validator
-for colour-blind and normal vision between neighbours (stacks only touch neighbours), the
-lightness band and chroma of their mode, and contrast; tokens.toml has the figures. On the
-light theme slots 2 to 5 are below 3:1 on white, so a chart is never the only place a
-number is (the tooltip names every series; the table has them). `mono` is one grey ramp,
+violet, aqua and orange, never a status colour and never yellow, checked with the dataviz
+palette validator for colour-blind and normal vision between neighbours (stacks only touch
+neighbours), the lightness band and chroma of their mode, and contrast; tokens.toml has the
+figures. On the light theme slots 2, 4 and 5 are below 3:1 on white, so a chart is never
+the only place a number is (the tooltip names every series; the table has them). `mono` is one grey ramp,
 told apart by the legend's order and the 2 pt gaps. A custom theme colours charts with the
 roles of `[chart] series` (`accent`, `success`, `warning`, `error`, `code`) and `other`
 (`border_strong`).
@@ -402,7 +402,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `thinking` #8d8da1 | 5.7 | 5.3 | 5.9 | 4.6 |
 | `tool` #a8a8bc | 8.0 | 7.4 | 8.2 | 6.4 |
 | `success` #7cc39a | 9.0 | 8.3 | 9.3 | 7.2 |
-| `warning` #d6b06c | 9.1 | 8.5 | 9.4 | 7.3 |
+| `warning` #e6b48c | 10.0 | 9.3 | 10.3 | 8.0 |
 | `error` #e58f95 | 7.7 | 7.1 | 8.0 | 6.2 |
 | `code` #c3c6d8 | 11.0 | 10.2 | 11.4 | 8.8 |
 
@@ -438,7 +438,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `border_strong` on `background` | 3.5 |
 | `border_strong` on `surface` | 3.2 |
 | `border` on `background` | 1.4 |
-| `warning` glyph on `sidebar` | 9.4 |
+| `warning` glyph on `sidebar` | 10.3 |
 | `error` glyph on `sidebar` | 8.0 |
 | `error_quiet` glyph on `background` | 7.2 |
 | `diff_add` marker on added line | 6.9 |
@@ -458,7 +458,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `thinking` #6a6a7e | 5.3 | 4.8 | 4.9 | 5.3 |
 | `tool` #55556a | 7.3 | 6.6 | 6.7 | 7.3 |
 | `success` #1f7a4a | 5.3 | 4.9 | 4.9 | 5.3 |
-| `warning` #8a5a0a | 5.9 | 5.4 | 5.5 | 5.9 |
+| `warning` #8a5826 | 6.0 | 5.5 | 5.5 | 6.0 |
 | `error` #b83a44 | 5.6 | 5.1 | 5.2 | 5.6 |
 | `code` #33384d | 11.6 | 10.5 | 10.7 | 11.6 |
 
@@ -510,17 +510,17 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `text_strong` #ffffff | 21.0 | 19.0 | 21.0 | 16.7 |
 | `text_muted` #d2d2d2 | 13.9 | 12.6 | 13.9 | 11.0 |
 | `accent` #00e5ff | 13.7 | 12.4 | 13.7 | 10.8 |
-| `user` #ffff00 | 19.6 | 17.7 | 19.6 | 15.5 |
+| `user` #a9b4ff | 10.7 | 9.7 | 10.7 | 8.5 |
 | `thinking` #bdbdbd | 11.2 | 10.1 | 11.2 | 8.9 |
-| `tool` #ffb000 | 11.5 | 10.4 | 11.5 | 9.1 |
+| `tool` #d4c6ff | 13.3 | 12.1 | 13.3 | 10.6 |
 | `success` #00ff6a | 15.5 | 14.1 | 15.5 | 12.3 |
-| `warning` #ffd000 | 14.3 | 12.9 | 14.3 | 11.3 |
+| `warning` #ffb866 | 12.3 | 11.1 | 12.3 | 9.8 |
 | `error` #ff9090 | 9.6 | 8.7 | 9.6 | 7.7 |
 | `code` #e0e0ff | 16.3 | 14.7 | 16.3 | 12.9 |
 
 | Pair | Ratio |
 |---|---|
-| `text` on `user_bubble` | 14.1 |
+| `text` on `user_bubble` | 15.5 |
 | `text` on selected sidebar row | 14.5 |
 | `text_muted` on selected sidebar row | 9.6 |
 | `text_muted` on hovered `overlay` row | 7.6 |
@@ -531,7 +531,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `on_primary` on `primary` | 21.0 |
 | `code` on added line (`surface`) | 8.2 |
 | `code` on removed line (`surface`) | 9.4 |
-| `text` on `warning_soft` (`surface`) | 10.6 |
+| `text` on `warning_soft` (`surface`) | 11.2 |
 | `text` on `error_soft` (`background`) | 14.4 |
 | `text` on `accent_soft` (`surface`) | 11.0 |
 | `text` on `selection` | 12.2 |
@@ -550,7 +550,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `border_strong` on `background` | 21.0 |
 | `border_strong` on `surface` | 19.0 |
 | `border` on `background` | 21.0 |
-| `warning` glyph on `sidebar` | 14.3 |
+| `warning` glyph on `sidebar` | 12.3 |
 | `error` glyph on `sidebar` | 9.6 |
 | `error_quiet` glyph on `background` | 9.6 |
 | `diff_add` marker on added line | 7.8 |
@@ -783,8 +783,9 @@ Panes are separated by fills and 1 pt lines. Three levels are raised above them
    `page_ms` (420); the launch is the one exception (`intro_ms`, 2 s).
 2. Transitions run at the display's rate while they are live. No frame is drawn once
    nothing is live.
-3. One ambient indicator at most, and only while a turn runs in the session on screen in a
-   visible window.
+3. Ambient motion only for work that runs in the session on screen, in a visible window:
+   the working indicator and the turning marks of running tools and sub-agents. They share
+   one frame schedule; waiting and finished marks are still.
 4. Motion follows cause: things come from where they were triggered and leave towards
    where they went.
 5. Layout animation never moves what the user is reading: above the reading anchor, sizes
@@ -803,11 +804,14 @@ Panes are separated by fills and 1 pt lines. Three levels are raised above them
 | `intro_ms`, `intro_max_ms` | 2000, 2200 | The launch (6.14), and what the self-test allows it. |
 | `stream_fps` | 30 | Text layouts a second while a reply streams. |
 | `stream_reveal_ms` | 160 | The ink edge stays this long after a stream ends. |
-| `ambient_fps`, `ambient_fps_balanced` | 30, 15 | The ambient indicator in egui and the terminal (macOS composites its own). |
-| `ambient_duty_pct` | 8 | Ambient frames use at most this share of one core. |
+| `ambient_fps`, `ambient_fps_balanced` | 30, 15 | Ambient motion in egui and the terminal (macOS composites its own). |
+| `ambient_duty_pct` | 8 | Ambient frames use at most this share of one core… |
+| `ambient_floor_fps` | 20 | …but come at least this often (the tier's rate when lower), so what works still moves when frames are dear. |
+| `ambient_fps_unfocused` | 12 | Ambient frames of a visible window without focus. |
 | `spinner_fps`, `spinner_fps_reading` | 8, 4 | The stepped glyph of the reduced tier. |
 | `shimmer_ms` | 1400 | One skeleton sweep. |
 | `working_ms` | 1600 | The working indicator's dot, along the lower bar and back. |
+| `working_trail_ms` | 200 | The light's trail: where the dot was this long before. |
 | `pulse_ms` | 320 | A meter crossing its warning mark pulses once. |
 | `follow_max_speed` | 3000 | Points a second: the follow glide's fastest. |
 | `rise`, `pill_rise`, `toast_slide`, `veil` | 12, 8, 16, 48 | Distances in points (1.7 of the frontier plan, below). |
@@ -837,9 +841,9 @@ of 0 to 1: 0.001 and 0.01), then snapped to the target and removed. SwiftUI uses
 
 | Tier | `auto` chooses it when | Transitions | Ambient | Stream |
 |---|---|---|---|---|
-| full | otherwise | at the display's rate | 30 a second (macOS: the compositor) | 30 layouts a second, the ink edge on |
+| full | otherwise | at the display's rate | 30 a second, at least 20 (macOS: the compositor) | 30 layouts a second, the ink edge on |
 | balanced | this host has a local model loaded | at the display's rate, at most 60 a second | 15 a second | 30 layouts a second, the ink edge on |
-| reduced | the system's reduce-motion setting, the setting itself, or low-memory mode | none: states change at once | the stepped glyph, 4 times a second | 30 (20 in low-memory mode) layouts a second, no ink edge |
+| reduced | the system's reduce-motion setting, the setting itself, or low-memory mode | none: states change at once | low-memory mode: the stepped glyph, 4 times a second; reduce motion or the setting: still | 30 (20 in low-memory mode) layouts a second, no ink edge |
 
 The system's reduce-motion setting and low-memory mode reduce whatever the setting says.
 `Look` carries the tier (`motion` in egui's `ui/theme.rs` and in `Design/Look.swift`).
@@ -850,13 +854,16 @@ The system's reduce-motion setting and low-memory mode reduce whatever the setti
   `Motion::ambient(cause) -> phase`, and `Motion::end_frame(ctx)`, called once a frame from
   `shell.rs`. `end_frame` asks `low_view::motion::next_repaint`:
   - a transition live: `ctx.request_repaint()` (balanced: every 1/60 s);
-  - only ambient motion live: `request_repaint_after(max(1 / ambient_fps,
-    frame_ms × 100 / ambient_duty_pct))`, `frame_ms` a running average of the frame cost;
+  - only ambient motion live: `request_repaint_after(clamp(frame_ms × 100 /
+    ambient_duty_pct, 1 / ambient_fps, 1 / min(ambient_floor_fps, ambient_fps)))`,
+    `frame_ms` a running average of the frame cost: a 30 ms frame on a long transcript
+    gets 20 frames a second, not the 2.7 that looked like a still picture;
   - nothing live, or the window hidden: nothing is requested.
-  - Every ambient registration names its cause (`Cause::Turn(session)`, `Loading`,
-    `Skeleton`, `Intro`); the scheduler drops it when the cause is gone, the window is
-    hidden, or the session leaves the screen. egui does not slow an unfocused window by
-    itself, so the scheduler does.
+  - Every ambient registration names its cause (`Cause::Turn(session)`, `Work` for a
+    running tool's or sub-agent's mark, `Loading`, `Skeleton`, `Intro`); the scheduler
+    drops it when the cause is gone, the window is hidden, or the session leaves the
+    screen. egui does not slow an unfocused window by itself, so the scheduler does, to
+    `ambient_fps_unfocused`.
   - `Motion::live()` is what the self-test reads (10.5).
   - No widget calls `request_repaint` for animation itself. Repaints for layout causes
     (new cells, a resize) stay where they are.
@@ -866,7 +873,9 @@ The system's reduce-motion setting and low-memory mode reduce whatever the setti
   `TimelineView(.animation)` is allowed only in the launch overlay, which leaves the view
   tree when it ends.
 - Terminal: a deadline in the event loop exists only while something is live (the intro,
-  a busy turn); the 100 ms tick stays gated on a busy turn.
+  a busy turn); the 100 ms tick stays gated on a busy turn. Each tick moves the working
+  light and turns the running marks one step; with reduced motion (`[app] reduce_motion`
+  or `motion = "reduced"`; a terminal has no system setting) the ticks stop moving them.
 
 **Micro-interactions.**
 
@@ -882,7 +891,7 @@ The system's reduce-motion setting and low-memory mode reduce whatever the setti
 | 8 | Jump to latest | Glides in at most `page_ms`; farther than three views, a 120 ms fade-through instead of a long scroll |
 | 9 | Pill | Rises 8 pt, fades and scales 0.96 to 1 on `snappy`; leaves in `fast_ms` |
 | 10 | A tool row finishing | Its glyph cross-fades with a 1.15 to 1 pop; a finished step folds its rows (`base_ms`) |
-| 11 | Working indicator | The mark at 16 pt: the dot glides along the lower bar and back, 1.6 s, `in_out` (5.9) |
+| 11 | Working indicator | The mark at 16 pt: the light glides along the lower bar and back, 1.6 s, `in_out`, with a trail (5.9). A running tool's or sub-agent's spinner turns an eighth at a time, `spinner_fps` a second |
 | 12 | Skeleton | One shimmer sweep per 1400 ms while loading; still in the reduced tier |
 | 13 | Side panes | Width on `smooth`; the inspector's tab content cross-fades (`fast_ms`) |
 | 14 | Palette | Scale 0.98 to 1 and fade (`base_ms`); the selection slides between rows on `snappy` |
@@ -1142,7 +1151,7 @@ radius 4 that is visible while the pointer is over the region or it is scrolling
 | wide | W ≥ 1180 | Sidebar and inspector may both be docked. |
 | medium | 760 ≤ W < 1180 | One side pane at a time. Opening one closes the other. When the window shrinks into this class with both open, the inspector closes; when it grows back to wide, the inspector returns. The user's own closing is never undone. |
 | narrow | W < 760 | **egui:** a side pane opens as a drawer over the chat area: the sidebar from the left, min(264, W − 56) wide; the inspector from the right, min(360, W − 56) wide; `scrim` covers the rest; Esc or a click on the scrim closes it; choosing a session closes the sidebar drawer. **macOS:** panes stay docked, one at a time; the window's minimum width (640) fits the sidebar (216) and the chat area (400); opening the inspector grows the window to 700 if needed. |
-| compact | W < 640 (egui) | Header: the project name and its chevron are hidden; the view switch shows icons only; the Review chip is hidden. Composer: the mode and model pickers show their icon only, and effort moves into the add menu. Status line: speeds are hidden and the meter shows its bar only (numbers in its tooltip). Column padding 16; the user bubble may use the full column. |
+| compact | W < 640 (egui) | Header: the project name and its chevron are hidden; the view switch shows icons only; the Review chip is hidden. Composer: the mode and model pickers show their icon only, effort moves into the add menu, and the sandbox chip is hidden. Status line: speeds are hidden and the meter shows its bar only (numbers in its tooltip). Column padding 16; the user bubble may use the full column. |
 
 What gives way, in order, as the window narrows: the inspector, then the sidebar, then
 labels in the header and the composer, then padding. The transcript column and the
@@ -1416,19 +1425,41 @@ failure not yet seen.
 
 The same glyphs mark tool results: `check` in `success` (done), `cross` in `error`
 (failed), `diamond_filled` in `warning` (waiting for approval), `dash` in `text_muted`
-(denied or stopped), and the spinner (running).
+(denied or stopped), and the spinner in `accent` (running), which turns.
 
 **The working indicator.** In the chat status line of the session on screen, the mark at
-16 pt: its dot glides along the lower bar and back every 1.6 s (`working_ms`, `in_out`) in
-`accent`. It is the one ambient indicator (3.8): egui runs it through the scheduler at the
-tier's ambient rate, the Mac as a `CALayer` animation the render server runs. Rows and
-other places show the still mark or the still `spinner` glyph. In the reduced tier it is
-the stepped `spinner` glyph, rotated 45 degrees 4 times a second. Its role is a progress
-indicator named "Working".
+16 pt in `text`: its light glides along the lower bar and back every 1.6 s (`working_ms`,
+`in_out`), the light in `accent` set in a ring of `background` cut out of the bar, on a
+`glow` halo 2.4 times its radius, with a trail in `accent` at 0.45 from where it was
+`working_trail_ms` before. egui runs it through the scheduler at the tier's ambient rate.
+The Mac app runs it as a `CALayer` animation the render server draws, so the ambient frame
+tokens of 3.8 (`ambient_fps`, `ambient_fps_balanced`, `ambient_floor_fps`,
+`ambient_duty_pct`, `ambient_fps_unfocused`) do not apply there. In low-memory mode it
+is the stepped `spinner` glyph at 14, rotated 45 degrees 4 times a second; with reduced
+motion, the still mark (below). Its role is a progress indicator named "Working". The
+terminal draws it as the mark's Braille bars in the text colour with a lit run of
+`accent` cells: the light's cell in bold, its trail's behind it.
+
+**What runs moves.** The spinner of a running tool row, of a running sub-agent (in the
+transcript, the sub-agent sheet and the Agents tab, 6.1.6) and of the Agents tab's head
+while its sub-agents work turns: an eighth of a turn `spinner_fps` times a second (4 in
+low-memory mode), through the scheduler (`Cause::Work`). The terminal turns them with its
+tick (`⣾ ⣽ ⣻ ⢿ ⡿ ⣟ ⣯ ⣷`; in ASCII the rows keep `~`). Waiting, finished and queued marks
+are still pictures, and so are the sidebar's.
+
+**Reduced motion.** When the user asks for it (`[app] reduce_motion`, or `motion =
+"reduced"`), the working indicator and every running mark are still: the mark with its
+light at the hole, the spinner unturned. Low-memory mode only slows them (the stepped
+glyph); with both, they are still.
+
+**The sandbox chip on the Mac.** The Mac window is never compact (its minimum width is
+640, 4.5), so the chip beside the mode picker that says the session's sandbox has no
+compact rule there: it always shows. In the egui app's compact class it is hidden.
 
 **Spinner.** The `spinner` glyph: three quarters of a ring, 1.5 stroke. Sizes: 12 in rows
-and chips, 14 in the chat status line, 16 in buttons and large states. Colour: the colour
-of the text beside it. It is still everywhere but in the reduced tier's working indicator.
+and chips, 14 in the chat status line, 16 in buttons and large states. Colour: `accent`
+where it marks running work, else the colour of the text beside it. It turns where it
+marks running work (above); in buttons, chips and pages that load it is still.
 
 ### 5.10 Progress bar and memory-fit bar
 
@@ -1713,7 +1744,7 @@ then scrolling. The placeholder (`text_muted`) says what Enter will do:
    |---|---|---|---|
    | Plan | `accent`, filled | Read-only. LOW proposes, you decide. | `Op::SetMode { plan }` |
    | Ask | none | Edits and commands ask first. | `ask` |
-   | Accept edits | `warning`, hollow | Edits inside the project run. Commands still ask. | `accept-edits` |
+   | Accept edits | `text`, hollow (a setting, not a caution) | Edits inside the project run. Commands still ask. | `accept-edits` |
    | Auto | `warning`, filled | Everything runs except high-risk actions. | `auto`; listed only when `auto_allowed` |
    | Allow everything | `warning`, filled, with a 2 pt `warning` rail on the composer's top edge | Runs without asking, except what 6.15 lists. | `allow-all`; last, under a separator, after its confirmation (6.15) |
 
@@ -2099,7 +2130,7 @@ opens it.
 
 | State | Glyph | Details |
 |---|---|---|
-| running | spinner (still) | the time so far, "0:03" |
+| running | spinner in `accent`, turning (5.9) | the time so far, "0:03" |
 | waiting for approval | `diamond_filled`, `warning` | none: the card is directly below |
 | done | `check`, `success_quiet` | as above |
 | failed, and the turn went on | `cross` 12 in `error_quiet` | its detail ("exit 101") in `text_muted` |
@@ -2179,7 +2210,10 @@ pops.
   answering this one; with focus on the card `]` shows the next and `[` the one before.
   The card draws `AppState::current_pending` (the request stepped to while it still
   waits, else the oldest). A sub-agent's request says "From the sub-agent: {task}" above
-  the header, a link that shows that sub-agent in the Agents tab. The question is built from the request's title: `edit X` gives "Allow edit to
+  the header, a link that shows that sub-agent in the Agents tab. Sub-agents that ask the
+  same thing (the same tool with the same command or target) while one of them waits share
+  one request, so they make one card: it names the first of them, each of them shows as
+  waiting, and the answer, "once" and "deny" included, goes to all of them. The question is built from the request's title: `edit X` gives "Allow edit to
   X?", `write X` "Allow writing X?", `bash …` "Allow this command?", `fetch …` "Allow
   fetching from host?", anything else "Allow title?".
 - **Risk**, one strip per entry of `risk`: fill `warning_soft`, padding 8 x 12, an `alert`
@@ -2196,7 +2230,7 @@ pops.
   | Button | Kind | Sends |
   |---|---|---|
   | Allow once | primary, with its keycap legible: `on_primary` at 0.7 on a 1 pt `on_primary` 0.25 outline | `Decision::AllowOnce` |
-  | Allow … for this session | soft secondary with a menu. Its label names the default scope in words: "Allow `cargo test` for this session", "Allow edits in `src/a/` for this session". The menu lists exactly the request's `scopes`: "This pattern: `bash(cargo test*)`" (`AllowSession`, one rule per segment of a compound command), "Every bash command, this session" (`AllowTool`; offered on ordinary asks only, never on a risk), "This pattern, for this project · saved to .low/settings.toml" (`AllowProject`). Without a rule, "this pattern" is not offered. When only "once" is offered (a risk, a leave-the-sandbox ask, the user's own `ask` rule), the button is gone and a line under the header says why: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time". | as chosen |
+  | Allow … for this session | soft secondary with a menu. Its label names the default scope in words: "Allow `cargo test` for this session", "Allow edits in `src/a/` for this session". The menu lists exactly the request's `scopes`: "This pattern: `bash(cargo test*)`" (`AllowSession`, one rule per segment of a compound command), "Every bash command, this session" (`AllowTool`; offered on ordinary asks only, never on a risk), "This pattern, for this project · saved to .low/settings.toml" (`AllowProject`). Without a rule, "this pattern" is not offered. A grant that is more than a pattern of the tool says what it covers (`format::session_grant`, the words `GRANT_*`), its pattern or path in the code font: "Allow `npm install` outside the sandbox for this session" (`bash-outside` rules), "Allow this command for this session" (`bash-exact`: that command line only), "Allow `npm install` outside the sandbox, and this command, for this session" (both), "Allow reading `/srv/data` for this session" (`read` rules, the folder without its `/**`). When only "once" is offered (a risk, a leave-the-sandbox ask no rule may cover, the user's own `ask` rule), the button is gone. The request's `why`, whenever it has one, is a line under the header, whatever the buttons: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time", "For this session at most: runs outside the sandbox". | as chosen |
   | Deny… | soft secondary | opens the deny form |
   | Stop turn | ghost in `text_muted`, `error` on hover (not red at rest), at the right, with no keycap: Esc is in its tooltip ("Stop turn (Esc)") and its shortcut, since a second keycap beside Allow once's would make two loud things | `Op::Interrupt` |
 
@@ -2261,8 +2295,8 @@ sent from the composer; each sends `Op::AskAnswer`.
 
 **File chip.** A neutral chip with the `file` icon at 12 and the path, with an optional
 line range, in `code_small`: `src/lexer.rs:40-52`. A click opens the file's diff in the
-inspector when the session changed that file, else opens the file with the system's
-default application. Its context menu: Open, Show in the file manager, Copy path, Mention
+inspector when the session changed that file and its diff has lines (not a binary file),
+else opens the file with the system's default application. Its context menu: Open, Show in the file manager, Copy path, Mention
 in the composer.
 
 ### 5.23 Diff view
@@ -2599,8 +2633,8 @@ with `QLThumbnailGenerator`. None in low-memory mode (`low_memory.thumbnails`).
 The words are `low_view::agents` and `low_view::words`; `tests/fixtures/ui/agents.json` and
 the sub-agent cases of `steps.json` hold them for both apps. "sub-agent" is the thing, in
 every sentence, row and count; "Agents" is the place (the tab, the terminal's screen, "Show
-agents", `/agents`). Every mark is a still picture: the status line's indicator stays the
-one thing that moves (3.8).
+agents", `/agents`). Marks are still pictures but for what runs: a running sub-agent's
+spinner turns, as the working indicator moves (5.9).
 
 **The chip** (`agents::chip`), in the header after the Allow everything chip: the `Chip`
 component (5.8), 20 high, side padding 6, `r.xs`, a 12 pt glyph, 4 to the label, `small`,
@@ -3247,7 +3281,7 @@ without the tab.
 
 | Part | Size | Content |
 |---|---|---|
-| Head | 40 high, side padding 12, bottom `border_subtle` line | `ring_dot` in `accent` while a turn runs (else a ring in `text_muted`), the session's title in `ui_strong`, then at the right in `small` `text_muted`, tabular: "2 working · 1 waiting · 1 queued" while live, "5 sub-agents in 2 turns" after |
+| Head | 40 high, side padding 12, bottom `border_subtle` line | the turning `spinner` in `accent` while a turn runs (else a ring in `text_muted`), the session's title in `ui_strong`, then at the right in `small` `text_muted`, tabular: "2 working · 1 waiting · 1 queued" while live, "5 sub-agents in 2 turns" after |
 | Tree | its content's height, at most half the panel while a row is selected; scrolls | `low_view::agents::tree`: turn rows, sub-agent rows, step rows |
 | Detail | the rest; scrolls; top `border_subtle` line; padding 12 | `low_view::agents::detail` for the selected row; nothing selected: the tree takes the panel |
 | Foot | 44 high, side padding 12, top `border_subtle` line | "Stop this sub-agent" (soft, small, at the left, while live; no confirmation); "Open transcript", "Show in chat" and "Open log" (ghost, small, at the right, in that order; "Open transcript" opens the sub-agent sheet, 6.18; "Open log"'s menu has "Reveal in Finder" and "Copy path") |
@@ -3265,8 +3299,9 @@ rail at its left edge; the focus ring 1 pt inside.
 | Step | the trace row's 22 [20] | As 5.20's trace rows: glyph column 16, the verb in `code_small` 600 `tool`, the argument in `code_small` `quiet`, details in `small` `text_muted` |
 | Earlier | 22 [20] | "Show 9 earlier steps" in `small` `accent`, above the newest `limits.agent_steps_shown` (8) |
 
-Glyphs are still pictures: queued `clock` `text_muted`; running `ring_dot` `accent` (a step:
-`spinner`); waiting `diamond_filled` `warning`; done `check` `success_quiet`; failed `cross`
+Glyphs are still pictures but for what runs: queued `clock` `text_muted`; running the
+turning `spinner` in `accent` (a step too, and the head's mark while the turn's sub-agents
+work, 5.9); waiting `diamond_filled` `warning`; done `check` `success_quiet`; failed `cross`
 `error_quiet`; stopped or denied `dash` `text_muted`. What the user opened stays open for the
 session; nothing else opens by itself. A click on a row selects it; a double-click on a
 sub-agent row opens its transcript (6.18), as "Open transcript" does.
@@ -4469,7 +4504,7 @@ within 0.001).
 
 | Phase | Time | What |
 |---|---|---|
-| Assemble | 0–1.10 s | 910 dots as circles. Pitch `min(w / 90, h / 40)`, so the mark is at most 520 pt wide. Each dot grows from 0.4 to 1.0 of its radius and fades in; colour `text_disabled` to `text_strong` |
+| Assemble | 0–1.10 s | 910 dots as circles, from the window's corners to the middle of the chat area: the room between the sidebar and the inspector at the widths they open to (not the window's middle, which lies under the sidebar's half). Pitch `min(w / 90, h / 40)` of the chat area, so the mark is at most 520 pt wide. Each dot grows from 0.4 to 1.0 of its radius and fades in; colour `text_disabled` to `text_strong` |
 | Lock | 1.10–1.35 s | Radii grow until the gaps close, and the matrix cross-fades to the solid vector mark over 200 ms; the hole gives one ring pulse in `accent` |
 | Dock | 1.35–1.85 s | Mark and wordmark move and scale on `gentle` to the sidebar's brand row; the interface fades in beneath over 300 ms |
 | Hand-off | 1.85–2.00 s | Landed exactly on the brand row's lockup, the overlay holds while the row draws its own beneath (30 ms, a frame or two), then the overlay's copy fades out over 120 ms; nothing jumps or flashes |
@@ -4478,8 +4513,8 @@ within 0.001).
   index load behind it. It never delays readiness by more than its length. A click or a
   key jumps to the docked state within 120 ms.
 - `[app] intro`: `"always"` (default: every cold launch, never on reopening a window),
-  `"once"`, `"never"`. Reduced tier: a 200 ms fade of the still mark. Low-memory mode:
-  nothing.
+  `"once"`, `"never"`. Reduced tier: a 200 ms fade of the still mark, in the middle of the
+  chat area too. Low-memory mode: nothing.
 - The dock lands on the brand row's laid-out frame, not on a guess of it. The path is the
   shared `gentle` spring (`low_view::motion`), which has not quite settled after 500 ms
   (about 0.6 % short): that rest is spread evenly along the way, so the lockup ends exactly
@@ -5391,8 +5426,8 @@ bind the design as much as the code: a mockup that needs a blur is wrong.
 Motion, depth and materials are allowed within 3.7 and 3.8. What stays forbidden:
 
 1. **Animation without a cause or without an end.** Every transition ends within
-   `page_ms` (the launch within `intro_max_ms`); the one ambient indicator lives only while
-   its cause does (3.8).
+   `page_ms` (the launch within `intro_max_ms`); ambient motion lives only while its cause
+   does (3.8).
 2. **Large or stacked shadows**: one shadow per raised surface, of blur 3, 12 or 24, never
    under scrolling content.
 3. **Images, illustrations, avatars, animated pictures** besides the mark and its launch
@@ -5420,7 +5455,7 @@ Motion, depth and materials are allowed within 3.7 and 3.8. What stays forbidden
 | Frames while nothing changes, or while hidden or covered | 0; animations pause when hidden | n/a |
 | A transition | the display's rate for its length (balanced: at most 60 a second); ends within `page_ms` (the launch: 2200 ms) | `motion.page_ms`, `motion.intro_max_ms` |
 | Frames after the last event or input | 0 once `settle_ms` has passed | `motion.settle_ms` |
-| The ambient indicator | 30 a second, 15 balanced, and never more than `ambient_duty_pct` of one core | `motion.ambient_fps`, `ambient_fps_balanced`, `ambient_duty_pct` |
+| Ambient motion (the working indicator, running marks) | 30 a second, 15 balanced; no more than `ambient_duty_pct` of one core, but never fewer than 20 a second (15 balanced); 12 in a window without focus | `motion.ambient_fps`, `ambient_fps_balanced`, `ambient_duty_pct`, `ambient_floor_fps`, `ambient_fps_unfocused` |
 | Text layouts for a stream | 30 a second, 20 in low-memory mode | `motion.stream_fps` |
 | Reading progress of a local model | the value at most 4 a second; the bar eases to it | `motion.spinner_fps_reading` |
 | Background sessions | 4 state changes a second, all together; no animation | `motion.status_fps_background` |

@@ -764,11 +764,16 @@ enum Screens {
     }
 
     /// A window as tall as its shot asks: a titled window is otherwise kept within the
-    /// screen's height, so a 1300 pt shot came out as tall as the screen.
+    /// screen's height, so a 1300 pt shot came out as tall as the screen. It never becomes
+    /// the key or main window, so a capture takes no focus (it was never key before: the
+    /// app does not activate, so it draws the same).
     final class ScreenWindow: NSWindow {
         override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
             frameRect
         }
+
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
     }
 
     static func makeWindow(_ view: AnyView, size: CGSize, chrome: Bool) -> NSWindow {
@@ -790,7 +795,8 @@ enum Screens {
         }
         window.contentView = host
         window.setContentSize(size)
-        // Far off screen: drawn, never seen.
+        // Far off screen: drawn, never seen. Ordered in without activating anything (the
+        // app's policy is `.prohibited`), so the toolbar is laid out as in the app.
         window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
         window.orderFront(nil)
         return window

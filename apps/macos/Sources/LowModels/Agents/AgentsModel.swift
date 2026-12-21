@@ -233,7 +233,8 @@ public struct AgentNodes: Hashable, Sendable {
         guard let id = selected.flatMap(ProcessWords.id(of:)), let p = process(id) else {
             return nil
         }
-        return ProcessWords.detail(p, cell: p.cell, nowMs: nowMs ?? self.nowMs)
+        return ProcessWords.detail(
+            p, cell: p.cell, nowMs: nowMs ?? self.nowMs, sandbox: link.status?.status?.sandbox)
     }
 
     /// The section is selected: its actions (Stop all when two or more run).

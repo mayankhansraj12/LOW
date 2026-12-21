@@ -391,6 +391,7 @@ import Observation
             transcript?.offScreen()
             model = TranscriptModel(session: id, client: client, env: env, isGuest: true)
             model.toolSteps = link.transcript?.toolSteps ?? .grouped
+            model.onToast = link.transcript?.onToast
             transcript = model
         }
         seq = state.seq

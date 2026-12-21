@@ -9,17 +9,43 @@ public struct Settings: Codable, Hashable, Sendable {
     public var config: JSONValue
     /// The file does not parse; `config` then holds the defaults.
     public var error: String?
+    /// The local model the host loaded last and how many sub-agents its server runs beside
+    /// the conversation: Settings' "On this computer". Left out before the host has loaded
+    /// a local model, and by an older host.
+    public var localAgents: LocalAgents?
 
-    public init(file: String, exists: Bool, config: JSONValue, error: String? = nil) {
+    public init(
+        file: String, exists: Bool, config: JSONValue, error: String? = nil,
+        localAgents: LocalAgents? = nil
+    ) {
         self.file = file
         self.exists = exists
         self.config = config
         self.error = error
+        self.localAgents = localAgents
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case file, exists, config, error
+        case localAgents = "local_agents"
     }
 
     /// The value at a dotted path such as `ui.theme`.
     public func value(_ path: String) -> JSONValue? {
         path.split(separator: ".").reduce(Optional(config)) { node, key in node?[String(key)] }
+    }
+}
+
+/// `Settings.localAgents`.
+public struct LocalAgents: Codable, Hashable, Sendable {
+    /// The local model id, e.g. `qwen3-8b`.
+    public var model: String
+    /// Sub-agents its server runs at once beside the conversation (its slots less one).
+    public var agents: UInt32
+
+    public init(model: String, agents: UInt32) {
+        self.model = model
+        self.agents = agents
     }
 }
 
@@ -561,6 +587,64 @@ public struct SandboxStatus: Codable, Hashable, Sendable {
     /// The network mode, from `net`, else from `network` (an older host).
     public var netMode: NetMode {
         net ?? (network ? .on : .off)
+    }
+}
+
+/// How one session runs its commands (`Status.sandbox`): the sandbox it was opened with,
+/// never the one Settings has now. For the chip beside the mode, the Allow everything
+/// dialog and the command rows.
+public struct SessionSandbox: Codable, Hashable, Sendable {
+    /// `verified`: commands run inside the sandbox. `checking`: they will once the check
+    /// passes. `failed`: they are refused. `off` and `unavailable`: they run unsandboxed.
+    public var state: SandboxState
+    public var kind: SandboxKind
+    /// What sandboxed commands may do on the network; `off` when they are not sandboxed.
+    public var net: NetMode
+    /// Why commands do not run inside it, in a sentence.
+    public var reason: String?
+    /// A command that leaves the sandbox asks, Allow everything included.
+    public var alwaysAskToLeave: Bool
+
+    public init(
+        state: SandboxState = .off, kind: SandboxKind = .none, net: NetMode = .off,
+        reason: String? = nil, alwaysAskToLeave: Bool = false
+    ) {
+        self.state = state
+        self.kind = kind
+        self.net = net
+        self.reason = reason
+        self.alwaysAskToLeave = alwaysAskToLeave
+    }
+
+    /// Commands start inside the sandbox (or will, once its check passes).
+    public var on: Bool {
+        state == .verified || state == .checking
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case state
+        case kind
+        case net
+        case reason
+        case alwaysAskToLeave = "always_ask_to_leave"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(SandboxState.self, forKey: .state)
+        kind = try c.decodeIfPresent(SandboxKind.self, forKey: .kind) ?? .none
+        net = try c.decodeIfPresent(NetMode.self, forKey: .net) ?? .off
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        alwaysAskToLeave = try c.decodeIfPresent(Bool.self, forKey: .alwaysAskToLeave) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(state, forKey: .state)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(net, forKey: .net)
+        try c.encodeIfPresent(reason, forKey: .reason)
+        if alwaysAskToLeave { try c.encode(true, forKey: .alwaysAskToLeave) }
     }
 }
 

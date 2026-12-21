@@ -235,14 +235,21 @@ are laid out.
   a few lines, with "Show all 84 lines".
 - **Answers.** The menu: Copy reply, Copy reference, Quote in reply, Fork from here, Copy
   link. The end of a turn has a Copy reply button and, on the latest turn, its totals.
+- **Links in answers.** A web address opens in the browser. A link to a file (a path
+  relative to the session's folder, an absolute path, `~/…` or a `file:` URL) and a
+  `path:line` chip open the file with the system's default application for it, never the
+  browser; a text file the session changed opens in Review instead (a binary one, such as
+  a video it made, has no lines to review and opens as the file). A folder opens in the file
+  manager, and a file no application opens is shown there. A file that is gone says so:
+  "Could not open out/clip.mp4: it is not there any more".
 - **Reasoning** reads "Thinking · 96 words" while it streams and "Thought 14 s" after.
   **Show reasoning** (Ctrl+T, or `/thinking`) decides whether it starts open.
 - **Tool steps.** A tool call is a row: what it did, its argument, and details such as
-  "1.4K tok · 3.2 s · capped · allowed by mode". It shows a spinner and its time while it
-  runs, then a check, a cross, "denied" or "stopped". Reads and searches in a row fold into
-  one "Explored 4 files, 2 searches" step. A running command shows its last 6 lines. Ctrl+O
-  opens or closes the last tool. Settings › Appearance › Tool steps chooses between steps,
-  a row each, or every call open.
+  "1.4K tok · 3.2 s · capped · allowed by mode". It shows a turning spinner and its time
+  while it runs, then a check, a cross, "denied" or "stopped". Reads and searches in a row
+  fold into one "Explored 4 files, 2 searches" step. A running command shows its last 6
+  lines. Ctrl+O opens or closes the last tool. Settings › Appearance › Tool steps chooses
+  between steps, a row each, or every call open.
 - **Web searches** ([web-search.md](web-search.md)) show live: "Searching the web ·
   rust async traits…", "Opening docs.rs…", "Finding "fn main" on docs.rs…", and the
   status line says "Searching the web". Afterwards: "Searched the web · rust async traits
@@ -347,10 +354,13 @@ then "Loading bonsai-2.5-27b · needs 2.9 of 4.4 GB", "Reading 4.1K of 8.1K tok 
 s left", "Waiting for the model", "Thinking", "Writing · 42 tok/s", "Running cargo test",
 "Searching the web", "Waiting for your approval · 2 min", "Waiting for your answer",
 "Queued for bonsai-2.5-27b · behind "Fix the parser"", "Compacting", or the sub-agents'
-line. While a turn can be stopped it ends with Esc. On its right are the local model's
-speeds or the cost ("$0.042", "ChatGPT plan"), and the context meter, "18.2K / 64K". A
-click on the meter shows what fills the context, with **Compact…** and **Open the Context
-tab** ([context.md](context.md)).
+line. While a turn runs it starts with the working indicator: LOW's mark, its light
+gliding along the lower bar and back with a short trail. With Settings › Appearance ›
+Reduce motion on, or Motion set to Reduced, it and every running mark are still. While a
+turn can be stopped it ends with Esc. On its right are the local model's speeds or the
+cost ("$0.042", "ChatGPT plan"), and the context meter, "18.2K / 64K". A click on the meter
+shows what fills the context, with **Compact…** and **Open the Context tab**
+([context.md](context.md)).
 
 ### The slash menu
 
@@ -571,7 +581,8 @@ read from its log when you open it; a log that was removed leaves "Its steps are
 this sub-agent's log was removed. Its report is in the chat." In a narrow window the tab
 opens in the inspector's drawer, and Show in chat closes the drawer first.
 
-Every mark is a still picture: nothing here moves or draws while no sub-agent is live.
+Only what runs moves: a running sub-agent's mark turns, and nothing here draws while no
+sub-agent is live.
 
 ## Background commands
 
@@ -688,12 +699,12 @@ says why and the control goes back.
 | **Appearance** | Theme (a card per theme, and **Open the themes folder**; [themes.md](themes.md)), Follow the system's light or dark setting, Light theme, Dark theme, Density (Comfortable, Compact), Text size (85 % to 150 %), Wide transcript, Show reasoning, What reasoning shows (Progress notes, Summaries, Nothing), Tool steps (Steps, Each on its own row, Open), Wrap code, Reduce motion, Motion (Automatic, Full, Balanced, Reduced), Launch animation (Every launch, Once, Never), Low-memory mode (Automatic, On, Off) |
 | **Providers** | "Use your ChatGPT plan" with **Continue with ChatGPT** and the signed-in accounts; a card per provider with its state ("Connected · tested today, 420 ms") and Test, Replace key, Models, Usage this month and Remove…; **Add a provider** (ChatGPT plan, Anthropic key, OpenAI key, OpenRouter, Venice, A server I run); **Defaults**: Default model, Default effort; **Where keys are kept**: Keep keys and sign-ins in (the keychain or a file; [providers.md](providers.md#how-keys-are-stored)); **Open config.toml** |
 | **Local models** | llama-server program (**Locate…**), Keep models loaded (Until LOW quits, Always), Port (Automatic, Fixed), Memory kept free for the system, Models folder, Hugging Face token, Stop an idle model after |
-| **Permissions** | Default mode (Plan, Ask, Accept edits; Auto when the sandbox allows it); **Sandbox**: Run commands in the OS sandbox, Network for sandboxed commands (Off, On, Allowlist; Allowlist only where the sandbox can hold commands to LOW's proxy), Sites commands may reach (a switch per set: Rust, npm, Python, Go, Maven, RubyGems, NuGet, GitHub), Other domains, Sandbox status with the allowlist and the Attached-file readers (**Check again**, **Details**; [sandbox.md](sandbox.md)); **Rules**: Allow, Ask first, Deny ([permissions.md](permissions.md#rules)); Folders LOW may also write to (**Add a folder…**); Always protected; **Allow everything**: where you confirmed it, with **Forget confirmations** |
+| **Permissions** | Default mode (Plan, Ask, Accept edits, Allow everything; Auto when the sandbox allows it); **Sandbox**: Run commands in the OS sandbox, Network for sandboxed commands (Off, On, Allowlist; Allowlist only where the sandbox can hold commands to LOW's proxy), Sites commands may reach (a switch per set: Rust, npm, Python, Go, Maven, RubyGems, NuGet, GitHub), Other domains, Sandbox status with the allowlist and the Attached-file readers (**Check again**, **Details**; [sandbox.md](sandbox.md)); **Rules**: Allow, Ask first, Deny ([permissions.md](permissions.md#rules)); Folders LOW may also write to (**Add a folder…**); Always protected; **Allow everything**: where you confirmed it, with **Forget confirmations** |
 | **MCP servers** | A card per server: where it comes from, how it runs, its state, Enabled, its tools, **Refresh tools**, **Set key…** or **Remove key**, **Show log**; **Limits**: Most tools offered to cloud models, Most tokens for their descriptions (cloud), Most tools offered to local models, Most tokens for their descriptions (local), Stop an idle server after ([mcp.md](mcp.md)) |
 | **Keybindings** | Every shortcut by group (General, Session, Composer, Approvals), with **Search shortcuts**. Click a shortcut and press the new keys; a key another action has says "Used by …" with **Replace**; each changed row can be reset, and **Reset all…** resets them all ([keys.md](keys.md)) |
-| **Context** | Compact automatically, Warn at, Compact at (local, cloud), Longest tool result (local, cloud), Largest window for cloud models, Memory files, Memory budget (local, cloud); **Prompt cache**: Keep the instructions cached for, Keep the conversation cached for ([caching.md](caching.md)); Remind the model to say what it is doing |
+| **Context** | Compact automatically, Warn at, Compact at (local, cloud), Longest tool result (local, cloud), Largest window for cloud models, Memory files, Memory budget (local, cloud); **Prompt cache**: Keep the instructions cached for, Keep the conversation cached for ([caching.md](caching.md)); Remind the model to say what it is doing; Most steps for one message |
 | **Projects** | Each project with its folder, **Trusted** and **Pinned** ([trust.md](trust.md)), and a menu with Show in the file manager and Remove from LOW; **Locate…** for a folder that moved; **Add a project…** |
-| **Advanced** | Renderer (Automatic, OpenGL, wgpu; after a restart); Files (config.toml, the themes folder, sessions and logs, each with **Open**; `credentials.toml` is named, never opened); Engine; Fall back to another Claude model after a refusal; Diagnostics (**Copy diagnostics**, what `low doctor` prints, without keys); Setup (**Run setup again**); **Sub-agents**: Let the model start sub-agents, Also for local models, Run at once, Most steps, Time limit, Most input tokens, Most input tokens per turn, Time limit per turn, Most cost per turn, Tools ([agents.md](agents.md#config)); **Commands**: A command's time limit, The longest a command may ask for, Background commands at once, and on Windows Shell on Windows (Automatic, Git Bash, PowerShell 7, Windows PowerShell 5.1, cmd) and Where the shell is ([config.md](config.md#shell)); **Rewind**: Rewind covers commands, with the bounds in effect ([config.md](config.md#rewind)); **Review**: Open files with (the command that opens a file at a line, such as `code -g {path}:{line}`) |
+| **Advanced** | Renderer (Automatic, OpenGL, wgpu; after a restart); Files (config.toml, the themes folder, sessions and logs, each with **Open**; `credentials.toml` is named, never opened); Engine; Fall back to another Claude model after a refusal; Diagnostics (**Copy diagnostics**, what `low doctor` prints, without keys); Setup (**Run setup again**); **Sub-agents**: Let the model start sub-agents, Also for local models, Run at once, On this computer (how many at once on the local model loaded now), Most steps, Time limit, Most input tokens, Most input tokens per turn, Time limit per turn, Most cost per turn, Tools ([agents.md](agents.md#config)); **Commands**: A command's time limit, The longest a command may ask for, Background commands at once, and on Windows Shell on Windows (Automatic, Git Bash, PowerShell 7, Windows PowerShell 5.1, cmd) and Where the shell is ([config.md](config.md#shell)); **Rewind**: Rewind covers commands, with the bounds in effect ([config.md](config.md#rewind)); **Review**: Open files with (the command that opens a file at a line, such as `code -g {path}:{line}`) |
 | **About** | The version, **Check for updates** (then **Update** and **What's new**), the licence (MIT or Apache-2.0), links to the documentation, the source and the issue tracker (not active yet), the privacy line ("No telemetry. Requests go only to the providers you set up, and to Hugging Face when you download a model."), and the licences of bundled components |
 
 In `low-app` the engine runs inside the app, so Advanced › Engine's **Restart the engine**
@@ -921,7 +932,8 @@ checked against their SHA-256, and NSIS from Chocolatey when the runner lacks it
 that fails to make an installer never stops the release. The macOS archives are built with
 `MACOSX_DEPLOYMENT_TARGET=11.0`, and the Linux ones on Ubuntu 22.04 to keep the glibc
 requirement low. `scripts/smoke-app.sh` checks built programs: `low-app --version`, `low
-app --dry-run`, and `low-app --self-test` (under `xvfb-run` on Linux without a display).
+app --dry-run`, and `low-app --self-test` (under `xvfb-run` on Linux without a display;
+on a screen only with `LOW_UI_TESTS=1` or where `CI` is set, as the window would show).
 [app-perf.md](app-perf.md) describes the self-test.
 
 On Windows with the MSVC toolchain, `crates/low-app/build.rs` gives `low-app.exe` its

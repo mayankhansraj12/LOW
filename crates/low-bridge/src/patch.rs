@@ -377,6 +377,7 @@ mod tests {
 
     fn cell(index: u32, kind: CellKind, text: &str) -> Cell {
         Cell {
+            outside_sandbox: false,
             search: None,
             sources: Box::default(),
             files: Box::default(),

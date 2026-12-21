@@ -91,7 +91,7 @@ struct InspectorViewTests {
 
     /// Lays a view out in an offscreen window, as the app would.
     private func hosted(_ view: some View, width: CGFloat = 360, height: CGFloat = 640) -> NSView {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled],
             backing: .buffered, defer: true)
         let host = NSHostingView(rootView: view.frame(width: width, height: height))
@@ -154,7 +154,7 @@ struct InspectorViewTests {
         let (_, b) = try await inspector(state(changes: [peek]))
         a.inspector.disappeared()
         b.inspector.disappeared()
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 640), styleMask: [.titled],
             backing: .buffered, defer: true)
         let host = NSHostingView(rootView: InspectorView(model: a.inspector))
@@ -698,7 +698,7 @@ struct InspectorViewTests {
         let host = NSHostingView(
             rootView: view.frame(width: width, height: height).background(Look().color(.background))
         )
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.contentView = host

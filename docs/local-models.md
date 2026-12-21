@@ -225,8 +225,8 @@ after `[local] idle_minutes` (15) without a turn; `0` never stops it for being i
 
 ### Several sessions on one model
 
-llama-server keeps one conversation in its cache, so sessions that share a local model
-take turns: a session's turn has the model until it ends, and a session that sends
+llama-server keeps one conversation in its cache (its other slots, with `[agents] local`,
+are that conversation's sub-agents'), so sessions that share a local model take turns: a session's turn has the model until it ends, and a session that sends
 meanwhile waits in line. Its row and status line say "Queued for granite-4.2-3b", behind
 the session that has the model, and how much it will read again (the server's cache then
 holds the other conversation). When the session that has the model waits for your
@@ -246,6 +246,49 @@ it again, with nothing re-read when the server's cache still holds it. In low-me
 (`[app] low_memory`: `"on"`, or `"auto"`, the default, on a computer with 8 GB of memory
 or less) a server LOW started also stops after 5 idle minutes instead of 15, unless you
 set `[local] idle_minutes` to something other than 15.
+
+### Sub-agents on this computer
+
+Sub-agents are offered to a local model only with `[agents] local = true`
+([agents.md](agents.md#local-models)). Then, when LOW starts the model, it works out how
+many sub-agents this computer can run beside the conversation, and starts llama-server
+with one slot for the conversation and one for each of them (`-np`). Nothing about the
+start changes while `local` is off: one slot, the same arguments as before.
+
+Every slot keeps the context window the conversation would have alone, with the same KV
+cache type. llama-server splits its context (`-c`) evenly between its slots, so LOW asks
+for the window times the number of slots. The number of sub-agents is the largest `k`
+for which all of these hold:
+
+- the plan with `k + 1` slots stays out of the "tight" band of the GPU budget: the
+  weights, the projector and the compute buffers once, and the KV cache, the
+  sliding-window cache and the recurrent state once per slot (the context checkpoints in
+  host memory are kept per slot too);
+- `k` is at most half the CPU threads (at least 1);
+- `k` is at most 24.
+
+When the one-slot plan is already tight, or a second slot does not fit, the server keeps
+one slot and sub-agents run one at a time in it, pushing the conversation out of the
+cache. LOW never makes the conversation's window smaller to fit more slots. Some
+examples, with a dense 8B model at 4.6 GB (Q4_K_M) and a 3B one at 1.8 GB, at their
+default 64K context and at 32K:
+
+| Computer | 8B, 64K | 8B, 32K | 3B, 64K | 3B, 32K |
+|---|---|---|---|---|
+| Mac, 8 GB, 8 threads | does not fit | does not fit | 0 | 1 |
+| Mac, 16 GB, 10 threads | 0 | 0 | 2 | 5 |
+| Mac, 36 GB, 12 threads | 1 | 3 | 6 | 6 |
+| Mac, 128 GB, 16 threads | 8 | 8 | 8 | 8 |
+| 24 GB GPU (23.5 GB free), 32 threads | 1 | 3 | 7 | 15 |
+| No GPU, 48 GB of 64 free, 16 threads | 3 | 8 | 8 | 8 |
+
+A Mac's GPU budget here is three quarters of its memory, less the 1024 MiB of headroom.
+Each request names its slot (llama-server's `id_slot`): the conversation keeps slot 0,
+and each sub-agent a slot of its own while it runs, so the conversation's prompt cache
+stays and is not read again after the batch. On such a server the model may ask for
+several tools in one answer. The number is decided when the model loads: turning
+`[agents] local` on or off applies the next time it loads. Settings › Advanced ›
+Sub-agents › On this computer shows it for the model loaded now.
 
 ### In the model picker
 

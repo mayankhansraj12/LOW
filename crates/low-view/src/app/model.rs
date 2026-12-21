@@ -441,6 +441,9 @@ pub struct AppModel {
     pub usage: super::usage::UsageModel,
     /// The Review tab's kept marks and comment drafts, per session.
     pub review: super::review::ReviewState,
+    /// How each open session runs its commands (`Host::session_sandbox`), as the frontend
+    /// last read it: the Allow everything dialog says the session's own.
+    pub sandboxes: HashMap<SessionId, low_types::SessionSandbox>,
     next_toast: u64,
 }
 
@@ -506,6 +509,7 @@ impl AppModel {
             permissions: Default::default(),
             usage: Default::default(),
             review: Default::default(),
+            sandboxes: HashMap::new(),
             next_toast: 1,
         }
     }
@@ -636,15 +640,10 @@ impl AppModel {
         self.facts(id).mode
     }
 
-    /// Whether commands run inside the OS sandbox: it is on and its check passed, as the
-    /// host last said (`None`: not said yet). The idle status line of a session in Allow
-    /// everything says it ("Allow everything · sandbox on").
-    pub fn sandbox_on(&self) -> Option<bool> {
-        self.settings
-            .facts
-            .sandbox
-            .as_ref()
-            .map(|s| s.enabled && s.state == low_types::SandboxState::Verified)
+    /// How session `id` runs its commands, as the host last said: the sandbox it was opened
+    /// with, never the one Settings has now (`None`: not said).
+    pub fn sandbox_of(&self, id: &SessionId) -> Option<&low_types::SessionSandbox> {
+        self.sandboxes.get(id)
     }
 
     /// The saved record of a session, if it has one.

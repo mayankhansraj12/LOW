@@ -24,7 +24,7 @@ use crate::config::{Config, Paths};
 use crate::netproxy::{self, Endpoint, Proxy};
 use crate::permissions::AutoBasis;
 use low_jail::{bwrap, landlock, seccomp};
-use low_types::{NetMode, ProbeResult, SandboxKind, SandboxState, SandboxStatus};
+use low_types::{NetMode, ProbeResult, SandboxKind, SandboxState, SandboxStatus, SessionSandbox};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -60,12 +60,22 @@ pub fn session_policy(
     }
     read_only.push(session.join("snapshots"));
     read_only.push(session.join("agents"));
+    // LOW writes long outputs and the background commands' logs here, outside the
+    // sandbox: a link a command put in it would have LOW write through it.
+    read_only.push(session.join("spill"));
+    read_only.extend(CONTROL_FILES.iter().map(|f| session.join(f)));
     let deny_read = std::env::home_dir()
         .map(|home| {
-            crate::permissions::sensitive_dirs(&home, &|k| std::env::var_os(k))
-                .into_iter()
-                .map(|(dir, _)| canonical(&dir))
-                .collect()
+            let mut v: Vec<PathBuf> =
+                crate::permissions::sensitive_dirs(&home, &|k| std::env::var_os(k))
+                    .into_iter()
+                    .map(|(dir, _)| dir)
+                    .collect();
+            v.extend(TOKEN_FILES.iter().map(|f| home.join(f)));
+            if let Some(cargo) = std::env::var_os("CARGO_HOME").map(PathBuf::from) {
+                v.extend(["credentials.toml", "credentials"].map(|f| cargo.join(f)));
+            }
+            v.iter().map(|p| canonical(p)).collect()
         })
         .unwrap_or_default();
     let mut p = Policy {
@@ -78,6 +88,80 @@ pub fn session_policy(
     p.tidy();
     p
 }
+
+/// The files LOW keeps in a session's folder and reads back outside the sandbox: the
+/// background commands' list (`procs.json`, which names the process groups LOW stops when
+/// the session opens again) and the checkpoints' manifest, with the names each is written
+/// under first. The session's folder is writable, these never are.
+pub const CONTROL_FILES: &[&str] = &[
+    "procs.json",
+    "procs.json.tmp",
+    "manifest.json",
+    "manifest.json.part",
+];
+
+/// Token files that tools keep in the home folder, which sandboxed commands may not read,
+/// besides the folders of [`crate::permissions::SENSITIVE`]. Each tool still works for
+/// ordinary use without its file here (it reads it only to publish or sign in). Left
+/// out: `~/.npmrc` and `~/.m2/settings.xml`, which hold the settings npm and Maven read on
+/// every run besides tokens. npm without its file drops them without a word, its registry
+/// too, and would install from the public one.
+pub const TOKEN_FILES: &[&str] = &[
+    ".cargo/credentials.toml",
+    ".cargo/credentials",
+    ".pypirc",
+    ".gem/credentials",
+    ".config/hub",
+    ".terraform.d/credentials.tfrc.json",
+    ".vault-token",
+    ".pgpass",
+];
+
+/// LOW's own secrets, which sandboxed commands may not read: the file the keys and
+/// sign-ins are kept in when the keychain is not used (`credentials.toml`, and the name it
+/// is written under first), and the sign-in state in `<state>/auth`.
+pub fn own_secrets(paths: &Paths) -> Vec<PathBuf> {
+    vec![
+        paths.config.join("credentials.toml"),
+        paths.config.join("credentials.toml.tmp"),
+        paths.state.join("auth"),
+    ]
+}
+
+/// The folder where sandboxed commands of the project in `cwd` keep the caches LOW points
+/// their tools to ([`CACHE_VARS`]): `<cache>/commands/<project>`. It is the project's own,
+/// so a command can spoil only what later runs in the same project, which it could change
+/// anyway.
+pub fn command_cache(paths: &Paths, cwd: &Path) -> PathBuf {
+    paths
+        .cache
+        .join("commands")
+        .join(cache_key(&canonical(cwd)))
+}
+
+/// The name of a project's folder under `<cache>/commands`: its path in the form the
+/// sessions' folders use (`-Users-you-code-app`, the end of it for a long path), then the
+/// first 12 hex digits of the SHA-256 of the whole path. That form alone gives `/p/a-b`
+/// and `/p/a/b` one name, and one project's commands would fill the other's caches.
+fn cache_key(project: &Path) -> String {
+    use sha2::Digest;
+    const KEEP: usize = 120;
+    let readable = crate::engine::project_key(project);
+    // Only ASCII: every other character became `-`.
+    let readable = &readable[readable.len().saturating_sub(KEEP)..];
+    let digest = sha2::Sha256::digest(project.as_os_str().as_encoded_bytes());
+    format!("{readable}-{}", crate::tools::hex(&digest[..6]))
+}
+
+/// The caches tools would write in the user's own cache folders, which sandboxed commands
+/// cannot write, and the folder under [`command_cache`] each is pointed to instead when
+/// LOW's own environment does not set it. Without `CLANG_MODULE_CACHE_PATH`, `clang
+/// -fmodules` and `swiftc` fail on a cold module cache (in `getconf
+/// DARWIN_USER_CACHE_DIR`); without `GOCACHE`, `go build` cannot start.
+pub const CACHE_VARS: &[(&str, &str)] = &[
+    ("CLANG_MODULE_CACHE_PATH", "clang"),
+    ("GOCACHE", "go-build"),
+];
 
 /// The canonical temporary folders: `$TMPDIR` (or the system's), and `/tmp`.
 fn temp_roots() -> Vec<PathBuf> {
@@ -186,10 +270,10 @@ fn candidates() -> Candidates {
     let mut mechs = Vec::new();
     let mut none = Vec::new();
     if cfg!(target_os = "macos") {
-        if wants("seatbelt") && Path::new(seatbelt::SANDBOX_EXEC).exists() {
-            mechs.push(Mech::Seatbelt);
-        } else {
+        if !Path::new(seatbelt::SANDBOX_EXEC).exists() {
             none.push(format!("{} not found", seatbelt::SANDBOX_EXEC));
+        } else if wants("seatbelt") {
+            mechs.push(Mech::Seatbelt);
         }
     } else if cfg!(target_os = "linux") {
         match bwrap::find() {
@@ -202,18 +286,25 @@ fn candidates() -> Candidates {
             None => none.push("bubblewrap not found".to_string()),
         }
         let abi = landlock::abi();
-        if abi >= 1 && wants("landlock") {
-            mechs.push(Mech::Landlock { abi });
-        } else {
+        if abi < 1 {
             none.push(format!("Landlock ABI {abi}"));
+        } else if wants("landlock") {
+            mechs.push(Mech::Landlock { abi });
         }
     } else {
         // The restricted-token sandbox did not hold (plan-windows-shell, the spike's
         // no-go): Windows commands run in a Job object only, and nothing is probed.
         none.push(low_view::words::SANDBOX_NONE_WINDOWS.into());
     }
-    if only.as_deref() == Some("none") {
-        mechs.clear();
+    // The variable chose: say so first, and alone when it asked for none.
+    if let Some(o) = only.as_deref() {
+        if o == "none" {
+            mechs.clear();
+            none.clear();
+        }
+        if mechs.is_empty() {
+            none.insert(0, format!("LOW_SANDBOX_MECHANISM is set to {o}"));
+        }
     }
     Candidates {
         mechs,
@@ -551,8 +642,9 @@ fn with_hole(policy: &Policy, hole: Option<&str>) -> Policy {
 }
 
 /// The line added to a failed command that the sandbox seems to have stopped.
-pub const HINT: &str =
-    "[sandbox] This command was kept from writing outside the project or from using the network.";
+pub const HINT: &str = "[sandbox] This command was kept from writing outside the project or \
+     from using the network. If the task needs that, run it again with outside_sandbox: true; \
+     the user may be asked first.";
 
 /// The line added in allowlist mode when a command seems to have tried the network
 /// without the proxy (a tool that ignores `HTTPS_PROXY`, git over SSH).
@@ -575,6 +667,8 @@ fn refusal(what: &str) -> String {
 pub struct Sandbox {
     kind: SandboxKind,
     policy: Policy,
+    /// The project's folder for tool caches ([`command_cache`]), a root of `policy`.
+    cache: Option<PathBuf>,
     gate: Arc<Gate>,
     input: CheckInput,
     prepared: Mutex<Option<(Mech, Arc<Prepared>)>>,
@@ -637,6 +731,9 @@ impl Sandbox {
         if let Some(t) = self.policy.temp_dir() {
             c.env("TMPDIR", t);
         }
+        if let Some(cache) = &self.cache {
+            c.envs(env(cache, &|k| std::env::var_os(k).is_some()));
+        }
         if let Some(p) = &proxy {
             for (k, v) in netproxy::env(p.port) {
                 c.env(k, v);
@@ -646,8 +743,8 @@ impl Sandbox {
     }
 
     /// Start `line` in `dir` inside the sandbox, as a process tree ([`crate::proc`]): the
-    /// wrapped command with the shell's variables and the sandbox's own environment
-    /// ([`env`]), then `setup` (the caller's environment and pipes). Call
+    /// wrapped command with the sandbox's own environment ([`env`]) and the shell's
+    /// variables, then `setup` (the caller's environment and pipes). Call
     /// [`Sandbox::ready`] and [`Sandbox::prepare`] first. On Windows the shell's arguments
     /// go as one command line, quoted the way that shell reads them back.
     pub fn spawn(
@@ -666,9 +763,6 @@ impl Sandbox {
         #[cfg(windows)]
         cmd.raw_arg(line.windows_args());
         for (k, v) in line.env() {
-            cmd.env(k, v);
-        }
-        for (k, v) in env(&self.policy) {
             cmd.env(k, v);
         }
         setup(&mut cmd);
@@ -759,6 +853,27 @@ impl Sandbox {
         SIGNS.iter().any(|s| output.contains(s)).then_some(HINT)
     }
 
+    /// How the session's commands run now: inside it once its check passed, refused when
+    /// it failed.
+    pub fn report(&self) -> SessionSandbox {
+        let (state, reason) = match self.gate.get() {
+            GateState::Verified(_) => (SandboxState::Verified, None),
+            GateState::Unknown => (SandboxState::Checking, None),
+            GateState::Failed(what) => (SandboxState::Failed, Some(refusal(&what))),
+            GateState::Unavailable => (
+                SandboxState::Failed,
+                Some(refusal("no mechanism was found")),
+            ),
+        };
+        SessionSandbox {
+            state,
+            kind: self.kind(),
+            net: self.policy.net,
+            reason,
+            always_ask_to_leave: false,
+        }
+    }
+
     pub fn kind(&self) -> SandboxKind {
         match self.gate.get() {
             GateState::Verified(m) => m.kind(),
@@ -809,25 +924,30 @@ pub enum SpawnError {
     Start(std::io::Error),
 }
 
-/// The environment sandboxed commands get besides the caller's, under `policy`: on every
-/// OS, caches that tools write in the profile redirected under LOW's cache folder when
-/// the user has not set them (`GOCACHE`, `npm_config_cache`, …) and git that never
-/// prompts. None yet: lane A3 fills it. In allowlist mode the proxy's variables
-/// ([`netproxy::env`]) are added by [`Sandbox::command`], which knows the started
+/// The caches of [`CACHE_VARS`] in `cache` (the project's [`command_cache`]), each where
+/// `set` (LOW's own environment) does not name one already. In allowlist mode the proxy's
+/// variables ([`netproxy::env`]) are added by [`Sandbox::command`], which knows the started
 /// proxy's port.
-pub fn env(_policy: &Policy) -> Vec<(OsString, OsString)> {
-    Vec::new()
+pub fn env(cache: &Path, set: &dyn Fn(&str) -> bool) -> Vec<(OsString, OsString)> {
+    CACHE_VARS
+        .iter()
+        .filter(|(k, _)| !set(k))
+        .map(|(k, dir)| (OsString::from(k), cache.join(dir).into_os_string()))
+        .collect()
 }
 
 /// How a session runs shell commands.
 #[derive(Clone, Debug, Default)]
 pub enum Session {
-    /// As v0.1: `[sandbox]` is off, or no mechanism exists here (the status says so).
+    /// As v0.1: `[sandbox]` is off.
     #[default]
     Off,
     Wrapped(Arc<Sandbox>),
     /// Commands are refused, with this message (the check failed, or is still running).
     Refuse(String),
+    /// `[sandbox]` is on, but no mechanism exists here: commands run as with `Off`, and
+    /// this says why.
+    Unavailable(String),
 }
 
 impl Session {
@@ -838,6 +958,69 @@ impl Session {
             _ => Arc::new(Proxy::new()),
         }
     }
+
+    /// How the session runs its commands now: what it was opened with, and its check's
+    /// answer as the gate has it.
+    pub fn report(&self) -> SessionSandbox {
+        match self {
+            Session::Off => SessionSandbox::default(),
+            Session::Wrapped(s) => s.report(),
+            Session::Refuse(why) => SessionSandbox {
+                state: SandboxState::Failed,
+                reason: Some(why.clone()),
+                ..Default::default()
+            },
+            Session::Unavailable(why) => SessionSandbox {
+                state: SandboxState::Unavailable,
+                reason: Some(why.clone()),
+                ..Default::default()
+            },
+        }
+    }
+}
+
+/// What [`session_report`] keeps of a session: its sandbox while it lives (never keeping it
+/// alive: its proxy stops with the session), or what it was opened with.
+enum Kept {
+    Live(std::sync::Weak<Sandbox>),
+    Fixed(SessionSandbox),
+}
+
+/// The sessions opened in this process, by id, the newest last; at most [`KEPT`].
+static SESSIONS: LazyLock<Mutex<Vec<(String, Kept, bool)>>> = LazyLock::new(Default::default);
+const KEPT: usize = 256;
+
+/// Keep how the session in `session_dir` (its folder is named by its id) runs commands,
+/// for [`session_report`].
+fn keep(session_dir: &Path, s: &Session, always_ask: bool) {
+    let Some(id) = session_dir.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let kept = match s {
+        Session::Wrapped(sb) => Kept::Live(Arc::downgrade(sb)),
+        other => Kept::Fixed(other.report()),
+    };
+    let mut all = SESSIONS.lock().unwrap();
+    all.retain(|(i, ..)| i != id);
+    all.push((id.to_string(), kept, always_ask));
+    if all.len() > KEPT {
+        let extra = all.len() - KEPT;
+        all.drain(..extra);
+    }
+}
+
+/// How the session `id`, opened in this process, runs its commands now ([`Session::report`]),
+/// with `[sandbox] always_ask_to_leave` as it was when it opened; `None` for a session this
+/// process did not open, or that has closed. Runs nothing.
+pub fn session_report(id: &str) -> Option<SessionSandbox> {
+    let all = SESSIONS.lock().unwrap();
+    let (_, kept, always_ask) = all.iter().rev().find(|(i, ..)| i == id)?;
+    let mut r = match kept {
+        Kept::Live(w) => w.upgrade()?.report(),
+        Kept::Fixed(r) => r.clone(),
+    };
+    r.always_ask_to_leave = *always_ask && r.on();
+    Some(r)
 }
 
 /// The check key and the gate, when the sandbox is on and a mechanism may exist.
@@ -862,21 +1045,34 @@ pub fn for_session(
     session_dir: &Path,
     user_roots: &[PathBuf],
 ) -> Session {
+    let s = open(cfg, paths, cwd, session_dir, user_roots);
+    keep(session_dir, &s, cfg.sandbox.always_ask_to_leave);
+    s
+}
+
+fn open(
+    cfg: &Config,
+    paths: &Paths,
+    cwd: &Path,
+    session_dir: &Path,
+    user_roots: &[PathBuf],
+) -> Session {
     if !cfg.sandbox.enabled {
         return Session::Off;
     }
     let Some((c, key, gate)) = keyed(cfg, paths) else {
-        return Session::Off;
+        return Session::Unavailable(candidates().none);
     };
     // LOW makes the session folder itself; it is a root, so it must exist to be named.
-    let _ = std::fs::create_dir_all(session_dir);
+    // Its `spill/` too, which bubblewrap can hold read-only only once it exists.
+    let _ = std::fs::create_dir_all(session_dir.join("spill"));
     let input = CheckInput {
         paths: paths.clone(),
         net: cfg.sandbox.net(),
         key,
     };
     match gate.get() {
-        GateState::Unavailable => return Session::Off,
+        GateState::Unavailable => return Session::Unavailable(c.none),
         GateState::Failed(what) => return Session::Refuse(refusal(&what)),
         GateState::Unknown => in_background(&input, &gate),
         GateState::Verified(_) => {
@@ -891,9 +1087,21 @@ pub fn for_session(
             }
         }
     }
+    let mut policy = session_policy(cwd, session_dir, user_roots, cfg.sandbox.net());
+    policy
+        .deny_read
+        .extend(own_secrets(paths).iter().map(|p| canonical(p)));
+    // The project's tool caches: made here, so the policy can name the folder.
+    let cache = command_cache(paths, cwd);
+    let cache = std::fs::create_dir_all(&cache)
+        .ok()
+        .map(|_| canonical(&cache));
+    policy.roots.extend(cache.clone());
+    policy.tidy();
     Session::Wrapped(Arc::new(Sandbox {
         kind: c.mechs[0].kind(),
-        policy: session_policy(cwd, session_dir, user_roots, cfg.sandbox.net()),
+        policy,
+        cache,
         gate,
         input,
         prepared: Mutex::new(None),
@@ -1149,34 +1357,123 @@ pub fn probe_runs() -> usize {
     probe::RUNS.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// `low doctor`'s line: `seatbelt · verified (13 probes) · network off`.
-pub fn summary(s: &SandboxStatus) -> String {
-    let kind = match s.kind {
-        SandboxKind::Seatbelt => "seatbelt",
-        SandboxKind::Bwrap => "bwrap",
-        SandboxKind::Landlock => "landlock",
-        SandboxKind::Restricted => "restricted",
-        SandboxKind::None => "none",
-    };
+/// Whether commands run inside the sandbox now, and why not: the first words of `low
+/// doctor`'s and "Copy diagnostics"' sandbox line. `s` is the status with the config as it
+/// is ([`status`], [`check`]).
+pub fn headline(s: &SandboxStatus) -> String {
     let net = match s.net {
         Some(NetMode::Allowlist) => "network allowlist",
         _ if s.network => "network on",
         _ => "network off",
     };
-    let failing = || {
-        s.probes
-            .iter()
-            .find(|p| !p.ok)
-            .map(|p| match &p.detail {
-                Some(d) => format!("{} ({d})", p.name),
-                None => p.name.clone(),
-            })
-            .or_else(|| s.reason.clone())
-            .unwrap_or_default()
+    let kind = kind_name(s.kind);
+    match s.state {
+        SandboxState::Off => {
+            "off · commands run unsandboxed ([sandbox] enabled = false in config.toml)".into()
+        }
+        SandboxState::Verified => format!("on · commands run inside {kind} · {net}"),
+        SandboxState::Checking => {
+            "on · not checked yet: the first command waits for the check".into()
+        }
+        SandboxState::Failed => format!(
+            "on · commands are refused: the check failed ({})",
+            failing(s)
+        ),
+        SandboxState::Unavailable => format!(
+            "unavailable · commands run unsandboxed ({})",
+            s.reason.as_deref().unwrap_or("no sandbox here")
+        ),
+    }
+}
+
+/// The sandbox's lines in `low doctor` and "Copy diagnostics": [`headline`] for `now`,
+/// then what the check found (`check`, the status as if it were on: `now` itself when it
+/// is on), where, the probes that failed, and what to do. `cfg` names the allowlist's
+/// sets and domains.
+pub fn describe(
+    now: &SandboxStatus,
+    check: &SandboxStatus,
+    cfg: &crate::config::SandboxConfig,
+) -> String {
+    let mut out = format!("sandbox: {}\n", headline(now));
+    let mut found = summary(check);
+    if let Some(head) = found.strip_suffix("network allowlist") {
+        found = format!(
+            "{head}{}",
+            low_view::words::fill(
+                low_view::words::NETWORK_ALLOWLIST,
+                &[
+                    ("sets", &cfg.allow_sets.len().to_string()),
+                    ("domains", &cfg.allow_domains.len().to_string()),
+                ],
+            )
+        );
+    }
+    if now.state == SandboxState::Off && check.state == SandboxState::Checking {
+        // Off, nothing checks it: only `low doctor` runs the check then.
+        out.push_str("  check: not run yet (low doctor runs it)\n");
+        return out;
+    }
+    if now.state == SandboxState::Off && check.state != SandboxState::Unavailable {
+        found.push_str(" (as if it were on)");
+    }
+    out.push_str(&format!("  check: {found}\n"));
+    if let Some(d) = &check.detail {
+        out.push_str(&format!("  {d}\n"));
+    }
+    for p in check.probes.iter().filter(|p| !p.ok) {
+        out.push_str(&format!(
+            "  failed: {}{}\n",
+            p.name,
+            p.detail
+                .as_deref()
+                .map(|d| format!(" ({d})"))
+                .unwrap_or_default()
+        ));
+    }
+    if check.state != SandboxState::Verified
+        && let Some(r) = &check.remedy
+    {
+        out.push_str(&format!("  {r}\n"));
+    }
+    out
+}
+
+/// The probe that failed and what it saw, else why the check failed.
+fn failing(s: &SandboxStatus) -> String {
+    s.probes
+        .iter()
+        .find(|p| !p.ok)
+        .map(|p| match &p.detail {
+            Some(d) => format!("{} ({d})", p.name),
+            None => p.name.clone(),
+        })
+        .or_else(|| s.reason.clone())
+        .unwrap_or_default()
+}
+
+/// The mechanism's name in `low doctor`: `seatbelt`, `bwrap`, `landlock`.
+fn kind_name(k: SandboxKind) -> &'static str {
+    match k {
+        SandboxKind::Seatbelt => "seatbelt",
+        SandboxKind::Bwrap => "bwrap",
+        SandboxKind::Landlock => "landlock",
+        SandboxKind::Restricted => "restricted",
+        SandboxKind::None => "none",
+    }
+}
+
+/// What the check found: `seatbelt · verified (13 probes) · network off`.
+pub fn summary(s: &SandboxStatus) -> String {
+    let kind = kind_name(s.kind);
+    let net = match s.net {
+        Some(NetMode::Allowlist) => "network allowlist",
+        _ if s.network => "network on",
+        _ => "network off",
     };
     let what = match s.state {
         SandboxState::Verified => format!("verified ({} probes)", s.probes.len()),
-        SandboxState::Failed => format!("failed: {}", failing()),
+        SandboxState::Failed => format!("failed: {}", failing(s)),
         SandboxState::Checking => "checking".into(),
         SandboxState::Unavailable => {
             return format!("none ({})", s.reason.clone().unwrap_or_default());
@@ -1319,6 +1616,49 @@ mod tests {
     }
 
     #[test]
+    fn each_session_reports_its_own_sandbox() {
+        let paths = home("report");
+        let dir = std::env::temp_dir();
+        let id = format!("s-report-{}", fastrand::u32(..));
+        let mut cfg = Config::default();
+        // Opened with the sandbox off: off for its life, whatever Settings says later.
+        let off = for_session(&cfg, &paths, &dir, &dir.join(&id), &[]);
+        assert_eq!(session_report(&id), Some(SessionSandbox::default()));
+        assert!(!off.report().on());
+        assert_eq!(session_report("never-opened"), None);
+        if candidates().mechs.is_empty() {
+            return;
+        }
+        // Opened again with it on and verified, with the allowlist and always-ask.
+        cfg.sandbox.enabled = true;
+        cfg.sandbox.allowlist = true;
+        cfg.sandbox.always_ask_to_leave = true;
+        let c = candidates();
+        let key = cache::key(&c.mechs, NetMode::Allowlist, helper().as_ref(), None);
+        let mut e = cache::Entry::new(&key);
+        e.verify(c.mechs[0].clone(), vec![ProbeResult::default()]);
+        cache::save(&paths, &e);
+        let on = for_session(&cfg, &paths, &dir, &dir.join(&id), &[]);
+        let r = session_report(&id).unwrap();
+        assert_eq!(
+            (r.state, r.net, r.always_ask_to_leave),
+            (SandboxState::Verified, NetMode::Allowlist, true)
+        );
+        assert!(r.on() && r.reason.is_none());
+        // Its gate fails: the session says its commands are refused.
+        let Session::Wrapped(sb) = &on else {
+            panic!("wrapped")
+        };
+        sb.fail("the wrapper did not start (test)");
+        let r = session_report(&id).unwrap();
+        assert_eq!(r.state, SandboxState::Failed);
+        assert!(r.reason.unwrap().contains("The sandbox check failed"));
+        // Closed: nothing is kept alive, nothing said.
+        drop(on);
+        assert_eq!(session_report(&id), None);
+    }
+
+    #[test]
     fn the_session_policy_holds_the_roots_and_protects_low_and_git() {
         let d = std::env::temp_dir().join(format!("low-sb-policy-{}", fastrand::u32(..)));
         let project = d.join("project");
@@ -1341,7 +1681,9 @@ mod tests {
         for ro in [".low", ".git/hooks", ".git/config"] {
             assert!(p.read_only.contains(&project.join(ro)), "{ro}");
         }
-        assert!(p.read_only.contains(&canonical(&session).join("snapshots")));
+        for ro in ["snapshots", "agents", "spill", "procs.json"] {
+            assert!(p.read_only.contains(&canonical(&session).join(ro)), "{ro}");
+        }
         if let Some(h) = std::env::home_dir() {
             assert!(p.deny_read.contains(&canonical(&h.join(".ssh"))));
         }
@@ -1350,11 +1692,44 @@ mod tests {
     }
 
     #[test]
+    fn tool_caches_go_to_the_project_unless_set() {
+        let paths = home("caches");
+        let a = command_cache(&paths, Path::new("/p/a"));
+        assert!(a.starts_with(paths.cache.join("commands")));
+        assert_eq!(a, command_cache(&paths, Path::new("/p/a")), "stable");
+        assert_ne!(
+            a,
+            command_cache(&paths, Path::new("/p/b")),
+            "one per project"
+        );
+        // Paths that read alike in the sessions' form still get folders of their own.
+        let (dash, slash) = (
+            cache_key(Path::new("/p/a-b")),
+            cache_key(Path::new("/p/a/b")),
+        );
+        assert_ne!(dash, slash);
+        assert!(dash.starts_with("-p-a-b-") && dash.len() == "-p-a-b-".len() + 12);
+        let long = cache_key(&Path::new("/").join("x".repeat(400)));
+        assert_eq!(long.len(), 120 + 1 + 12, "within a file name's limit");
+        let all = env(&a, &|_| false);
+        assert_eq!(
+            all,
+            [
+                ("CLANG_MODULE_CACHE_PATH".into(), a.join("clang").into()),
+                ("GOCACHE".into(), a.join("go-build").into())
+            ]
+        );
+        let some = env(&a, &|k| k == "GOCACHE");
+        assert_eq!(some.len(), 1, "the user's own setting wins");
+    }
+
+    #[test]
     fn hints_name_denials_only_on_failure() {
         let paths = home("hint");
         let sb = Sandbox {
             kind: SandboxKind::Seatbelt,
             policy: Policy::default(),
+            cache: None,
             gate: Arc::new(Gate {
                 state: Mutex::new(GateState::Unknown),
                 run: tokio::sync::Mutex::new(()),
@@ -1475,6 +1850,7 @@ mod tests {
                 net: NetMode::Allowlist,
                 ..Default::default()
             },
+            cache: None,
             gate: Arc::new(Gate {
                 state: Mutex::new(GateState::Unknown),
                 run: tokio::sync::Mutex::new(()),
@@ -1538,6 +1914,82 @@ mod tests {
         assert_eq!(
             summary(&s),
             "seatbelt · verified (13 probes) · network allowlist"
+        );
+    }
+
+    #[test]
+    fn doctor_says_first_whether_commands_run_inside() {
+        let verified = SandboxStatus {
+            kind: SandboxKind::Seatbelt,
+            state: SandboxState::Verified,
+            enabled: true,
+            net: Some(NetMode::Off),
+            probes: vec![
+                ProbeResult {
+                    ok: true,
+                    ..Default::default()
+                };
+                14
+            ],
+            detail: Some("macOS 27.2 · /usr/bin/sandbox-exec".into()),
+            ..Default::default()
+        };
+        let cfg = crate::config::SandboxConfig::default();
+        assert_eq!(
+            describe(&verified, &verified, &cfg),
+            "sandbox: on · commands run inside seatbelt · network off\n  check: seatbelt · \
+             verified (14 probes) · network off\n  macOS 27.2 · /usr/bin/sandbox-exec\n"
+        );
+        let off = SandboxStatus::default();
+        let lines = describe(&off, &verified, &cfg);
+        assert!(lines.starts_with(
+            "sandbox: off · commands run unsandboxed ([sandbox] enabled = false in config.toml)\n  \
+             check: seatbelt · verified (14 probes) · network off (as if it were on)\n"
+        ));
+        let none = SandboxStatus {
+            state: SandboxState::Unavailable,
+            enabled: true,
+            reason: Some("LOW_SANDBOX_MECHANISM is set to none".into()),
+            remedy: Some("Commands run unsandboxed.".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            describe(&none, &none, &cfg),
+            "sandbox: unavailable · commands run unsandboxed (LOW_SANDBOX_MECHANISM is set to \
+             none)\n  check: none (LOW_SANDBOX_MECHANISM is set to none)\n  Commands run \
+             unsandboxed.\n"
+        );
+        let mut failed = verified.clone();
+        failed.state = SandboxState::Failed;
+        failed.probes[3] = ProbeResult {
+            name: "network_refused".into(),
+            ok: false,
+            detail: Some("connected".into()),
+        };
+        assert!(
+            describe(&failed, &failed, &cfg).starts_with(
+                "sandbox: on · commands are refused: the check failed (network_refused \
+                 (connected))\n"
+            ),
+            "{}",
+            describe(&failed, &failed, &cfg)
+        );
+        let mut allow = verified.clone();
+        allow.net = Some(NetMode::Allowlist);
+        let sets = crate::config::SandboxConfig {
+            allow_sets: vec!["rust".into(), "npm".into()],
+            allow_domains: vec!["a.example".into(), "b.example".into(), "c.example".into()],
+            ..Default::default()
+        };
+        assert!(describe(&allow, &allow, &sets).contains(
+            "  check: seatbelt · verified (14 probes) · network allowlist (2 sets, 3 domains)\n"
+        ));
+        let mut checking = verified.clone();
+        checking.state = SandboxState::Checking;
+        assert!(headline(&checking).starts_with("on · not checked yet"));
+        assert!(
+            describe(&off, &checking, &cfg)
+                .ends_with("  check: not run yet (low doctor runs it)\n")
         );
     }
 

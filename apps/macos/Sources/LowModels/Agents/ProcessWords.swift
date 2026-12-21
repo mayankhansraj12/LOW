@@ -287,10 +287,19 @@ public enum ProcessWords {
         running(ps) >= 2 ? [.stopAll] : []
     }
 
-    /// The detail of `p` at `nowMs`; `cell` is the `bash` cell that started it.
-    public static func detail(_ p: ProcessView, cell: Int?, nowMs: Int) -> ProcessDetailWords {
+    /// The detail of `p` at `nowMs`; `cell` is the `bash` cell that started it. `sandbox`
+    /// is the session's own: a command outside it, in a session whose commands start inside
+    /// it, says so after its status.
+    public static func detail(
+        _ p: ProcessView, cell: Int?, nowMs: Int, sandbox: SessionSandbox? = nil
+    ) -> ProcessDetailWords {
         let w = row(p, nowMs: nowMs)
-        var facts = [AgentDetailWords.Fact(label: AgentWordsText.factStatus, value: w.state)]
+        let mark = SessionSandboxWords.outsideMark(sandbox, outside: !p.sandboxed)
+        var facts = [
+            AgentDetailWords.Fact(
+                label: AgentWordsText.factStatus,
+                value: SessionSandboxWords.withMark(w.state, mark))
+        ]
         if p.running || p.lines > 0 {
             facts.append(
                 .init(

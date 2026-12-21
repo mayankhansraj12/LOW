@@ -251,7 +251,15 @@ fn print_plan(p: &local::Prepared) {
     for n in &p.plan.notes {
         row("note", n);
     }
-    let args = p.plan.server_args(&p.model.path, Some(&p.probe));
+    // The arguments `local::start` gives the server: its slots, projector and extra ones.
+    let mc = p.model.config.as_ref();
+    let mut args = p.plan.server_args_slots(
+        &p.model.path,
+        mc.and_then(|c| c.mmproj.as_deref()),
+        Some(&p.probe),
+        p.slots,
+    );
+    args.extend(mc.map(|c| c.extra_args.clone()).unwrap_or_default());
     row(
         "command",
         format!("{} {}", p.probe.path.display(), args.join(" ")),

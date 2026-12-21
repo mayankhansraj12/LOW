@@ -506,9 +506,15 @@ public enum DiffLoad: Equatable, Sendable {
         return URL(fileURLWithPath: path, relativeTo: base).absoluteURL
     }
 
-    /// "Open the file" with the system's default application.
+    /// "Open the file" with the system's default application; a file no application opens,
+    /// or a program that would run, is shown selected in the file manager.
     public func openFile(_ path: String) {
-        env.urls.open(url(of: path))
+        let url = url(of: path)
+        if env.urls.canOpen(url) {
+            env.urls.openFile(url)
+        } else {
+            env.urls.reveal(url)
+        }
     }
 
     // MARK: Reverting

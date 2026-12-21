@@ -118,6 +118,46 @@ fn a_word_finds_its_page() {
 }
 
 #[test]
+fn sub_agents_on_this_computer_say_what_the_loaded_model_allows() {
+    let value = |config: Value, now: Option<(&str, u32)>| {
+        let m = loaded(config, Layers::default());
+        let t = TerminalState {
+            local_agents: now.map(|(m, n)| (m.to_string(), n)),
+            ..state(Page::Section(Section::Advanced))
+        };
+        let items = items(&m, &t, t.page);
+        let item = find(&items, "agents.local_parallel");
+        assert_eq!(
+            (item.kind, item.label.as_str()),
+            (Kind::Fact, "On this computer")
+        );
+        item.value.clone()
+    };
+    let mut on = defaults();
+    on["agents"]["local"] = json!(true);
+    assert_eq!(
+        value(defaults(), Some(("qwen3-8b", 3))),
+        "Off for local models"
+    );
+    assert_eq!(
+        value(on.clone(), None),
+        "Chosen when a local model is loaded"
+    );
+    assert_eq!(
+        value(on.clone(), Some(("qwen3-8b", 1))),
+        "One at a time on this computer"
+    );
+    assert_eq!(
+        value(on.clone(), Some(("qwen3-8b", 0))),
+        "One at a time on this computer"
+    );
+    assert_eq!(
+        value(on, Some(("qwen3-8b", 3))),
+        "Up to 3 at once with qwen3-8b"
+    );
+}
+
+#[test]
 fn general_shows_its_rows_in_words_with_their_marks() {
     let mut config = defaults();
     config["attachments"]["image_detail"] = json!("standard");

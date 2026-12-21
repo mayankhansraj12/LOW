@@ -2429,9 +2429,11 @@ fn a_finished_sub_agent_s_steps_are_read_from_its_log() {
     );
 }
 
-/// Nothing in the tab asks for a frame (4.11): its glyphs are still pictures.
+/// Only what runs moves in the tab (4.11): the running sub-agents' marks turn, through the
+/// scheduler at the ambient rate, never a frame at once; with reduced motion the tab asks
+/// for no frame at all.
 #[test]
-fn the_agents_tab_goes_idle() {
+fn the_agents_tab_turns_only_what_runs() {
     let mut h = agents_harness();
     let key = format!("agent/{}", low_view::fixtures::AGENTS_WAITING);
     {
@@ -2441,5 +2443,16 @@ fn the_agents_tab_goes_idle() {
     h.run();
     let frames = h.run();
     assert!(frames <= 2, "settled after {frames} frames");
+    let delay = root_repaint_delay(&h);
+    assert!(
+        delay >= Duration::from_millis(33) && delay <= Duration::from_millis(50),
+        "{delay:?}"
+    );
+    theme::apply(
+        &h.ctx,
+        Look::new(&low_view::theme::low_dark()).with_reduce_motion(true),
+    );
+    h.run();
+    h.run();
     assert_eq!(root_repaint_delay(&h), Duration::MAX);
 }

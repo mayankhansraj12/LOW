@@ -1285,6 +1285,11 @@ pub struct Cell {
     /// running in the background's `background_call`). Left out for other cells.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<String>,
+    /// Tool cells: a `bash` call that ran outside the OS sandbox (`outside_sandbox`, not
+    /// denied). Its row says "outside the sandbox" when the session's commands start
+    /// inside it (`Status.sandbox`). Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside_sandbox: bool,
 }
 
 fn is_zero_u32(n: &u32) -> bool {
@@ -1509,6 +1514,13 @@ pub struct Status {
     /// background command running"). Left out when 0.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub processes: u32,
+    /// How the session runs its commands: the sandbox it was opened with (`state`: `off`,
+    /// `checking`, `verified`, `failed`, `unavailable`; `kind`; `net`: `off`, `on`,
+    /// `allowlist`; `reason`; `always_ask_to_leave`), never the one Settings has now. For
+    /// the chip beside the mode, the Allow everything dialog and the command rows. Left out
+    /// when the host does not run the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<low_types::SessionSandbox>,
 }
 
 /// A local model loading for a session ("Loading granite-4.2-3b · needs 2.9 of 4.4 GB").
@@ -2121,6 +2133,20 @@ pub struct Settings {
     /// The file does not parse; `config` then holds the defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The local model this host loaded last and how many sub-agents its server runs
+    /// beside the conversation: Settings' "On this computer". Left out when the host has
+    /// no local model it started or adopted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_agents: Option<LocalAgents>,
+}
+
+/// `Settings.local_agents`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LocalAgents {
+    /// The local model id, e.g. `qwen3-8b`.
+    pub model: String,
+    /// Sub-agents its server runs at once beside the conversation (its slots less one).
+    pub agents: u32,
 }
 
 /// `settings.unset`.

@@ -75,11 +75,13 @@ pub fn mode_tone(_mode: PermissionMode) -> Tone {
     Tone::Text
 }
 
-/// A mode's state dot: filled or hollow, in which colour; Ask has none.
+/// A mode's state dot: filled or hollow, in which colour; Ask has none. Accept edits is a
+/// setting, not a caution: its ring is neutral. Auto and Allow everything run commands
+/// unasked and keep the warning colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModeDot {
     Accent,
-    HollowWarning,
+    Hollow,
     Warning,
 }
 
@@ -87,7 +89,7 @@ pub fn mode_dot(mode: PermissionMode) -> Option<ModeDot> {
     match mode {
         PermissionMode::Plan => Some(ModeDot::Accent),
         PermissionMode::Ask => None,
-        PermissionMode::AcceptEdits => Some(ModeDot::HollowWarning),
+        PermissionMode::AcceptEdits => Some(ModeDot::Hollow),
         PermissionMode::Auto | PermissionMode::AllowAll => Some(ModeDot::Warning),
     }
 }
@@ -107,8 +109,8 @@ pub fn paint_mode_dot(ui: &Ui, shield: egui::Pos2, mode: PermissionMode) {
         ModeDot::Warning => {
             p.circle_filled(at, 3.0, c.warning);
         }
-        ModeDot::HollowWarning => {
-            p.circle_stroke(at, 2.5, egui::Stroke::new(1.0, c.warning));
+        ModeDot::Hollow => {
+            p.circle_stroke(at, 2.5, egui::Stroke::new(1.0, c.text));
         }
     }
 }
@@ -620,10 +622,7 @@ mod tests {
         assert_eq!(mode_tone(PermissionMode::Auto), Tone::Text);
         assert_eq!(mode_dot(PermissionMode::Plan), Some(ModeDot::Accent));
         assert_eq!(mode_dot(PermissionMode::Ask), None);
-        assert_eq!(
-            mode_dot(PermissionMode::AcceptEdits),
-            Some(ModeDot::HollowWarning)
-        );
+        assert_eq!(mode_dot(PermissionMode::AcceptEdits), Some(ModeDot::Hollow));
         assert_eq!(mode_dot(PermissionMode::AllowAll), Some(ModeDot::Warning));
         assert_eq!(mode_label(PermissionMode::AcceptEdits), "Accept edits");
     }

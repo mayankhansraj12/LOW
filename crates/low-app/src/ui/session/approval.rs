@@ -141,6 +141,9 @@ pub enum CardAction {
     Step { forward: bool },
     /// "From the sub-agent: …": show that sub-agent (its `task` call) in the Agents tab.
     ShowAgent(String),
+    /// A file link or `path:line` chip in a plan: open the file, as the transcript does
+    /// (its `Action::OpenFile`).
+    OpenFile(String),
 }
 
 /// The question of an approval, from its request's title: `edit X` asks "Allow edit to X?",
@@ -213,6 +216,8 @@ struct CardState {
     next: bool,
     /// The "From the sub-agent" line was clicked this frame.
     from: bool,
+    /// A file or `path:line` link in the plan was clicked this frame: its path.
+    open: Option<String>,
 }
 
 /// The id of the card of a session.
@@ -307,6 +312,10 @@ pub fn approval_block(
         && let Pending::Approval(r) = front
     {
         out.push(CardAction::ShowAgent(r.call.id.clone()));
+        ctx.request_repaint();
+    }
+    if let Some(path) = st.open.take() {
+        out.push(CardAction::OpenFile(path));
         ctx.request_repaint();
     }
     if card.gained_focus() {
@@ -1494,7 +1503,10 @@ impl Scopes {
             )
         } else if self.offers_rule() {
             let subject = subjects();
-            if subject.is_empty() {
+            if let Some(words) = format::session_grant(&self.rules) {
+                // Leaving the sandbox, one exact command, a folder to read.
+                words
+            } else if subject.is_empty() {
                 (
                     "Allow for this session".to_string(),
                     String::new(),
@@ -1717,7 +1729,7 @@ fn plan_card(
                     ))
                     .layout(Layout::top_down(Align::Min)),
             );
-            plan_text(&mut child, &look, plan);
+            st.open = st.open.take().or(plan_text(&mut child, &look, plan));
             let used = child.min_rect().height();
             ui.allocate_exact_size(vec2(w, used), Sense::hover());
         });
@@ -1735,8 +1747,9 @@ fn plan_card(
 }
 
 /// A plan in markdown, drawn by the transcript's renderer (`md`): headings, lists, code
-/// blocks with their Copy button, tables and quotes.
-fn plan_text(ui: &mut Ui, look: &Look, text: &str) {
+/// blocks with their Copy button, tables and quotes. Returns the path of a file link or
+/// `path:line` chip clicked this frame.
+fn plan_text(ui: &mut Ui, look: &Look, text: &str) -> Option<String> {
     let w = ui.available_width();
     let blocks = markdown::parse(text);
     let params = md::MdParams {
@@ -1749,11 +1762,18 @@ fn plan_text(ui: &mut Ui, look: &Look, text: &str) {
     let mut outs = Vec::new();
     let id = ui.unique_id().with("plan-md");
     md::paint(ui, rect.min, &l, id, &|_| false, &mut outs);
+    let mut open = None;
     for o in outs {
-        if let md::MdOutcome::CopyCode(_, code) = o {
-            ui.ctx().copy_text(code);
+        match o {
+            md::MdOutcome::CopyCode(_, code) => ui.ctx().copy_text(code),
+            md::MdOutcome::Ref(r) if r.kind == markdown::RefKind::Path => {
+                let (path, _) = markdown::split_lines(&r.target);
+                open = Some(path.to_string());
+            }
+            _ => {}
         }
     }
+    open
 }
 
 /// An option of a question: a secondary button across the card, 32 high, its digit in a

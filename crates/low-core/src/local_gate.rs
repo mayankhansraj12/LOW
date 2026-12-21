@@ -1,6 +1,7 @@
 //! One local model answers one request at a time: the gate of each llama-server.
 //!
-//! llama-server runs with one slot, so it keeps one conversation's prompt in its cache. Two
+//! llama-server keeps one conversation's prompt in its cache (its other slots, with
+//! `[agents] local`, are the sub-agents' of the turn that has the model). Two
 //! sessions that took turns request by request would each read their whole prompt again
 //! every time. So a session's turn takes the model's lease before its first request
 //! ([`ModelGate::acquire`]) and keeps it for the whole turn; the host gives it back when

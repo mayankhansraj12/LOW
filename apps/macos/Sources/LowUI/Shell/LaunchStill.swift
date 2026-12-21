@@ -85,13 +85,14 @@ public final class LaunchStillView: NSView {
             return
         }
         typealias T = LaunchTimeline
-        let p = T.pitch(bounds.size)
+        // The dots and the mark are the chat pane's, as the overlay's are.
+        let pane = paneRect() ?? bounds
+        let p = T.pitch(pane.size)
         let markWidth = p * CGFloat(Brand.dots2x.first?.count ?? 54)
         let size = BrandLockup.size(markWidth: markWidth)
-        let markCentre = CGPoint(
-            x: markWidth / 2, y: (-BrandLockup.box.minY + Brand.aspect / 2) * markWidth)
+        let markCentre = LaunchLayerView.markOffset(markWidth: markWidth)
         let lockupFrame = CGRect(
-            x: bounds.midX - markCentre.x, y: bounds.midY - markCentre.y, width: size.width,
+            x: pane.midX - markCentre.x, y: pane.midY - markCentre.y, width: size.width,
             height: size.height)
 
         // The field: opaque until the lock, then it fades as the interface comes in.
@@ -100,7 +101,7 @@ public final class LaunchStillView: NSView {
             ctx.setFillColor(colors.background.copy(alpha: field) ?? colors.background)
             ctx.fill(bounds)
         }
-        if t < T.lockEnd { drawDots(ctx, at: t, pitch: p) }
+        if t < T.lockEnd { drawDots(ctx, at: t, pitch: p, in: pane) }
 
         // The lockup: still in the middle until the lock, then docked on `gentle`.
         var centre = CGPoint(x: lockupFrame.midX, y: lockupFrame.midY)
@@ -141,12 +142,15 @@ public final class LaunchStillView: NSView {
         ctx.restoreGState()
     }
 
-    /// The dots as the overlay's keyframes have them at `t`.
-    private func drawDots(_ ctx: CGContext, at t: Double, pitch p: CGFloat) {
+    /// The dots as the overlay's keyframes have them at `t`, in the chat pane `pane`.
+    private func drawDots(_ ctx: CGContext, at t: Double, pitch p: CGFloat, in pane: CGRect) {
         typealias T = LaunchTimeline
-        if flight?.size != bounds.size {
-            flight = (bounds.size, T.flight(field: bounds.size))
+        if flight?.size != pane.size {
+            flight = (pane.size, T.flight(field: pane.size))
         }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.translateBy(x: pane.minX, y: pane.minY)
         guard let flight = flight?.flight else { return }
         let travel = Double(flight.travelTime)
         let radius = 0.36 * p
@@ -201,6 +205,13 @@ public final class LaunchStillView: NSView {
                 x: -hole.width / 2, y: -hole.height / 2, width: hole.width, height: hole.height)
         )
         ctx.restoreGState()
+    }
+
+    /// The chat pane in this view's coordinates, as the overlay finds it.
+    private func paneRect() -> CGRect? {
+        guard let pane = clock.stage.paneFrame, let host = window?.contentView else { return nil }
+        let rect = convert(pane, from: host).intersection(bounds)
+        return rect.isNull || rect.width < 1 || rect.height < 1 ? nil : rect
     }
 
     /// The brand row's lockup in this view's coordinates, as the overlay finds it.

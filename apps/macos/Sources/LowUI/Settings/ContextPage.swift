@@ -4,7 +4,8 @@ import SwiftUI
 
 /// Settings › Context (6.4): compaction, the warning and compaction points, how long a tool
 /// result may be, the largest window for cloud models, the memory files and their budgets,
-/// the prompt cache's lifetimes, the narration reminder and the skills.
+/// the prompt cache's lifetimes, the narration reminder, the most steps for one message
+/// and the skills.
 struct ContextPage: View {
     let model: SettingsModel
 
@@ -39,6 +40,8 @@ struct ContextPage: View {
         }
         Card {
             CatalogRow(model, "agent.narrate")
+            CardDivider()
+            CatalogRow(model, "agent.max_steps")
         }
         SkillsCard(model: model)
     }

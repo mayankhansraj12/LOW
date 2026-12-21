@@ -105,6 +105,13 @@ fn record(cfg: &Config, paths: &Paths, target: &Target, end: Ended) {
     sink.record(&r);
 }
 
+/// The output tokens a `-p` request asks for: `--max-tokens` as given, else the route's
+/// default ([`low_core::wiring::default_output`]).
+fn max_output(cli: &Cli, target: &Target) -> u32 {
+    cli.max_tokens
+        .unwrap_or_else(|| low_core::wiring::default_output(target.kind, &target.model))
+}
+
 pub async fn run_plain(
     cli: &Cli,
     cfg: &Config,
@@ -112,6 +119,7 @@ pub async fn run_plain(
     target: Target,
     prompt: String,
 ) -> anyhow::Result<ExitCode> {
+    let max_output = max_output(cli, &target);
     // `--attach`: staged and planned before the request, then expanded into it as the
     // engine would (plan-attachments 7.13).
     let (messages, attached) = if cli.attach.is_empty() {
@@ -124,7 +132,7 @@ pub async fn run_plain(
         let limits = target.provider.input_limits(&target.model, None);
         let room = low_types::Room {
             model: target.model.clone(),
-            free_tokens: target.window.saturating_sub(cli.max_tokens),
+            free_tokens: target.window.saturating_sub(max_output),
             bytes_per_token: 4.0,
             read_tps: target.read_tps,
             input_usd_per_mtok: target.pricing.as_ref().map(|r| r.input),
@@ -163,7 +171,7 @@ pub async fn run_plain(
     if let Some(s) = &cli.system {
         req.system = Arc::from(s.as_str());
     }
-    req.max_output = cli.max_tokens;
+    req.max_output = max_output;
     req.reasoning.level = cli.effort;
     if target.kind == ProviderKind::LlamaServer {
         if let Some(kw) = low_core::engine::template_kwargs(target.thinking.as_ref(), cli.effort) {
@@ -393,6 +401,19 @@ mod tests {
             owned_server: None,
             pricing,
         }
+    }
+
+    #[test]
+    fn max_tokens_is_honoured_as_given_else_the_routes_default() {
+        use clap::Parser;
+        let claude = target("anthropic/claude-sonnet-4-5", ProviderKind::Anthropic, None);
+        let other = target("mock/mock-model", ProviderKind::Mock, None);
+        let plain = Cli::parse_from(["low"]);
+        assert_eq!(max_output(&plain, &claude), low_core::wiring::CLAUDE_OUTPUT);
+        assert_eq!(max_output(&plain, &other), low_core::wiring::DEFAULT_OUTPUT);
+        let asked = Cli::parse_from(["low", "--max-tokens", "8192"]);
+        assert_eq!(max_output(&asked, &claude), 8192);
+        assert_eq!(max_output(&asked, &other), 8192);
     }
 
     fn ended(usage: Usage) -> Ended {

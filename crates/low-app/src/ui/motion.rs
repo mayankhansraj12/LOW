@@ -8,8 +8,8 @@
 //! shell after everything is drawn, builds [`Live`] from them and asks egui for the next
 //! frame: now, after a while, or not at all. Registrations last one frame, so a cause that
 //! is gone (the turn ended, the session left the screen, the widget is not drawn) drops by
-//! itself; a hidden window asks for nothing; an unfocused one runs its ambient indicator at
-//! most `status_fps_background` times a second (eframe has no such throttle, R7). Nothing
+//! itself; a hidden window asks for nothing; an unfocused one runs its ambient motion at
+//! most `ambient_fps_unfocused` times a second (eframe has no such throttle, R7). Nothing
 //! registered, nothing is asked: an idle window draws no frames.
 //!
 //! The values that move are kept here too, by id, so widgets need no state of their own:
@@ -27,9 +27,9 @@ use egui::{Color32, Context, Id, Painter, Rect, Stroke, StrokeKind};
 use low_view::Tokens;
 use low_view::motion::{
     Cause, Curve, FrameCost, Live, MAX_DT, Repaint, Settle, Spring, SpringState, Tier, Tween,
-    ambient_interval, next_repaint,
+    ambient_interval, ambient_interval_unfocused, next_repaint,
 };
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// The most time one frame moves a spring: a long stall (a frame that took this long)
 /// jumps it no further. It is integrated in [`MAX_DT`] pieces, each in 4 ms sub-steps.
@@ -173,13 +173,12 @@ impl Motion {
                 m.cost.add(t.elapsed().as_secs_f32() * 1000.0);
             }
             let mut r = next_repaint(tier, live, m.cost.ms);
-            // An unfocused window's indicator: no more than a background session's rate.
+            // An unfocused window's ambient motion: slower, but still moving.
             if let Repaint::After(d) = r
                 && !focused
                 && live.transitions == 0
             {
-                let fps = Tokens::get().motion.status_fps_background.max(1);
-                r = Repaint::After(d.max(Duration::from_secs_f32(1.0 / fps as f32)));
+                r = Repaint::After(d.max(ambient_interval_unfocused(tier, m.cost.ms)));
             }
             m.transitions = 0;
             m.ambient.clear();
@@ -430,6 +429,7 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 mod tests {
     use super::*;
     use low_view::theme::low_dark;
+    use std::time::Duration;
 
     fn frame(ctx: &Context, mut f: impl FnMut(&Context)) -> Repaint {
         let mut r = Repaint::Idle;
@@ -551,7 +551,8 @@ mod tests {
             panic!("{focused:?} {unfocused:?}");
         };
         assert!(a <= Duration::from_millis(34), "{a:?}");
-        assert!(b >= Duration::from_millis(250), "{b:?}");
+        // 12 a second: slower, and still not a still picture.
+        assert!(b > a && b <= Duration::from_millis(84), "{b:?}");
         let mut hidden = egui::RawInput::default();
         hidden
             .viewports

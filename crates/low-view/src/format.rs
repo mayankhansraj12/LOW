@@ -996,6 +996,56 @@ pub fn approval_preview(r: &ApprovalRequest) -> Option<(PreviewKind, String)> {
     None
 }
 
+/// What an approval's "for this session" choice grants, in words, when its rules say more
+/// than a pattern of the tool: commands that may run outside the sandbox
+/// (`bash-outside(npm install*)`), one exact command line (`bash-exact(…)`), a folder or
+/// file to read (`read(/srv/data/**)`). Split around the pattern or path, which the app
+/// sets in the code font: `("Allow", "npm install", "outside the sandbox for this
+/// session")`. `None` for any other rules: the caller says "Allow <pattern> for this
+/// session" itself.
+pub fn session_grant(rules: &[String]) -> Option<(String, String, String)> {
+    use crate::words::{GRANT_EXACT, GRANT_OUTSIDE, GRANT_OUTSIDE_EXACT, GRANT_READ};
+    let (mut outside, mut reads, mut exact) = (Vec::new(), Vec::new(), false);
+    for rule in rules {
+        let (tool, inner) = rule.split_once('(')?;
+        let inner = inner.strip_suffix(')')?.trim();
+        match tool.trim() {
+            "bash-outside" => outside.push(inner.trim_end_matches('*').trim_end()),
+            "bash-exact" => exact = true,
+            "read" => reads.push(inner.strip_suffix("/**").unwrap_or(inner)),
+            _ => return None,
+        }
+    }
+    // Around `{name}` in `template`: the words before, `value`, the words after.
+    let split = |template: &str, name: &str, value: String| {
+        let (lead, trail) = template.split_once(name).unwrap_or((template, ""));
+        (
+            lead.trim_end().to_string(),
+            value,
+            trail.trim_start().to_string(),
+        )
+    };
+    match (outside.is_empty(), reads.is_empty(), exact) {
+        (true, false, false) => Some(split(GRANT_READ, "{path}", reads.join(", "))),
+        (false, true, false) => Some(split(GRANT_OUTSIDE, "{pattern}", outside.join(", "))),
+        (false, true, true) => Some(split(GRANT_OUTSIDE_EXACT, "{pattern}", outside.join(", "))),
+        (true, true, true) => Some((GRANT_EXACT.to_string(), String::new(), String::new())),
+        _ => None,
+    }
+}
+
+/// [`session_grant`] as one line: "Allow npm install outside the sandbox for this session".
+pub fn session_grant_line(rules: &[String]) -> Option<String> {
+    let (lead, mono, trail) = session_grant(rules)?;
+    Some(
+        [lead, mono, trail]
+            .into_iter()
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 // ---------------------------------------------------------------------------------------
 // Diffs (5.23)
 
@@ -1480,6 +1530,55 @@ mod tests {
         assert_eq!(label_question(Some("Run it?")).as_deref(), Some("Run it?"));
         assert_eq!(label_question(Some("  ")), None);
         assert_eq!(label_question(None), None);
+    }
+
+    #[test]
+    fn a_session_grant_says_what_it_covers() {
+        let line = |rules: &[&str]| {
+            session_grant_line(&rules.iter().map(|r| r.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            line(&["bash-outside(npm install*)"]).as_deref(),
+            Some("Allow npm install outside the sandbox for this session")
+        );
+        assert_eq!(
+            line(&["bash-outside(npm install*)", "bash-outside(cargo build*)"]).as_deref(),
+            Some("Allow npm install, cargo build outside the sandbox for this session")
+        );
+        assert_eq!(
+            line(&["bash-exact(git push --force)"]).as_deref(),
+            Some("Allow this command for this session")
+        );
+        assert_eq!(
+            line(&[
+                "bash-outside(npm install*)",
+                "bash-exact(npm install && git push -f)"
+            ])
+            .as_deref(),
+            Some("Allow npm install outside the sandbox, and this command, for this session")
+        );
+        assert_eq!(
+            line(&["read(/srv/data/**)"]).as_deref(),
+            Some("Allow reading /srv/data for this session")
+        );
+        assert_eq!(
+            line(&["read(.env)"]).as_deref(),
+            Some("Allow reading .env for this session")
+        );
+        // The pattern apart, for the code font.
+        assert_eq!(
+            session_grant(&["bash-outside(npm install*)".to_string()]),
+            Some((
+                "Allow".into(),
+                "npm install".into(),
+                "outside the sandbox for this session".into()
+            ))
+        );
+        // Ordinary rules, mixed kinds and nothing: the caller's own words.
+        assert_eq!(line(&["bash(cargo test*)"]), None);
+        assert_eq!(line(&["read(/srv/**)", "bash-exact(ls)"]), None);
+        assert_eq!(line(&["bash-outside(npm*)", "bash(ls*)"]), None);
+        assert_eq!(line(&[]), None);
     }
 
     #[test]

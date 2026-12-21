@@ -451,7 +451,7 @@ struct ModelsViewTests {
     }
 
     private func hosted(_ view: some View) -> NSView {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720), styleMask: [.titled],
             backing: .buffered, defer: true)
         let host = NSHostingView(rootView: view.look(Look()))

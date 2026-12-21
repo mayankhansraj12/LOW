@@ -1,8 +1,8 @@
  ⠭⠭⠭⠤⠤◦ low  Settings › Context                                                                   your settings   ● ask
 ────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
  / Search settings      │   Compact automatically                          [x] on  │ Warn at
-  General               │▌  Warn at                                    [ 170▏ ] %  │ The context meter turns yellow at
-  Appearance            │   Compact at, local models                         85 % ●│ this fill.
+  General               │▌  Warn at                                    [ 170▏ ] %  │ The context meter takes the warning
+  Appearance            │   Compact at, local models                         85 % ●│ colour at this fill.
   Providers             │   Compact at, cloud models          75 %   this project ●│
   Local models          │   Longest tool result, local models                15 s  │ Typing     170
   Permissions           │   Longest tool result, cloud models        10000 tokens  │ ✗ Type a whole number from 0 to
@@ -24,7 +24,7 @@
                         │   Keep the instructions cached for             1 hour ▾  │
                         │   Keep the conversation cached for          5 minutes ▾  │
                         │   Remind the model to say what it is doing       [x] on  │
-                        │                                                          │
+                        │   Most steps for one message                        200  │
                         │                                                          │
                         │                                                          │
                         │                                                          │

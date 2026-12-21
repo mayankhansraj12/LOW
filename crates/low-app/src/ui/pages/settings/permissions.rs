@@ -58,13 +58,7 @@ pub fn sandbox_line(status: Option<&low_types::SandboxStatus>) -> String {
     let Some(s) = status else {
         return "Not checked yet".into();
     };
-    let state = match s.state {
-        S::Off => "Off",
-        S::Checking => "Checking",
-        S::Verified => "Verified",
-        S::Failed => "The check failed",
-        S::Unavailable => "Not available on this computer",
-    };
+    let state = low_view::sandbox::status_word(s);
     let mut parts = vec![state.to_string()];
     if s.state == S::Verified
         && let Some(d) = &s.detail

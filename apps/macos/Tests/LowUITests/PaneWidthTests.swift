@@ -61,7 +61,7 @@ struct PaneWidthTests {
     }
 
     private func window(_ app: AppModel, width: CGFloat) -> NSWindow {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: 800),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

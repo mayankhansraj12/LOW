@@ -16,6 +16,7 @@ mod cmd;
 mod dialect;
 mod norm;
 mod pwsh;
+mod reads;
 mod winpaths;
 
 pub use dialect::Dialect;
@@ -171,6 +172,9 @@ pub const AUTO_NEEDS: &str =
 /// Why Allow everything cannot be chosen.
 pub const ALLOW_ALL_NEEDS: &str = "Allow everything needs its confirmation in this project first (the mode picker asks), or --dangerously-allow-all";
 
+/// Why a chat whose default mode is Allow everything starts in Ask.
+pub const ALLOW_ALL_DEFAULT_UNCONFIRMED: &str = "Allow everything is your default mode, but it was not confirmed in this folder: this chat starts in Ask. Choose Allow everything in the mode picker to confirm it here.";
+
 /// Why a headless run cannot start in Allow everything.
 pub const ALLOW_ALL_HEADLESS: &str =
     "a run without a person to confirm Allow everything needs --dangerously-allow-all";
@@ -181,6 +185,21 @@ pub const OUTSIDE_SANDBOX_RISK: &str =
 
 /// The line under an approval's header when a risk is asked every time.
 pub const ASKED_EVERY_TIME: &str = "Asked every time";
+
+/// The line under an approval's header when a risk, a read outside the workspace or
+/// leaving the sandbox can be allowed for the session but never saved for the project.
+pub const SESSION_AT_MOST: &str = "For this session at most";
+
+/// The tool name of a session grant that lets commands of a pattern leave the sandbox:
+/// `bash-outside(npm install*)`. Only "this pattern" on an approval that leaves the
+/// sandbox grants one, never a config file, and an ordinary `bash(…)` rule never lets a
+/// command leave.
+pub const OUTSIDE_RULE: &str = "bash-outside";
+
+/// The tool name of a session grant for one exact command line, its risks included
+/// (`bash-exact(rm -rf build/*)`): what "this pattern" grants on a risk that can be
+/// undone. Matched as written, with no wildcards.
+pub const EXACT_RULE: &str = "bash-exact";
 
 /// What auto mode rests on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -295,12 +314,18 @@ impl Verdict {
         }
     }
 
-    /// A risk: asked every time, whatever was granted.
-    fn risky(risk: Vec<String>) -> Verdict {
-        let why = format!("{ASKED_EVERY_TIME}: {}", risk.join("; "));
+    /// A risk that `rules` can allow for the session (none: asked every time). Never
+    /// the tool, never the project.
+    fn risky_or_session(risk: Vec<String>, rules: Vec<String>) -> Verdict {
+        let lead = if rules.is_empty() {
+            ASKED_EVERY_TIME
+        } else {
+            SESSION_AT_MOST
+        };
+        let why = format!("{lead}: {}", risk.join("; "));
         Verdict::Ask {
             risk,
-            rules: Vec::new(),
+            rules,
             tool_scope: false,
             why: Some(why),
         }
@@ -308,11 +333,16 @@ impl Verdict {
 }
 
 /// The choices an approval offers ([`low_types::ApprovalRequest::scopes`]): an ask with a
-/// `why` is asked every time (once only); a rule adds "this pattern" and "for this
-/// project"; "every call of the tool" is offered on ordinary asks (decision D7).
+/// `why` offers once, and "this pattern" for the session when it has rules (a risk that
+/// can be undone, a read outside the workspace, leaving the sandbox); an ordinary ask adds
+/// "for this project" to a rule, and "every call of the tool" (decision D7).
 pub fn scopes_offered(rules: &[String], tool_scope: bool, why: Option<&str>) -> Vec<ApprovalScope> {
     if why.is_some() {
-        return vec![ApprovalScope::Once];
+        return if rules.is_empty() {
+            vec![ApprovalScope::Once]
+        } else {
+            vec![ApprovalScope::Once, ApprovalScope::Rule]
+        };
     }
     let mut s = vec![ApprovalScope::Once];
     if !rules.is_empty() {
@@ -436,12 +466,63 @@ fn is_env_file(p: &Path) -> bool {
 
 const ENV_RISK: &str = "reads an .env file (may contain secrets)";
 
+/// Risks "this pattern" never allows for the session, even for the same command line:
+/// what runs as administrator, what LOW cannot see (an encoded or downloaded script, a
+/// program named at run time), credential stores and the system's settings. What cannot
+/// be undone is never allowed either ([`Classification::irreversible`]).
+fn once_only(risk: &str) -> bool {
+    const ONCE: &[&str] = &[
+        cmd::ADMIN,
+        cmd::CANNOT_TELL,
+        cmd::OUT_OF_SIGHT,
+        cmd::ENCODED,
+        cmd::WEB_SCRIPT,
+        cmd::PASSWORDS,
+        cmd::REGISTRY,
+        cmd::SETTINGS,
+        cmd::TASKS,
+        pwsh::IEX,
+        "pipes a download into a shell",
+        // What LOW could not read could be anything.
+        UNPARSEABLE,
+        TOO_DEEP,
+    ];
+    let store = low_view::words::RISK_CREDENTIAL_STORE
+        .split('{')
+        .next()
+        .unwrap_or_default();
+    ONCE.contains(&risk) || risk.starts_with(store)
+}
+
+/// What an exact-command grant ([`EXACT_RULE`]) is matched against: the command line,
+/// after `cd '<cwd>' &&` when the call names its own folder.
+fn exact_key(input: &Value) -> String {
+    let cmd = input
+        .get("command")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    match input.get("cwd").and_then(Value::as_str) {
+        Some(d) => format!("cd '{}' && {cmd}", d.replace('\'', "'\\''")),
+        None => cmd.to_string(),
+    }
+}
+
+/// A glob pattern can name this path as it is: none of its characters is special.
+fn plain_path(p: &Path) -> Option<&str> {
+    p.to_str()
+        .filter(|s| !s.contains(['*', '?', '[', ']', '{', '}', '(', ')']))
+}
+
 pub struct Permissions {
     pub mode: PermissionMode,
     /// What auto mode rests on; [`AutoBasis::None`] when it is not offered.
     pub auto: AutoBasis,
     /// Shell commands run in the OS sandbox, so `bash`'s `outside_sandbox` means something.
     pub sandboxed: bool,
+    /// `[sandbox] always_ask_to_leave`: leaving the sandbox asks every time, in every mode
+    /// (Allow everything included), and no grant covers it.
+    pub always_ask_to_leave: bool,
     /// How the session's shell reads a command line ([`crate::shell::ShellSpec::dialect`]).
     pub dialect: Dialect,
     allow: Vec<Rule>,
@@ -469,6 +550,7 @@ impl Permissions {
             mode,
             auto,
             sandboxed: false,
+            always_ask_to_leave: false,
             dialect: Dialect::default(),
             allow: parse(&cfg.allow),
             ask: parse(&cfg.ask),
@@ -497,6 +579,100 @@ impl Permissions {
     /// The rules granted for this session ("allow for the session"), oldest first.
     pub fn session_rules(&self) -> &[Rule] {
         &self.session
+    }
+
+    /// The session's grants of `tool` ([`OUTSIDE_RULE`], [`EXACT_RULE`]).
+    fn granted(&self, tool: &str) -> impl Iterator<Item = &Rule> {
+        self.session.iter().filter(move |r| r.tool == tool)
+    }
+
+    /// The command line was allowed for the session as it is ([`EXACT_RULE`]).
+    fn exact_granted(&self, input: &Value) -> bool {
+        let key = exact_key(input);
+        self.granted(EXACT_RULE)
+            .any(|r| r.pattern.as_deref() == Some(key.as_str()))
+    }
+
+    /// A part of a command matches one of the session's [`OUTSIDE_RULE`] grants.
+    fn leaves_by_grant(&self, s: &Segment, fold: bool) -> bool {
+        let hits = |t: &str| {
+            self.granted(OUTSIDE_RULE)
+                .any(|r| r.matches_in(OUTSIDE_RULE, &Subject::Command(t), fold))
+        };
+        hits(&s.text) || (fold && hits(&s.norm)) || s.unwrapped.as_deref().is_some_and(hits)
+    }
+
+    /// What "this pattern" grants on a command that leaves the sandbox: one
+    /// [`OUTSIDE_RULE`] per part that runs a program and is not granted yet, and
+    /// [`EXACT_RULE`] for the line when it has risks. Empty (once only) when a part has no
+    /// pattern, or a risk is one no grant allows.
+    fn outside_rules(&self, c: &Classification, input: &Value, fold: bool) -> Vec<String> {
+        if !c.irreversible.is_empty() || c.risks.iter().any(|r| once_only(r)) {
+            return Vec::new();
+        }
+        let mut out: Vec<String> = Vec::new();
+        for s in c.segments.iter().filter(|s| !s.neutral) {
+            if self.leaves_by_grant(s, fold) {
+                continue;
+            }
+            let pattern = match &s.rule {
+                Some(r) => Some(r.clone()),
+                None => rule_for(s.unwrapped.as_deref().unwrap_or(&s.text), false),
+            };
+            let Some(inner) = pattern
+                .as_deref()
+                .and_then(|r| r.strip_prefix("bash("))
+                .and_then(|r| r.strip_suffix(')'))
+            else {
+                return Vec::new();
+            };
+            let rule = format!("{OUTSIDE_RULE}({inner})");
+            if !out.contains(&rule) {
+                out.push(rule);
+            }
+        }
+        if !c.risks.is_empty() {
+            out.push(format!("{EXACT_RULE}({})", exact_key(input)));
+        }
+        out
+    }
+
+    /// What "this pattern" grants on a read the path guard asks about: with `folder`,
+    /// the folder of its one path (`read(/srv/data/**)`), or the path itself where the
+    /// folder is the disk's root or holds the home folder; else the path itself. Empty
+    /// when the call reads more than one path, a path has a glob's special characters, or
+    /// on Windows (rules there are matched with `/`).
+    fn read_rules(name: &str, paths: &[PathBuf], folder: bool) -> Vec<String> {
+        let [p] = paths else {
+            return Vec::new();
+        };
+        let Some(file) = plain_path(p).filter(|_| !cfg!(windows)) else {
+            return Vec::new();
+        };
+        if !folder {
+            return vec![format!("{name}({file})")];
+        }
+        let dir = if p.is_dir() {
+            p.as_path()
+        } else {
+            match p.parent() {
+                Some(d) => d,
+                None => return vec![format!("{name}({file})")],
+            }
+        };
+        let home = std::env::home_dir().map(|h| canonical(&h));
+        let broad = is_root(dir) || home.is_some_and(|h| inside(&h, dir));
+        match plain_path(dir) {
+            Some(d) if !broad => {
+                let mut out = Vec::new();
+                if dir == p.as_path() {
+                    out.push(format!("{name}({d})"));
+                }
+                out.push(format!("{name}({}/**)", d.trim_end_matches('/')));
+                out
+            }
+            _ => vec![format!("{name}({file})")],
+        }
     }
 
     /// Auto mode under `--dangerously-auto`: v0.1's, `fetch` and MCP tools included.
@@ -585,17 +761,49 @@ impl Permissions {
                 reason: format!("blocked by the rule `{}`", r.to_string_form()),
             };
         }
-        // Leaving the sandbox is asked every time, whatever the mode and the allow rules.
-        if kind == ToolKind::Execute
+        // Leaving the sandbox is asked whatever the allow rules, except in Allow
+        // everything (the user's own, confirmed choice), where the command is judged as
+        // any other, unless it carries a risk no grant allows ([`once_only`]: administrator,
+        // credential stores and saved passwords, a download piped into a shell, what LOW
+        // cannot see): the sandbox keeps those out, so leaving it is asked once. "This
+        // pattern" lets the same pattern leave for the rest of the session
+        // ([`OUTSIDE_RULE`]); in Plan mode, for what cannot be undone and with `[sandbox]
+        // always_ask_to_leave` (which asks in every mode) it is asked every time.
+        let leaving = kind == ToolKind::Execute
             && self.sandboxed
-            && input.get("outside_sandbox").and_then(Value::as_bool) == Some(true)
-        {
-            return Verdict::Ask {
-                risk: vec![OUTSIDE_SANDBOX_RISK.into()],
-                rules: Vec::new(),
-                tool_scope: false,
-                why: Some(format!("{ASKED_EVERY_TIME}: runs outside the sandbox")),
-            };
+            && input.get("outside_sandbox").and_then(Value::as_bool) == Some(true);
+        let guarded = all
+            && class
+                .as_ref()
+                .is_some_and(|c| c.risks.iter().any(|r| once_only(r)));
+        if leaving && (!all || self.always_ask_to_leave || guarded) {
+            let c = class.as_ref().expect("a command is classified");
+            let strict = self.always_ask_to_leave || mode == PermissionMode::Plan || guarded;
+            let granted = !strict
+                && c.irreversible.is_empty()
+                && c.segments
+                    .iter()
+                    .all(|s| s.neutral || self.leaves_by_grant(s, fold));
+            if !granted {
+                let rules = if strict {
+                    Vec::new()
+                } else {
+                    self.outside_rules(c, input, fold)
+                };
+                let lead = if rules.is_empty() {
+                    ASKED_EVERY_TIME
+                } else {
+                    SESSION_AT_MOST
+                };
+                let mut risk = vec![OUTSIDE_SANDBOX_RISK.to_string()];
+                risk.extend(c.risks.iter().cloned());
+                return Verdict::Ask {
+                    risk,
+                    rules,
+                    tool_scope: false,
+                    why: Some(format!("{lead}: runs outside the sandbox")),
+                };
+            }
         }
         // The user's own tripwires ask every time, in every mode (decision D6a).
         if let Some(r) = self.ask.iter().find(|r| hits(r)) {
@@ -612,9 +820,14 @@ impl Permissions {
 
         match kind {
             ToolKind::Meta => Verdict::Allow,
+            // "This pattern" allows the same `.env` file, or the folder read outside the
+            // workspace, for the session.
             ToolKind::ReadOnly => {
                 if paths.iter().any(|p| is_env_file(p)) && !self.names_env(name, &subject) && !all {
-                    return Verdict::risky(vec![ENV_RISK.into()]);
+                    return Verdict::risky_or_session(
+                        vec![ENV_RISK.into()],
+                        Self::read_rules(name, &paths, false),
+                    );
                 }
                 let outside: Vec<&PathBuf> = paths
                     .iter()
@@ -625,10 +838,13 @@ impl Permissions {
                 if outside.is_empty() || self.allowed_by_rules(name, &subject) || auto_like {
                     Verdict::Allow
                 } else {
-                    Verdict::risky(vec![format!(
-                        "reads outside the workspace: {}",
-                        outside[0].display()
-                    )])
+                    Verdict::risky_or_session(
+                        vec![format!(
+                            "reads outside the workspace: {}",
+                            outside[0].display()
+                        )],
+                        Self::read_rules(name, &paths, true),
+                    )
                 }
             }
             ToolKind::Edit => {
@@ -668,6 +884,14 @@ impl Permissions {
             }
             ToolKind::Execute => {
                 let c = class.unwrap_or_default();
+                // The same command line, allowed for the session with its risks.
+                if mode != PermissionMode::Plan
+                    && c.irreversible.is_empty()
+                    && !c.risks.iter().any(|r| once_only(r))
+                    && self.exact_granted(input)
+                {
+                    return Verdict::Allow;
+                }
                 if !c.risks.is_empty() {
                     if mode == PermissionMode::Plan {
                         return Verdict::Deny {
@@ -678,7 +902,15 @@ impl Permissions {
                     if all && c.irreversible.is_empty() {
                         return Verdict::Allow;
                     }
-                    return Verdict::risky(c.risks);
+                    // A risk that can be undone: "this pattern" allows this exact line for
+                    // the session.
+                    let rules =
+                        if c.irreversible.is_empty() && !c.risks.iter().any(|r| once_only(r)) {
+                            vec![format!("{EXACT_RULE}({})", exact_key(input))]
+                        } else {
+                            Vec::new()
+                        };
+                    return Verdict::risky_or_session(c.risks, rules);
                 }
                 if mode == PermissionMode::Plan {
                     return if c.read_only {
@@ -695,10 +927,17 @@ impl Permissions {
                         .chain(self.session.iter())
                         .any(|r| r.matches_in(name, &Subject::Command(t), fold))
                 };
+                // A command that leaves the sandbox by a grant runs by that grant.
                 let missing: Vec<&Segment> = c
                     .segments
                     .iter()
-                    .filter(|s| !s.free() && !allowed(&s.text) && !(fold && allowed(&s.norm)))
+                    .filter(|s| {
+                        !s.free()
+                            && !(leaving && self.leaves_by_grant(s, fold))
+                            && !allowed(&s.text)
+                            && !(fold && allowed(&s.norm))
+                            && !s.unwrapped.as_deref().is_some_and(allowed)
+                    })
                     .collect();
                 if missing.is_empty() || auto_like {
                     return Verdict::Allow;
@@ -779,7 +1018,14 @@ pub struct Segment {
     /// `popd`, `export NAME=…`, `set -…`, `true`, a shell's `-c` (its script is classified).
     pub neutral: bool,
     /// The rule "this pattern" grants for it; `None` when it needs none, or none fits.
+    /// For a command behind transparent wrappers, the wrapped command's (`timeout 120
+    /// cargo test` offers `bash(cargo test*)`).
     pub rule: Option<String>,
+    /// The command as written without its transparent wrappers (`timeout`, `nice`,
+    /// `time`, `nohup`, `stdbuf`, `command`, `env NAME=value`), which change neither the
+    /// program nor what it may do: allow rules are matched against it as well as `text`.
+    /// `None` when there is no such wrapper, or another one (`sudo`, `xargs`, `exec`).
+    pub unwrapped: Option<String>,
     /// The wrappers' own command lines, outermost first, read as `norm` is
     /// (`sudo rm -rf x` for `nice 'sudo' rm -rf x`), so a deny rule that names a wrapper
     /// meets it too.
@@ -1295,21 +1541,9 @@ fn body_substitutions(body: &str, depth: u8) -> Result<Vec<Raw>, &'static str> {
 
 const READ_ONLY: &[&str] = &[
     "ls", "pwd", "cat", "head", "tail", "wc", "echo", "printf", "which", "whoami", "date", "uname",
-    "file", "stat", "du", "df", "tree", "grep", "rg", "egrep", "fgrep", "find", "sort", "uniq",
-    "cut", "tr", "diff", "cmp", "basename", "dirname", "realpath", "true", "false", "type", "less",
-    "more", "jq", "nl", "column", "test", "[", "[[", "read",
-];
-const GIT_READ_ONLY: &[&str] = &[
-    "status",
-    "log",
-    "diff",
-    "show",
-    "rev-parse",
-    "ls-files",
-    "blame",
-    "describe",
-    "shortlog",
-    "grep",
+    "stat", "du", "df", "grep", "egrep", "fgrep", "find", "cut", "tr", "diff", "cmp", "basename",
+    "dirname", "realpath", "true", "false", "type", "jq", "nl", "column", "test", "[", "[[",
+    "read",
 ];
 /// Shells: a `-c` script or a heredoc fed to one is read as commands.
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
@@ -1346,21 +1580,310 @@ fn interpreter(prog: &str) -> bool {
     })
 }
 
-/// A variable whose value changes which program runs or what a shell does.
-fn steering_var(name: &str) -> bool {
-    matches!(
-        name,
-        "PATH"
-            | "BASH_ENV"
-            | "ENV"
-            | "PROMPT_COMMAND"
-            | "IFS"
-            | "SHELLOPTS"
-            | "BASHOPTS"
-            | "GIT_SSH_COMMAND"
-            | "GIT_EXEC_PATH"
-    ) || name.starts_with("LD_")
-        || name.starts_with("DYLD_")
+/// A variable whose value changes which program runs, what a shell does, or what a
+/// program loads or runs besides its own work: `PATH`, every `GIT_*` (`GIT_EXTERNAL_DIFF`,
+/// `GIT_CONFIG_*` setting `core.fsmonitor`), the compilers cargo runs, the interpreters'
+/// start-up options, the pagers and editors programs start, and the configuration a
+/// read-only program reads (`HOME` for git's, `RIPGREP_CONFIG_PATH`). `CARGO_TARGET_DIR`,
+/// `RUST_LOG`, `NODE_ENV`, `LANG` and the like only tune what runs.
+pub(super) fn steering_var(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "PATH",
+        "BASH_ENV",
+        "ENV",
+        "PROMPT_COMMAND",
+        "IFS",
+        "SHELLOPTS",
+        "BASHOPTS",
+        "SHELL",
+        "ZDOTDIR",
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "EDITOR",
+        "VISUAL",
+        "PAGER",
+        "MANPAGER",
+        "LESS",
+        "LESSOPEN",
+        "LESSCLOSE",
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "RUSTC",
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "RUSTDOC",
+        "CARGO_HOME",
+        "PYTHONSTARTUP",
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PERL5OPT",
+        "PERL5LIB",
+        "PERLLIB",
+        "RUBYOPT",
+        "RUBYLIB",
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "GOFLAGS",
+        "GOTOOLCHAIN",
+        "RIPGREP_CONFIG_PATH",
+        "SSH_ASKPASS",
+        "SUDO_ASKPASS",
+        // Which Xcode the `/usr/bin` shims (`git`, `make`, `clang`) run.
+        "DEVELOPER_DIR",
+        "TOOLCHAINS",
+    ];
+    const PREFIXES: &[&str] = &[
+        "LD_",
+        "DYLD_",
+        "GIT_",
+        "GEM_",
+        "RUSTUP_",
+        "CARGO_BUILD_RUSTC",
+    ];
+    let cargo_target = name
+        .strip_prefix("CARGO_TARGET_")
+        .is_some_and(|t| t.ends_with("_RUNNER") || t.ends_with("_LINKER"));
+    NAMES.contains(&name)
+        || PREFIXES.iter().any(|p| name.starts_with(p))
+        || name.starts_with("CARGO_BUILD_RUSTDOC")
+        || cargo_target
+        || name.to_ascii_lowercase().starts_with("npm_config_")
+}
+
+/// A wrapper's options, as GNU and BSD spell them ([`wrapper_options`]).
+struct WrapperOptions {
+    /// Options that take no value (`-p`, `--verbose`); short ones may be bundled.
+    flags: &'static [&'static str],
+    /// Options that take a value: the next word, the rest of a short option's word
+    /// (`-oL`), or a long one's `=value`.
+    valued: &'static [&'static str],
+    /// Known options that change what the command may do (`time -o FILE` writes FILE):
+    /// with one, the command is judged as written and is not read-only.
+    changes: &'static [&'static str],
+    /// `nice -10`: a number is an option.
+    numeric: bool,
+    /// `NAME=value` words may come before the command (`env A=1 git`).
+    assigns: bool,
+}
+
+const fn opts(
+    flags: &'static [&'static str],
+    valued: &'static [&'static str],
+    changes: &'static [&'static str],
+) -> WrapperOptions {
+    WrapperOptions {
+        flags,
+        valued,
+        changes,
+        numeric: false,
+        assigns: false,
+    }
+}
+
+/// The programs that run the command after their options, and those options. Any option
+/// not listed makes the command opaque: not read-only, and judged as written.
+fn wrapper_options(prog: &str) -> Option<WrapperOptions> {
+    Some(match prog {
+        "sudo" => WrapperOptions {
+            assigns: true,
+            ..opts(
+                &[
+                    "-A", "-b", "-B", "-E", "-e", "-H", "-i", "-K", "-k", "-l", "-n", "-N", "-P",
+                    "-S", "-s", "-V", "-v",
+                ],
+                &[
+                    "-u",
+                    "-g",
+                    "-p",
+                    "-C",
+                    "-h",
+                    "-U",
+                    "-r",
+                    "-t",
+                    "-T",
+                    "-D",
+                    "-R",
+                    "--user",
+                    "--group",
+                    "--prompt",
+                    "--chdir",
+                    "--host",
+                    "--role",
+                    "--type",
+                    "--other-user",
+                    "--close-from",
+                    "--chroot",
+                    "--command-timeout",
+                ],
+                &[],
+            )
+        },
+        "doas" => WrapperOptions {
+            assigns: true,
+            ..opts(&["-n", "-s", "-L"], &["-u", "-C"], &[])
+        },
+        "pkexec" => opts(
+            &["--disable-internal-agent", "--keep-cwd"],
+            &["--user"],
+            &[],
+        ),
+        "env" => WrapperOptions {
+            assigns: true,
+            ..opts(
+                &[
+                    "-i",
+                    "-0",
+                    "-v",
+                    "--ignore-environment",
+                    "--null",
+                    "--debug",
+                ],
+                &[
+                    "-u",
+                    "-C",
+                    "-P",
+                    "-S",
+                    "--unset",
+                    "--chdir",
+                    "--split-string",
+                ],
+                // All but `-v` and `--debug`, which only print what `env` does.
+                &[
+                    "-i",
+                    "-0",
+                    "--ignore-environment",
+                    "--null",
+                    "-u",
+                    "-C",
+                    "-P",
+                    "-S",
+                    "--unset",
+                    "--chdir",
+                    "--split-string",
+                ],
+            )
+        },
+        "nice" => WrapperOptions {
+            numeric: true,
+            ..opts(&[], &["-n", "--adjustment"], &[])
+        },
+        "timeout" => opts(
+            &["--preserve-status", "--foreground", "-v", "--verbose"],
+            &["-s", "-k", "--signal", "--kill-after"],
+            &[],
+        ),
+        // The shell's keyword (`-p`), GNU's and BSD's `/usr/bin/time`.
+        "time" => opts(
+            &[
+                "-p",
+                "-v",
+                "-l",
+                "-h",
+                "-q",
+                "-a",
+                "--portability",
+                "--verbose",
+                "--quiet",
+                "--append",
+            ],
+            &["-f", "-o", "--format", "--output"],
+            &["-o", "--output", "-a", "--append"],
+        ),
+        "stdbuf" => opts(
+            &[],
+            &["-i", "-o", "-e", "--input", "--output", "--error"],
+            &[],
+        ),
+        "command" => opts(&["-p"], &[], &[]),
+        "exec" => opts(&["-c", "-l"], &["-a"], &[]),
+        "nohup" | "builtin" => opts(&[], &[], &[]),
+        "xargs" => opts(
+            &[
+                "-0",
+                "-r",
+                "-t",
+                "-x",
+                "-p",
+                "-o",
+                "--null",
+                "--no-run-if-empty",
+                "--verbose",
+                "--exit",
+                "--interactive",
+                "--open-tty",
+            ],
+            &[
+                "-n",
+                "-L",
+                "-P",
+                "-s",
+                "-d",
+                "-E",
+                "-a",
+                "-I",
+                "-J",
+                "-R",
+                "-S",
+                "--max-args",
+                "--max-lines",
+                "--max-procs",
+                "--max-chars",
+                "--delimiter",
+                "--arg-file",
+            ],
+            &[],
+        ),
+        _ => return None,
+    })
+}
+
+/// The wrapper option at `words[0]` (it starts with `-` and is more than that): how many
+/// words it takes, and whether the table knows it and it changes nothing.
+fn wrapper_option(o: &WrapperOptions, words: &[String]) -> (usize, bool) {
+    let a = words[0].as_str();
+    let clean = |name: &str| !o.changes.contains(&name);
+    if a.starts_with("--") {
+        let (name, value) = match a.split_once('=') {
+            Some((n, _)) => (n, true),
+            None => (a, false),
+        };
+        return if o.valued.contains(&name) {
+            (if value { 1 } else { 2 }, clean(name))
+        } else if o.flags.contains(&name) && !value {
+            (1, clean(name))
+        } else {
+            (1, false)
+        };
+    }
+    if o.numeric && a[1..].chars().all(|c| c.is_ascii_digit()) {
+        return (1, true);
+    }
+    let mut known = true;
+    for (k, ch) in a.char_indices().skip(1) {
+        let opt = format!("-{ch}");
+        if o.valued.contains(&opt.as_str()) {
+            let attached = k + ch.len_utf8() < a.len();
+            return (if attached { 1 } else { 2 }, known && clean(&opt));
+        }
+        if !o.flags.contains(&opt.as_str()) {
+            return (1, false);
+        }
+        known &= clean(&opt);
+    }
+    (1, known)
+}
+
+/// `env -S 'a b'`, `-Sa b`, `--split-string=…` at `words[0]`: the command line it holds
+/// and how many words it takes.
+fn env_split(words: &[String]) -> Option<(String, usize)> {
+    let a = words[0].as_str();
+    if a == "-S" || a == "--split-string" {
+        return words.get(1).map(|s| (s.clone(), 2));
+    }
+    a.strip_prefix("--split-string=")
+        .or_else(|| a.strip_prefix("-S"))
+        .map(|s| (s.to_string(), 1))
 }
 
 /// `NAME=value`: the name.
@@ -1431,6 +1954,143 @@ fn rule_for_in(text: &str, inline: bool, win: bool) -> Option<String> {
         Some(t1) if !switch(t1) && !odd(t1, false) => format!("bash({t0} {t1}*)"),
         _ => format!("bash({t0}*)"),
     })
+}
+
+/// Programs `find -exec` may run on every file it finds without changing any: they only
+/// read and print.
+const EXEC_READS: &[&str] = &[
+    "grep",
+    "egrep",
+    "fgrep",
+    "ls",
+    "stat",
+    "file",
+    "wc",
+    "cat",
+    "head",
+    "tail",
+    "echo",
+    "printf",
+    "du",
+    "basename",
+    "dirname",
+    "realpath",
+    "readlink",
+    "md5",
+    "md5sum",
+    "shasum",
+    "sha1sum",
+    "sha256sum",
+    "sha512sum",
+    "test",
+    "[",
+    "cmp",
+    "diff",
+    "strings",
+    "od",
+    "hexdump",
+    "mdls",
+];
+
+/// A program word that can be taken for the tool it names: a bare name, found where the
+/// shell finds programs, or a path in a system folder (`/usr/bin/git`). `./node`,
+/// `/tmp/x/cat` and `node_modules/.bin/tsc` run whatever file is there, so none of them is
+/// read-only by its name.
+fn system_program(word: &str) -> bool {
+    if word.contains('\\') {
+        return false;
+    }
+    match word.rsplit_once('/') {
+        None => true,
+        Some((dir, _)) => matches!(
+            dir,
+            "/bin" | "/usr/bin" | "/sbin" | "/usr/sbin" | "/usr/local/bin" | "/opt/homebrew/bin"
+        ),
+    }
+}
+
+/// Programs that stay read-only behind `xargs`, whatever arguments its input adds: none of
+/// their options writes or runs anything (`find`'s `-delete`, `sed -i`, `sort -o` do).
+const XARGS_READS: &[&str] = &[
+    "grep",
+    "egrep",
+    "fgrep",
+    "cat",
+    "head",
+    "tail",
+    "wc",
+    "ls",
+    "basename",
+    "dirname",
+    "realpath",
+    "readlink",
+    "echo",
+    "md5",
+    "md5sum",
+    "shasum",
+    "sha1sum",
+    "sha256sum",
+    "sha512sum",
+    "du",
+];
+
+/// `find`'s arguments delete or change what it finds: `-delete`, or `-exec`, `-execdir`,
+/// `-ok` or `-okdir` running anything but a program of [`EXEC_READS`].
+fn find_deletes(args: &[&str]) -> bool {
+    args.iter().enumerate().any(|(k, a)| match *a {
+        "-delete" => true,
+        "-exec" | "-execdir" | "-ok" | "-okdir" => args.get(k + 1).is_none_or(|p| {
+            let name = Path::new(p)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(p);
+            !EXEC_READS.contains(&name) || !system_program(p)
+        }),
+        _ => false,
+    })
+}
+
+/// `diskutil`'s verb only reads: `list`, `info`, `activity`, `listFilesystems`, and the
+/// `list` and `info` of `apfs`, `cs` and `appleRAID`. No verb prints its help.
+fn diskutil_reads(args: &[&str]) -> bool {
+    let words: Vec<String> = args
+        .iter()
+        .filter(|a| !a.eq_ignore_ascii_case("quiet"))
+        .map(|a| a.to_ascii_lowercase())
+        .collect();
+    let reads = |v: &str| {
+        matches!(
+            v,
+            "list" | "info" | "information" | "activity" | "listfilesystems" | "help"
+        )
+    };
+    match words.first().map(String::as_str) {
+        None => true,
+        Some("apfs" | "ap" | "cs" | "corestorage" | "ar" | "appleraid") => words
+            .get(1)
+            .is_some_and(|v| reads(v) || v == "listsnapshots"),
+        Some(v) => reads(v),
+    }
+}
+
+/// `fdisk -l` and `parted -l` (`--list`) list the partitions and change nothing; so do
+/// `--help` and `--version`.
+fn partitions_listed(prog: &str, args: &[&str]) -> bool {
+    if matches!(args, ["--help" | "-h" | "--version" | "-V" | "-v"]) {
+        return true;
+    }
+    let quiet: &[&str] = if prog == "parted" {
+        &["-s", "--script", "-m", "--machine"]
+    } else {
+        &[]
+    };
+    args.iter().any(|a| matches!(*a, "-l" | "--list"))
+        && args.iter().all(|a| {
+            matches!(*a, "-l" | "--list")
+                || quiet.contains(a)
+                // `fdisk -l /dev/sda`: the disk to list.
+                || (prog == "fdisk" && !a.starts_with('-'))
+        })
 }
 
 /// Where a command line runs, as far as the classifier can follow it.
@@ -1786,58 +2446,98 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
     } && !steering
         && raw.redirects.is_empty();
 
-    // Wrappers run the command after them: classify that one.
-    let mut core: &[String] = w;
+    // Wrappers run the command after them: classify that one. `env -S 'a b'` is read as
+    // the words `a b` in its place.
+    let mut words: Vec<String> = w.to_vec();
+    let mut at = 0;
+    let mut splits = 0;
     let mut wrapped = false;
-    while let Some(head) = core.first() {
+    // Every wrapper so far is transparent ([`Segment::unwrapped`]).
+    let mut transparent = true;
+    // A wrapper has an option its table does not know, or one that changes what the
+    // command may do (`env -C`, `time -o`): the command is not read-only.
+    let mut opaque = false;
+    // The program `xargs` runs gets more arguments from its input.
+    let mut fed = false;
+    while let Some(head) = words.get(at) {
         let prog = Path::new(head)
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or(head);
-        let with_arg: &[&str] = match prog {
-            "sudo" | "doas" | "pkexec" => {
-                out.risk("runs as administrator");
-                &[
-                    "-u", "-g", "-p", "-C", "-h", "-U", "-r", "-t", "-T", "-D", "-R",
-                ]
-            }
-            "env" => &["-u", "-S", "-C"],
-            "nice" => &["-n"],
-            "timeout" => &["-s", "-k"],
-            "xargs" => &["-n", "-I", "-L", "-P", "-d", "-s", "-E", "-a"],
-            "stdbuf" => &["-i", "-o", "-e"],
-            "nohup" | "exec" | "time" | "builtin" => &[],
-            "command" if !core.get(1).is_some_and(|a| a == "-v" || a == "-V") => &[],
-            _ => break,
+            .unwrap_or(head)
+            .to_string();
+        let prog = prog.as_str();
+        if prog == "command" && words.get(at + 1).is_some_and(|a| a == "-v" || a == "-V") {
+            break;
+        }
+        let Some(opts) = wrapper_options(prog) else {
+            break;
         };
+        if matches!(prog, "sudo" | "doas" | "pkexec") {
+            out.risk("runs as administrator");
+        }
+        fed |= prog == "xargs";
+        let mut clean = matches!(
+            prog,
+            "timeout" | "nice" | "time" | "nohup" | "stdbuf" | "command" | "env"
+        );
         wrapped = true;
-        let mut rest = &core[1..];
-        while let Some(a) = rest.first() {
+        let mut j = at + 1;
+        while let Some(a) = words.get(j) {
             if a == "--" {
-                rest = &rest[1..];
+                j += 1;
                 break;
             }
-            if a.starts_with('-') && a.len() > 1 {
-                rest = &rest[if with_arg.contains(&a.as_str()) {
-                    2.min(rest.len())
-                } else {
-                    1
-                }..];
-            } else if prog == "env" && assignment(a).is_some() {
+            if prog == "env" && a == "-" {
+                // `env -` is `env -i`.
+                clean = false;
+                opaque = true;
+                j += 1;
+            } else if a.starts_with('-') && a.len() > 1 {
+                let split = (prog == "env" && splits < 8)
+                    .then(|| env_split(&words[j..]))
+                    .flatten();
+                if let Some((line, n)) = split {
+                    splits += 1;
+                    clean = false;
+                    opaque = true;
+                    let parts = shlex::split(&line)
+                        .unwrap_or_else(|| line.split_whitespace().map(str::to_string).collect());
+                    let end = (j + n).min(words.len());
+                    words.splice(j..end, parts);
+                    continue;
+                }
+                let (n, known) = wrapper_option(&opts, &words[j..]);
+                clean &= known;
+                opaque |= !known;
+                j += n;
+            } else if opts.assigns && assignment(a).is_some() {
                 steering |= steering_var(assignment(a).unwrap_or(""));
-                rest = &rest[1..];
+                j += 1;
             } else {
                 break;
             }
         }
-        if prog == "timeout" && !rest.is_empty() {
-            rest = &rest[1..];
+        if prog == "timeout" {
+            j += 1;
         }
-        core = rest;
+        transparent &= clean;
+        at = j.min(words.len());
     }
+    let core: &[String] = &words[at..];
     let Some(head) = core.first() else {
-        seg.rule = rule_for(&seg.text, false);
+        // `env` alone (or with `NAME=value` words) prints the environment.
+        let env = w
+            .first()
+            .is_some_and(|h| Path::new(h).file_name().and_then(|s| s.to_str()) == Some("env"));
+        seg.read_only = env
+            && system_program(&w[0])
+            && read_only
+            && !steering
+            && w[1..].iter().all(|a| !a.starts_with('-'));
         seg.neutral = neutral;
+        if !seg.free() {
+            seg.rule = rule_for(&seg.text, false);
+        }
         out.segments.push(seg);
         return;
     };
@@ -1851,6 +2551,13 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         return;
     }
     let args: Vec<&str> = core[1..].iter().map(String::as_str).collect();
+    if wrapped && transparent && !steering {
+        let mut t: &str = &seg.text;
+        for _ in 0..w.len().saturating_sub(core.len()) {
+            t = skip_word(t);
+        }
+        seg.unwrapped = Some(t.trim().to_string()).filter(|u| !u.is_empty());
+    }
 
     // cmd and PowerShell started from here (Git Bash, or `pwsh` on macOS and Linux):
     // their scripts are read in their own dialects.
@@ -1954,20 +2661,21 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         p if p == "mkfs" || p.starts_with("mkfs.") => {
             out.irreversible(format!("`{p}` erases a disk"));
         }
+        "diskutil" if diskutil_reads(&args) => {}
+        "fdisk" | "parted" if partitions_listed(prog, &args) => {}
         "diskutil" | "fdisk" | "parted" | "shutdown" | "reboot" | "halt" | "poweroff" => {
             out.irreversible(format!("`{prog}` can damage the system"));
         }
         "chmod" | "chown" if args.contains(&"-R") => out.risk(format!("recursive {prog}")),
         "git"
-            if args.first() == Some(&"push")
-                && args.iter().any(|w| *w == "--force" || *w == "-f") =>
+            if reads::git_sub(&args).is_some_and(|(sub, rest)| {
+                sub == "push" && rest.iter().any(|w| *w == "--force" || *w == "-f")
+            }) =>
         {
             out.risk("force-pushes git history")
         }
         "find"
-            if args
-                .iter()
-                .any(|a| matches!(*a, "-delete" | "-exec" | "-execdir"))
+            if find_deletes(&args)
                 && args
                     .iter()
                     .take_while(|a| !a.starts_with('-'))
@@ -1999,15 +2707,22 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
             out.risk(cmd::store_risk(what));
         }
     }
-    for a in args.iter().filter(|a| !a.starts_with('-')) {
+    // A read-only `sed` or `awk` script is code, not a path (`sed -n '/a/,/b/p'`); an awk
+    // program's strings that read as paths are checked as paths.
+    let code = reads::scripts(prog, &args);
+    let paths: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| !a.starts_with('-') && !code.contains(a))
+        .chain(reads::awk_paths(prog, &args))
+        .collect();
+    for a in &paths {
         if let Some(what) = cx.store(a) {
             out.risk(cmd::store_risk(what));
         }
     }
-    for a in &args {
-        if !a.starts_with('-')
-            && (a.starts_with('/') || a.starts_with('~') || Path::new(a).is_absolute())
-            && cx.outside(a)
+    for a in &paths {
+        if (a.starts_with('/') || a.starts_with('~') || Path::new(a).is_absolute()) && cx.outside(a)
         {
             if !out
                 .risks
@@ -2026,26 +2741,29 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
 
     read_only &= !inline
         && !steering
-        && if prog == "git" {
-            args.first().is_some_and(|s| GIT_READ_ONLY.contains(s))
-                || (args.first() == Some(&"branch")
-                    && !args
-                        .iter()
-                        .any(|w| w.starts_with("-d") || w.starts_with("-D") || *w == "-m"))
-                || (args.first() == Some(&"remote") && args.get(1).is_none_or(|w| *w == "-v"))
-        } else if prog == "find" {
-            !args
-                .iter()
-                .any(|w| matches!(*w, "-exec" | "-execdir" | "-delete" | "-ok" | "-fprint"))
+        && !opaque
+        && system_program(head)
+        && (!fed || XARGS_READS.contains(&prog))
+        && if prog == "find" {
+            !args.iter().any(|w| {
+                matches!(
+                    *w,
+                    "-exec" | "-execdir" | "-delete" | "-ok" | "-okdir" | "-fls"
+                ) || w.starts_with("-fprint")
+            })
         } else if prog == "command" {
             true
+        } else if prog == "diskutil" {
+            diskutil_reads(&args)
+        } else if matches!(prog, "fdisk" | "parted") {
+            partitions_listed(prog, &args)
         } else {
-            READ_ONLY.contains(&prog)
+            READ_ONLY.contains(&prog) || reads::reads(prog, &args)
         };
     seg.read_only = read_only;
     seg.neutral = neutral && !wrapped;
     if !seg.free() {
-        seg.rule = rule_for(&seg.text, inline);
+        seg.rule = rule_for(seg.unwrapped.as_deref().unwrap_or(&seg.text), inline);
     }
     out.segments.push(seg);
 }
@@ -2126,6 +2844,17 @@ mod tests {
         risky("echo $(cat /etc/passwd)", "outside");
         risky("echo hi > /etc/hosts", "outside");
         risky("git push --force", "force");
+        // An awk program's strings that name a path are checked as paths. With `/`, as
+        // one is written on Windows too: a backslash starts an escape in awk's strings.
+        let home = std::env::home_dir()
+            .unwrap()
+            .display()
+            .to_string()
+            .replace('\\', "/");
+        risky(
+            &format!("awk 'BEGIN{{while((getline l < \"{home}/.ssh/id_rsa\")>0) print l}}'"),
+            "SSH keys",
+        );
         assert!(classify("cargo test 2>&1 | tail -5", &w).risks.is_empty());
         assert!(classify("ls > /dev/null", &w).read_only);
         assert_eq!(
@@ -2185,6 +2914,66 @@ mod tests {
                 "{:?}",
                 c.risks
             );
+        }
+    }
+
+    /// Only what erases or changes a disk, or deletes what `find` finds at the root or in
+    /// the home folder, cannot be undone: listing disks and searching do not.
+    #[test]
+    fn only_destructive_disk_verbs_and_deleting_finds_cannot_be_undone() {
+        let w = ws();
+        let home = std::env::home_dir().unwrap();
+        let at_home = |cmd: &str| classify_at(cmd, &w, Some(&home));
+        for cmd in [
+            "find . -exec grep -l TODO {} +",
+            "find . -name '*.rs' -print",
+            "find . -type f -execdir wc -l {} ;",
+            "find ~/code -name x -exec /usr/bin/grep -H y {} +",
+        ] {
+            let c = at_home(cmd);
+            assert!(c.irreversible.is_empty(), "{cmd}: {:?}", c.irreversible);
+        }
+        for cmd in [
+            "find . -delete",
+            "find . -name '*.tmp' -exec rm {} +",
+            "find . -exec sh -c 'mv \"$1\" x' _ {} ;",
+            "find . -ok chmod 000 {} ;",
+            "find . -exec",
+        ] {
+            assert!(!at_home(cmd).irreversible.is_empty(), "{cmd}");
+        }
+        for cmd in [
+            "diskutil list",
+            "diskutil info disk0",
+            "diskutil apfs list",
+            "diskutil",
+            "fdisk -l",
+            "parted -l",
+            "parted -s --list",
+        ] {
+            let c = classify(cmd, &w);
+            assert!(c.irreversible.is_empty() && c.read_only, "{cmd}: {c:?}");
+        }
+        // A disk named outside the workspace is still a path outside it.
+        assert!(classify("fdisk -l /dev/sda", &w).irreversible.is_empty());
+        for cmd in [
+            "diskutil eraseDisk APFS Empty disk4",
+            "diskutil eraseVolume APFS x disk4s1",
+            "diskutil zeroDisk disk4",
+            "diskutil secureErase 0 disk4",
+            "diskutil reformat disk4s1",
+            "diskutil partitionDisk disk4 GPT APFS x 100%",
+            "diskutil apfs deleteContainer disk4",
+            "diskutil apfs deleteVolume disk4s1",
+            "diskutil appleRAID delete x",
+            "diskutil someNewVerb disk4",
+            "fdisk /dev/sda",
+            "fdisk -l -w always /dev/sda",
+            "parted /dev/sda mklabel gpt",
+            "parted -l /dev/sda rm 1",
+            "shutdown -h now",
+        ] {
+            assert!(!classify(cmd, &w).irreversible.is_empty(), "{cmd}");
         }
     }
 
@@ -2301,8 +3090,13 @@ mod tests {
         );
         assert_eq!(scopes_offered(&[], true, None), [S::Once, S::Tool]);
         assert_eq!(
-            scopes_offered(&rule, false, Some("Asked every time: x")),
+            scopes_offered(&[], false, Some("Asked every time: x")),
             [S::Once]
+        );
+        // A risk, a read outside or leaving the sandbox: the session at most.
+        assert_eq!(
+            scopes_offered(&rule, false, Some("For this session at most: x")),
+            [S::Once, S::Rule]
         );
     }
 
@@ -2477,8 +3271,21 @@ mod tests {
             allow: vec!["bash".into(), "bash(cargo *)".into()],
             ..Default::default()
         };
+        // Allow everything lets it run, unless `always_ask_to_leave` says otherwise.
+        let mut all = Permissions::new(
+            &PermissionsConfig::default(),
+            PermissionMode::AllowAll,
+            &w,
+            AutoBasis::Flag,
+        );
+        all.sandboxed = true;
+        assert_eq!(all.check(&Bash, &call), Verdict::Allow);
+        all.always_ask_to_leave = true;
+        assert!(matches!(
+            all.check(&Bash, &call),
+            Verdict::Ask { why: Some(w), .. } if w.contains("outside the sandbox")
+        ));
         for (mode, auto) in [
-            (PermissionMode::AllowAll, AutoBasis::Flag),
             (PermissionMode::Auto, AutoBasis::Sandbox),
             (PermissionMode::Auto, AutoBasis::Flag),
             (PermissionMode::AcceptEdits, AutoBasis::None),
@@ -2491,9 +3298,9 @@ mod tests {
                 p.check(&Bash, &call),
                 Verdict::Ask {
                     risk: vec![OUTSIDE_SANDBOX_RISK.into()],
-                    rules: Vec::new(),
+                    rules: vec!["bash-outside(cargo fetch*)".into()],
                     tool_scope: false,
-                    why: Some("Asked every time: runs outside the sandbox".into()),
+                    why: Some("For this session at most: runs outside the sandbox".into()),
                 },
                 "{mode:?} {auto:?}: before every allow rule"
             );
@@ -2502,6 +3309,16 @@ mod tests {
                 p.check(&Bash, &json!({"command": "cargo fetch"})),
                 Verdict::Allow
             );
+            // Its pattern, granted to leave, leaves for the rest of the session.
+            p.grant_session(Rule::parse("bash-outside(cargo fetch*)").unwrap());
+            assert_eq!(p.check(&Bash, &call), Verdict::Allow, "{mode:?}");
+            // `always_ask_to_leave` asks every time, whatever was granted.
+            p.always_ask_to_leave = true;
+            assert!(matches!(
+                p.check(&Bash, &call),
+                Verdict::Ask { rules, why: Some(w), .. }
+                    if rules.is_empty() && w == "Asked every time: runs outside the sandbox"
+            ));
         }
         // A deny rule still wins.
         let deny = PermissionsConfig {

@@ -14,7 +14,7 @@ use std::path::Path;
 /// count towards [`MAX_DEPTH`] as well).
 const MAX_NEST: u8 = 16;
 const TOO_NESTED: &str = "nests blocks more than 16 deep";
-const IEX: &str = "runs code built at run time (Invoke-Expression)";
+pub(super) const IEX: &str = "runs code built at run time (Invoke-Expression)";
 const DOWNLOAD: &str = "pipes a download into a shell";
 
 /// Classify a PowerShell command line.
@@ -1092,7 +1092,9 @@ fn steering(lhs: &[Tok]) -> bool {
         matches!(
             l,
             "env:path" | "env:pathext" | "env:comspec" | "env:psmodulepath"
-        )
+        ) || l
+            .strip_prefix("env:")
+            .is_some_and(|n| super::steering_var(&n.to_ascii_uppercase()))
     })
 }
 

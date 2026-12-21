@@ -670,8 +670,9 @@ impl AgentSheet {
         let gx = rect.left() + pad + glyph / 2.0;
         let (mark, ink) = mark(head.glyph, &c);
         let grow = t.motion.pop_scale + (1.0 - t.motion.pop_scale) * pop;
-        icons::paint(
+        crate::ui::widgets::status::paint_mark(
             &p,
+            &look,
             mark,
             pos2(gx, y1),
             glyph * grow,
@@ -1089,7 +1090,7 @@ fn chip(chip: SheetChip) -> Chip<'static> {
 fn mark(g: model::Glyph, c: &theme::Colors32) -> (Glyph, Color32) {
     match g {
         model::Glyph::Queued => (Glyph::Clock, c.text_muted),
-        model::Glyph::Running => (Glyph::RingDot, c.accent),
+        model::Glyph::Running => (Glyph::Spinner, c.accent),
         model::Glyph::Waiting => (Glyph::DiamondFilled, c.warning),
         model::Glyph::Done => (Glyph::Check, c.success_quiet),
         model::Glyph::Failed => (Glyph::Cross, c.error_quiet),

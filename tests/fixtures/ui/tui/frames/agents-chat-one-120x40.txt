@@ -12,7 +12,7 @@
   ● Sub-agent · Find where tokens are made                                                                         live
   │ ✓ glob  src/**/*.rs · 14 files
   │ ✓ grep  Token:: src · 23 matches
-  │ ◌ read  src/lexer.rs:1-150
+  │ ⣾ read  src/lexer.rs:1-150
 
 
 

@@ -605,8 +605,8 @@ fn the_working_indicator_asks_for_ambient_frames_and_none_when_still() {
             "at the ambient rate: next frame in {delay:?}"
         );
     }
-    // In the reduced tier it is the stepped spinner: 4 steps a second.
-    theme::apply(&h.ctx, look(Density::Comfortable).with_reduce_motion(true));
+    // In the reduced tier of low-memory mode it is the stepped spinner: 4 steps a second.
+    theme::apply(&h.ctx, look(Density::Comfortable).with_low_memory(true));
     for _ in 0..4 {
         h.step();
         let delay = root_repaint_delay(&h);
@@ -615,6 +615,11 @@ fn the_working_indicator_asks_for_ambient_frames_and_none_when_still() {
             "reduced: next frame in {delay:?}"
         );
     }
+    // Reduced motion, the user's choice: a still picture, no frame asked for.
+    theme::apply(&h.ctx, look(Density::Comfortable).with_reduce_motion(true));
+    h.run();
+    h.step();
+    assert_eq!(root_repaint_delay(&h), Duration::MAX, "still");
     h.state_mut().turning = false;
     h.run();
     assert_eq!(root_repaint_delay(&h), Duration::MAX);

@@ -352,6 +352,8 @@ impl Screen {
         };
         self.dispatch(UiAction::Settings(SettingsAction::Open(None)), host);
         self.loaded = true;
+        // "On this computer": the local model this process loaded last, and its slots.
+        self.term.local_agents = low_core::local::agents_now();
         self.go(page, host);
         match target {
             Target::Search(q) => {

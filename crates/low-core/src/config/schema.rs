@@ -621,7 +621,7 @@ pub struct ProviderConfig {
     /// Left out: on for the providers that have one, off for a ChatGPT plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_search: Option<bool>,
-    /// Sub-agents at once on this provider, 1 to 8, in place of `[agents] parallel` (and of
+    /// Sub-agents at once on this provider, 1 to 24, in place of `[agents] parallel` (and of
     /// the one slot a server on a private address gets). Left out: those decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallel: Option<u32>,
@@ -851,9 +851,8 @@ impl Default for ContextConfig {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PermissionsConfig {
-    /// Never `allow-all`: Allow everything is chosen per session, after its confirmation
-    /// in the project (plan 3.1.3), so a config that names it does not read.
-    #[serde(deserialize_with = "default_mode")]
+    /// `allow-all` applies only in a folder where Allow everything was confirmed (the
+    /// mode picker asks, once per folder); elsewhere a chat starts in Ask, and says why.
     pub default_mode: PermissionMode,
     pub allow: Vec<String>,
     pub ask: Vec<String>,
@@ -862,10 +861,6 @@ pub struct PermissionsConfig {
     pub add_dirs: Vec<PathBuf>,
 }
 
-/// Why `permissions.default_mode = "allow-all"` is refused.
-pub const ALLOW_ALL_NOT_DEFAULT: &str = "`allow-all` cannot be the default mode: Allow everything is chosen in a session, after its confirmation in the project, and lasts only for that session";
-
-/// `permissions.default_mode`: any mode but `allow-all`.
 /// `[providers.<id>]`, a built-in id's `type` taken from its id when it is left out.
 fn providers<'de, D: Deserializer<'de>>(
     d: D,
@@ -888,14 +883,6 @@ fn providers<'de, D: Deserializer<'de>>(
             Ok((id, p))
         })
         .collect()
-}
-
-fn default_mode<'de, D: Deserializer<'de>>(d: D) -> Result<PermissionMode, D::Error> {
-    let mode = PermissionMode::deserialize(d)?;
-    if mode == PermissionMode::AllowAll {
-        return Err(serde::de::Error::custom(ALLOW_ALL_NOT_DEFAULT));
-    }
-    Ok(mode)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1069,6 +1056,10 @@ pub struct SandboxConfig {
     /// Domains the allowlist takes besides the sets (`internal.example.com`,
     /// `10.1.2.3:8443`); each covers its subdomains.
     pub allow_domains: Vec<String>,
+    /// A `bash` call that leaves the sandbox (`outside_sandbox`) asks every time, in
+    /// every mode, Allow everything included. Off: Allow everything lets it run, and the
+    /// other modes can allow its pattern for the session.
+    pub always_ask_to_leave: bool,
 }
 
 impl SandboxConfig {
@@ -1103,6 +1094,8 @@ struct SandboxToml {
     allow_sets: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     allow_domains: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    always_ask_to_leave: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1146,6 +1139,7 @@ impl From<SandboxToml> for SandboxConfig {
             enabled: t.enabled,
             allow_sets: t.allow_sets,
             allow_domains: t.allow_domains,
+            always_ask_to_leave: t.always_ask_to_leave,
             ..Default::default()
         };
         c.set_net(t.network.0);
@@ -1160,6 +1154,7 @@ impl From<SandboxConfig> for SandboxToml {
             network: NetworkToml(c.net()),
             allow_sets: c.allow_sets,
             allow_domains: c.allow_domains,
+            always_ask_to_leave: c.always_ask_to_leave,
         }
     }
 }
@@ -1169,17 +1164,21 @@ impl From<SandboxConfig> for SandboxToml {
 #[serde(default)]
 pub struct AgentsConfig {
     pub enabled: bool,
-    /// Offer it to local models too. Off: one llama-server slot, so the child would evict
-    /// the parent's cache.
+    /// Offer it to local models too. On, LOW's own llama-server gets a slot for each
+    /// sub-agent the computer can run beside the conversation (`low_local::fit::
+    /// local_parallel`); off, it keeps one slot, which a sub-agent would share with the
+    /// conversation and push it out of the cache.
     pub local: bool,
-    /// Sub-agents at once on a cloud model, 1 to 8 ([`AgentsConfig::parallel`] clamps). A
-    /// local model runs one at a time whatever this says.
+    /// Sub-agents at once on a cloud model, 1 to 24 ([`AgentsConfig::parallel`] clamps). A
+    /// local model's number comes from the computer, never from this.
     pub parallel: u32,
+    /// Model steps a sub-agent takes at most; at the limit it is asked for its report.
     pub max_steps: u32,
     pub timeout_secs: u64,
     /// Prompt tokens over the child's run; 0 for no limit.
     pub max_tokens: u64,
-    /// Input tokens of all the sub-agents one message starts; 0 for no limit.
+    /// Input tokens of all the sub-agents one message starts; 0 for no limit. Three million
+    /// by default, so 24 at once each have room for more than a short job.
     pub turn_max_tokens: u64,
     /// Their time together, not counting time spent waiting for the user; 0 for no limit.
     pub turn_timeout_secs: u64,
@@ -1190,7 +1189,7 @@ pub struct AgentsConfig {
 }
 
 impl AgentsConfig {
-    /// `parallel` as it applies: clamped to 1 to 8 (`subagent::PARALLEL_MAX`).
+    /// `parallel` as it applies: clamped to 1 to 24 (`subagent::PARALLEL_MAX`).
     pub fn parallel(&self) -> u32 {
         self.parallel.clamp(1, crate::subagent::PARALLEL_MAX)
     }
@@ -1201,11 +1200,11 @@ impl Default for AgentsConfig {
         Self {
             enabled: true,
             local: false,
-            parallel: 4,
-            max_steps: 25,
+            parallel: 8,
+            max_steps: 40,
             timeout_secs: 900,
             max_tokens: 300_000,
-            turn_max_tokens: 1_000_000,
+            turn_max_tokens: 3_000_000,
             turn_timeout_secs: 1800,
             turn_max_cost_usd: 0.0,
             tools: ["bash", "fetch", "glob", "grep", "read"]
@@ -1215,14 +1214,27 @@ impl Default for AgentsConfig {
     }
 }
 
-/// `[agent]`: how the agent talks to you while it works (plan-frontier 3.2).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// `[agent]`: how the agent works and talks to you while it works (plan-frontier 3.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentConfig {
     /// After five tool steps in a row with nothing said, the engine reminds the model to
     /// say in a few words what it is doing (at most twice a turn; never headless). `off`
     /// leaves it silent.
     pub narrate: Narrate,
+    /// Model requests one message may make; at the limit the model is asked, once more
+    /// and without running tools, what is done and what is not. `--max-steps` overrides
+    /// it.
+    pub max_steps: u32,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            narrate: Narrate::default(),
+            max_steps: 200,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1396,11 +1408,12 @@ top_k = 20
         assert_eq!(c.permissions.default_mode, PermissionMode::Ask);
     }
 
+    /// `allow-all` reads; where it applies is the session's choice (`wiring`).
     #[test]
-    fn allow_all_is_never_a_default_mode() {
+    fn allow_all_can_be_the_default_mode() {
         let text = "[permissions]\ndefault_mode = \"allow-all\"\n";
-        let err = toml::from_str::<Config>(text).unwrap_err().to_string();
-        assert!(err.contains("cannot be the default mode"), "{err}");
+        let c: Config = toml::from_str(text).unwrap();
+        assert_eq!(c.permissions.default_mode, PermissionMode::AllowAll);
         let c: Config = toml::from_str("[permissions]\ndefault_mode = \"auto\"\n").unwrap();
         assert_eq!(c.permissions.default_mode, PermissionMode::Auto);
     }
@@ -1450,6 +1463,7 @@ top_k = 20
         assert_eq!(a.motion, MotionSetting::Auto);
         assert_eq!(c.cache, CachePlan::default());
         assert_eq!(c.agent.narrate, Narrate::On);
+        assert_eq!((c.agent.max_steps, c.agents.max_steps), (200, 40));
     }
 
     #[test]
@@ -1469,6 +1483,7 @@ tail_ttl = "1h"
 
 [agent]
 narrate = "off"
+max_steps = 500
 "#,
         )
         .unwrap();
@@ -1481,6 +1496,7 @@ narrate = "off"
             (low_types::CacheTtl::Long, low_types::CacheTtl::Long)
         );
         assert_eq!(c.agent.narrate, Narrate::Off);
+        assert_eq!(c.agent.max_steps, 500);
         assert!(toml::from_str::<Config>("[cache]\nstable_ttl = \"2h\"").is_err());
     }
 
@@ -1607,16 +1623,16 @@ sound = true
     #[test]
     fn the_sub_agents_parallel_and_turn_keys_parse_with_defaults_and_clamp() {
         let c: Config = toml::from_str("").unwrap();
-        assert_eq!(c.agents.parallel, 4);
-        assert_eq!(c.agents.parallel(), 4);
-        assert_eq!(c.agents.turn_max_tokens, 1_000_000);
+        assert_eq!(c.agents.parallel, 8);
+        assert_eq!(c.agents.parallel(), 8);
+        assert_eq!(c.agents.turn_max_tokens, 3_000_000);
         assert_eq!(c.agents.turn_timeout_secs, 1800);
         assert_eq!(c.agents.turn_max_cost_usd, 0.0);
 
         let c: Config = toml::from_str(
             r#"
 [agents]
-parallel = 12
+parallel = 30
 turn_max_tokens = 0
 turn_timeout_secs = 600
 turn_max_cost_usd = 2.5
@@ -1628,7 +1644,7 @@ parallel = 2
 "#,
         )
         .unwrap();
-        assert_eq!((c.agents.parallel, c.agents.parallel()), (12, 8));
+        assert_eq!((c.agents.parallel, c.agents.parallel()), (30, 24));
         assert_eq!(c.agents.turn_max_tokens, 0);
         assert_eq!(c.agents.turn_timeout_secs, 600);
         assert_eq!(c.agents.turn_max_cost_usd, 2.5);

@@ -22,13 +22,13 @@ public enum ComposerModes {
     }
 
     /// The state dot of a mode's chip (5.17): Plan an `accent` dot, Ask none, Accept edits a
-    /// hollow `warning` dot, Auto and Allow everything a filled `warning` dot. No coloured
-    /// words.
+    /// hollow ring in `text` (it states a setting, not a caution), Auto and Allow everything
+    /// a filled `warning` dot. No coloured words.
     public static func dot(_ mode: PermissionMode) -> ModeDot? {
         switch mode {
         case .plan: .accent
         case .ask, .unknown: nil
-        case .acceptEdits: .hollowWarning
+        case .acceptEdits: .hollowText
         case .auto, .allowAll: .warning
         }
     }
@@ -100,7 +100,8 @@ public enum ComposerModes {
 /// The dot before a mode's label.
 public enum ModeDot: Hashable, Sendable {
     case accent
-    case hollowWarning
+    /// A ring in `text`: Accept edits, a setting rather than a caution.
+    case hollowText
     case warning
 }
 

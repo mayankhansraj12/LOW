@@ -10,6 +10,7 @@ use super::{
 use crate::ui::theme::look;
 use crate::ui::widgets::{Button, Card, SettingsRow};
 use egui::Ui;
+use low_view::app::settings::local_agents_words;
 use low_view::app::settings::{Os, Section, SettingsAction, row_by_id, shown_on};
 use low_view::words;
 use std::path::PathBuf;
@@ -129,8 +130,35 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
             "agents.tools",
         ],
     );
-    table_card(ui, p, agents);
+    // "On this computer" follows "Run at once": shown, never typed.
+    Card::new().show(ui, |ui| {
+        for (i, row) in agents.iter().enumerate() {
+            if i > 0 {
+                Card::separator(ui);
+            }
+            table_row(ui, p, row);
+            if row.id == "agents.parallel" {
+                Card::separator(ui);
+                local_agents(ui, p);
+            }
+        }
+    });
     gap(ui);
     subheading(ui, words::REVIEW);
     table_card(ui, p, rows_of(Section::Advanced, &["app.editor"]));
+}
+
+/// "On this computer": how many sub-agents work at once on a local model, from this
+/// process's local servers (`low_core::local::agents_now`) and `[agents] local`.
+fn local_agents(ui: &mut Ui, p: &mut Page) {
+    let row = row_by_id("agents.local_parallel").expect("a row");
+    let now = low_core::local::agents_now();
+    let value = local_agents_words(&p.s.config, now.as_ref().map(|(m, n)| (m.as_str(), *n)));
+    lit(ui, p.lit(row.id), |ui| {
+        let mut r = SettingsRow::new(row.label);
+        if let Some(help) = row.detail {
+            r = r.description(help);
+        }
+        r.show(ui, |ui| small(ui, &value));
+    });
 }

@@ -62,24 +62,49 @@ pub fn bars(cells: usize) -> String {
         .collect()
 }
 
-/// The working light: the bars `cells` wide with the dot at `phase` (0 to 1) along the
-/// lower bar, one half-cell thicker there (Braille dots 7 and 8 under dots 3 and 6), and
-/// the cell it is in, which is drawn in `accent`.
-pub fn working(cells: usize, phase: f32) -> (String, usize) {
-    let halves = 2 * cells.max(1);
-    let at = ((phase.clamp(0.0, 1.0) * (halves - 1) as f32).round() as usize).min(halves - 1);
+/// What a cell of the working light shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Run {
+    /// The bars only.
+    Bar,
+    /// The light's trail.
+    Trail,
+    /// The light.
+    Light,
+}
+
+/// The working light as a lit run: the bars `cells` wide, the dot at `at` (0 to 1) along
+/// the lower bar and its trail back to where it was, `from`. Every half-cell of the run is
+/// one dot thicker (Braille dots 7 and 8 under dots 3 and 6); each cell says whether it
+/// holds the light, its trail or only the bars.
+pub fn working_run(cells: usize, at: f32, from: f32) -> (String, Vec<Run>) {
+    let cells = cells.max(1);
+    let halves = 2 * cells;
+    let half =
+        |p: f32| ((p.clamp(0.0, 1.0) * (halves - 1) as f32).round() as usize).min(halves - 1);
+    let (light, tail) = (half(at), half(from));
+    let lit = light.min(tail)..=light.max(tail);
+    let mut runs = vec![Run::Bar; cells];
     let out = bars(cells)
         .chars()
         .enumerate()
         .map(|(i, c)| {
-            if i != at / 2 {
-                return c;
+            let mut bits = 0;
+            if lit.contains(&(2 * i)) {
+                bits |= 0x40;
             }
-            let bit = if at.is_multiple_of(2) { 0x40 } else { 0x80 };
-            char::from_u32(c as u32 | bit).unwrap_or(c)
+            if lit.contains(&(2 * i + 1)) {
+                bits |= 0x80;
+            }
+            if i == light / 2 {
+                runs[i] = Run::Light;
+            } else if bits != 0 {
+                runs[i] = Run::Trail;
+            }
+            char::from_u32(c as u32 | bits).unwrap_or(c)
         })
         .collect();
-    (out, at / 2)
+    (out, runs)
 }
 
 /// The light as one glyph: a ring at rest, a dot otherwise (its colour says which).
@@ -485,6 +510,13 @@ mod tests {
         assert_eq!(upper, 13, "{wide}");
     }
 
+    /// The bars with the dot at `phase` and no trail, and the cell the light is in.
+    fn working(cells: usize, phase: f32) -> (String, usize) {
+        let (out, runs) = working_run(cells, phase, phase);
+        let at = runs.iter().position(|r| *r == Run::Light).unwrap_or(0);
+        (out, at)
+    }
+
     #[test]
     fn the_working_dot_glides_along_the_lower_bar() {
         let (s, at) = working(CELLS, 0.0);
@@ -494,6 +526,23 @@ mod tests {
         let (s, at) = working(CELLS, 0.5);
         assert_eq!(at, 2);
         assert_eq!(s.chars().count(), CELLS);
+    }
+
+    #[test]
+    fn the_working_light_is_a_lit_run_with_a_trail() {
+        // Still, or no trail: one half-cell, as `working` draws it.
+        let (s, runs) = working_run(CELLS, 0.5, 0.5);
+        assert_eq!(s, working(CELLS, 0.5).0);
+        assert_eq!(runs.iter().filter(|r| **r != Run::Bar).count(), 1);
+        // Going right: the light's cell and the trail's to its left, all thicker.
+        let (s, runs) = working_run(CELLS, 0.6, 0.2);
+        assert_eq!(runs, [Run::Bar, Run::Trail, Run::Light, Run::Bar, Run::Bar]);
+        let thick = |c: char| (c as u32 - 0x2800) & 0xc0 != 0;
+        let lit: Vec<bool> = s.chars().map(thick).collect();
+        assert_eq!(lit, [false, true, true, false, false], "{s}");
+        // Coming back: the trail is to the right.
+        let (_, runs) = working_run(CELLS, 0.2, 0.6);
+        assert_eq!(runs, [Run::Bar, Run::Light, Run::Trail, Run::Bar, Run::Bar]);
     }
 
     #[test]

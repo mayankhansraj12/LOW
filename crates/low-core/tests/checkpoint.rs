@@ -111,7 +111,7 @@ mod checkpoint {
         let (restores, failed) = changes::rewind_plan_with(all, 0, &s.store(), by);
         assert!(failed.is_empty(), "{failed:?}");
         for r in &restores {
-            changes::restore(r).unwrap_or_else(|e| panic!("{}: {e}", r.path.display()));
+            changes::restore(r, &[]).unwrap_or_else(|e| panic!("{}: {e}", r.path.display()));
         }
     }
 
@@ -455,11 +455,11 @@ mod checkpoint {
             .share_mode(0)
             .open(s.file("app.db"))
             .unwrap();
-        let err = changes::restore(&restores[0]).unwrap_err();
+        let err = changes::restore(&restores[0], &[]).unwrap_err();
         assert!(changes::is_in_use(&err), "{err}");
         assert_eq!(err.to_string(), "in use by another program");
         drop(held);
-        changes::restore(&restores[0]).unwrap();
+        changes::restore(&restores[0], &[]).unwrap();
         assert_eq!(s.read("app.db").as_deref(), Some("before"));
 
         // The scan reads a file held open with sharing.

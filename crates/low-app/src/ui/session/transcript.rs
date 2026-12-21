@@ -2938,6 +2938,9 @@ fn tool_paint(
         ToolState::Waiting => String::new(),
         _ => group::tool_details(cell, st, 0.0),
     };
+    // A command that ran outside the sandbox, in a session whose commands start inside it.
+    let ran = !matches!(st, ToolState::Waiting | ToolState::Denied);
+    let details = low_view::sandbox::with_mark(details, state.outside_mark(cell).filter(|_| ran));
     let mut name = names::fill(names::TOOL, &[("verb", &l.verb), ("argument", &l.argument)])
         .trim()
         .to_string();
@@ -3207,8 +3210,9 @@ fn block_action(ui: &Ui, cell: &Cell, item: BlockItem, out: &mut Vec<Action>) {
     ui.ctx().request_repaint();
 }
 
-/// A reference chip in prose: a handle scrolls to its block; a path opens Review when the
-/// session changed that file, else the file (`Action::OpenFile` decides).
+/// A reference chip in prose, or a link to a local file: a handle scrolls to its block; a
+/// path opens Review when the session changed that file, else the file
+/// (`Action::OpenFile` decides).
 fn go_to_ref(
     state: &AppState,
     r: low_view::markdown::Ref,
@@ -3241,10 +3245,7 @@ fn go_to_ref(
             }
         }
         RefKind::Path => {
-            let path = r
-                .target
-                .split_once(':')
-                .map_or(r.target.as_str(), |(p, _)| p);
+            let (path, _) = low_view::markdown::split_lines(&r.target);
             out.push(Action::OpenFile(path.to_string()));
         }
     }

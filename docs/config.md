@@ -103,9 +103,10 @@ low settings unset KEY [--local]
   `providers.lab.headers.x-team`), an MCP server's `enabled` (`mcp.servers.files.enabled`),
   and `secrets.store`, `usage.record`, `app.editor`, `ui.bell`, the keys of `[shell]` and
   `[rewind]`, and `sandbox.allow_sets` and `allow_domains`, which are left out of the
-  defaults while they are the default. `providers.<id>.parallel` takes a whole number from
-  1 to 8. `low settings set sandbox.network allowlist` turns the allowlist on, and
-  `low settings set sandbox.allow_sets '["rust", "npm"]'` chooses its sets.
+  defaults while they are the default. `agents.parallel` and `providers.<id>.parallel`
+  take a whole number from 1 to 24. `low settings set sandbox.network allowlist` turns
+  the allowlist on, and `low settings set sandbox.allow_sets '["rust", "npm"]'` chooses
+  its sets.
 
 **Scopes.** Without a flag, `set` and `unset` write `config.toml`. `--local` writes this
 project's own file for this computer, `.low/settings.local.toml`, made when missing; it
@@ -129,7 +130,7 @@ A change reaches an open session as the key allows. Settings says which for ever
 
 | When | Keys |
 |---|---|
-| now, also in an open session | `ui.mouse`, `ui.bell`, `usage.record`, `app.reduce_motion`, `permissions.allow`, `ask`, `deny` and `add_dirs`, `context.auto_compact`, `warn_pct`, `compact_pct_local`, `compact_pct_cloud`, `max_read_secs_per_result`, `cloud_result_cap` and `cloud_max_tokens`, `agent.narrate`, `agents.parallel`, `max_steps`, `timeout_secs`, `max_tokens`, `turn_max_tokens`, `turn_timeout_secs`, `turn_max_cost_usd` and `tools` (from the next batch of sub-agents), `shell.timeout_secs`, `max_timeout_secs` and `background_max`, the theme, "Show reasoning", `[keys]` |
+| now, also in an open session | `ui.mouse`, `ui.bell`, `usage.record`, `app.reduce_motion`, `permissions.allow`, `ask`, `deny` and `add_dirs`, `context.auto_compact`, `warn_pct`, `compact_pct_local`, `compact_pct_cloud`, `max_read_secs_per_result`, `cloud_result_cap` and `cloud_max_tokens`, `agent.narrate`, `agent.max_steps` (from your next message), `agents.parallel`, `max_steps`, `timeout_secs`, `max_tokens`, `turn_max_tokens`, `turn_timeout_secs`, `turn_max_cost_usd` and `tools` (from the next batch of sub-agents), `shell.timeout_secs`, `max_timeout_secs` and `background_max`, the theme, "Show reasoning", `[keys]` |
 | from a session's next context (a compaction, `/clear` or a change of model, so the prompt cache is not broken in the middle of one) | `tools.web_search`, `ui.reasoning`, `memory.files`, `budget_local` and `budget_cloud`, `cache.stable_ttl` and `tail_ttl`, `agents.enabled` and `local`, `[skills] disabled`, `shell.windows` and `path` (so a new conversation starts in the new shell) |
 | to sessions opened afterwards | `default_model`, `default_effort`, `permissions.default_mode`, `[sandbox]` (with the allowlist's `network`, `allow_sets` and `allow_domains`), `[rewind]`, `[mcp]` limits, `anthropic.fallbacks`, `attachments.image_detail` and `pdf`, `[providers.<id>] parallel` |
 | the next time a model loads | `[local]`: `server_binary`, `keep_alive`, `idle_minutes`, `port`, `gpu_headroom_mib` |
@@ -448,7 +449,7 @@ models = [{ id = "qwen3-32b", context_window = 32768 }]   # windows the server d
 | `hide` | `[]` | Model ids left out of every model picker |
 | `body_encoding` | `"auto"` | ChatGPT plan only: `"auto"` compresses a request body over 768 KiB with zstd; `"none"` never does |
 | `web_search` | on; off for a ChatGPT plan | Whether this provider's own web search may be offered ([web-search.md](web-search.md)) |
-| `parallel` | none | Sub-agents at once on this provider, 1 to 8 (below) |
+| `parallel` | none | Sub-agents at once on this provider, 1 to 24 (below) |
 
 Then use `default_model = "lab/qwen3-32b"`. LOW asks llama-server for its context size;
 for other servers it uses the model list, then `models`, then a conservative default.
@@ -465,10 +466,12 @@ toggles write it). A built-in provider needs no `type`: its id says it, so this 
 hide = ["claude-haiku-5-5"]    # model ids as the provider lists them
 ```
 
-`parallel` sets how many sub-agents run at once on this provider, 1 to 8, in place of
+`parallel` sets how many sub-agents run at once on this provider, 1 to 24, in place of
 `[agents] parallel`. Without it, a server on this computer or a private network (loopback,
-10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local, `.local`) runs one at a time
-and any other provider gets `[agents] parallel`; a local model always runs one at a time.
+10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local, `.local`) and Ollama run one
+at a time, and any other provider gets `[agents] parallel`. A model LOW runs itself takes
+its number from the computer, whatever this says
+([local-models.md](local-models.md#sub-agents-on-this-computer)).
 It has no row in Settings (`low settings set providers.together.parallel 4` writes it),
 and applies to sessions opened afterwards ([agents.md](agents.md#several-at-once)).
 
@@ -584,7 +587,7 @@ How much of the context window each part may take, and when LOW compacts
 cloud_max_tokens = 200000        # cap on a cloud model's window, even if it allows more
 max_read_secs_per_result = 15.0  # local tool output is capped at what the model reads in this time
 cloud_result_cap = 10000         # tool output cap (tokens) for cloud models
-warn_pct = 70                    # context meter turns yellow here
+warn_pct = 70                    # context meter takes the warning colour here
 compact_pct_local = 90           # compaction is suggested (or run) at this fill, local models
 compact_pct_cloud = 80           # same, cloud models
 auto_compact = true              # compact automatically instead of only suggesting it
@@ -595,7 +598,7 @@ auto_compact = true              # compact automatically instead of only suggest
 | `cloud_max_tokens` | `200000` | Largest window for cloud models | A cloud model's window counts as at most this, even when the model allows more |
 | `max_read_secs_per_result` | `15.0` | Longest tool result, local models | A local model's tool output is capped at what it reads in this many seconds, clamped to 600 to 4,000 tokens |
 | `cloud_result_cap` | `10000` | Longest tool result, cloud models | The tool output cap, in tokens, for cloud models |
-| `warn_pct` | `70` | Warn at | The context meter turns yellow at this fill, in percent |
+| `warn_pct` | `70` | Warn at | The context meter takes the warning colour at this fill, in percent |
 | `compact_pct_local` | `90` | Compact at, local models | Compaction is suggested, or run, at this fill |
 | `compact_pct_cloud` | `80` | Compact at, cloud models | The same, for cloud models |
 | `auto_compact` | `true` | Compact automatically | Compact automatically instead of only suggesting it |
@@ -632,17 +635,24 @@ next context epoch. [caching.md](caching.md) explains what each route caches.
 [agent]
 narrate = "on"      # after five tool steps in a row with nothing said, remind the model to
                     # say what it is doing (at most twice a turn, never headless); or "off"
+max_steps = 200     # model requests for one message
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
 | `narrate` | `"on"` | After five tool steps in a row with nothing said, remind the model to say in a few words what it is doing, at most twice a turn and never in `low -p`. `"off"` leaves it silent. Settings: Context › "Remind the model to say what it is doing" |
+| `max_steps` | `200` | The most model requests one message makes. At the limit LOW asks the model once more, without running any tool it calls, to say what is done, what is not and what it would do next; that answer ends the turn. `--max-steps` overrides it for one run. Applies from your next message |
+
+When an answer ends the turn while the model's todo list still has items that are not
+done, LOW names those items to the model once and lets it go on: it finishes them, or
+updates the list and answers. Not in Plan mode, not for sub-agents, and not when the answer
+asks you something.
 
 ## `[permissions]`
 
 ```toml
 [permissions]
-default_mode = "ask"     # plan, ask, accept-edits or auto
+default_mode = "ask"     # plan, ask, accept-edits, auto or allow-all
 allow = ["bash(cargo test*)", "edit(src/**)", "fetch(domain:docs.rs)"]
 ask = ["bash(git *)"]
 deny = ["bash(git push*)"]
@@ -651,7 +661,7 @@ add_dirs = ["../shared-lib"]   # folders outside the project the agent may write
 
 | Key | Default | Meaning |
 |---|---|---|
-| `default_mode` | `"ask"` | The mode new sessions start in: `plan` (read-only), `ask`, `accept-edits` or `auto`. `auto` needs the OS sandbox on and checked, or `--dangerously-auto`; without either a session in it does not start. `allow-all` is refused (below) |
+| `default_mode` | `"ask"` | The mode new sessions start in: `plan` (read-only), `ask`, `accept-edits` or `auto`. `auto` needs the OS sandbox on and checked, or `--dangerously-auto`; without either a session in it does not start. `allow-all` is read only from this file (a project's settings that set it are refused) and applies only where it was confirmed (below) |
 | `allow` | `[]` | Rules that let a call through without asking |
 | `ask` | `[]` | Rules that ask every time, whatever was allowed before |
 | `deny` | `[]` | Rules that refuse the call |
@@ -675,11 +685,14 @@ file asks unless an allow rule names it, in every mode but Allow everything.
 approval grants, how a shell command is split into parts, and what Allow everything still
 asks about or blocks.
 
-`default_mode` can never be `allow-all` (Allow everything): a config that names it does
-not read. That mode is chosen in a session, after a one-time confirmation per project
-(kept in `<state>/acks.toml`; Settings › Permissions › "Forget confirmations" clears
-them), and lasts only for that session. A headless run (`low -p --mode allow-all`) needs
-`--dangerously-allow-all`, which also implies `--dangerously-auto`.
+`default_mode = "allow-all"` (Allow everything) makes new and resumed sessions start in it,
+but only in a folder where Allow everything was confirmed: the confirmation is still one
+per folder, given the first time you choose the mode there (kept in `<state>/acks.toml`;
+Settings › Permissions › "Forget confirmations" clears them). In any other folder a
+session starts in Ask, and says why once. Chosen in a session instead, the mode lasts only
+for that session. A headless run (`low -p --mode allow-all`, or a default of `allow-all`)
+needs `--dangerously-allow-all`, which also implies `--dangerously-auto`; without it a
+default of `allow-all` starts in Ask.
 
 ### Rules for one project: `.low/settings.toml`
 
@@ -867,6 +880,7 @@ enabled = false    # run `bash` and `!` commands in the OS sandbox
 network = false    # sandboxed commands' network: false, true or "allowlist"
 # allow_sets = ["rust", "npm"]                            # with "allowlist": LOW's named sets
 # allow_domains = ["internal.example.com", "10.1.2.3:8443"]  # with "allowlist": more domains
+# always_ask_to_leave = false  # true: leaving the sandbox asks every time, in every mode
 ```
 
 | Key | Default | Meaning |
@@ -875,6 +889,7 @@ network = false    # sandboxed commands' network: false, true or "allowlist"
 | `network` | `false` | What sandboxed commands may reach: `false` (or `"off"`) nothing, `true` (or `"on"`) any address, or `"allowlist"`: only the domains of `allow_sets` and `allow_domains`, through LOW's own proxy. An older file's `true` or `false` reads as before |
 | `allow_sets` | `[]` | With the allowlist, LOW's named sets of domains, all off until chosen: `rust` (crates.io, static.crates.io, index.crates.io, static.rust-lang.org), `npm` (registry.npmjs.org), `python` (pypi.org, files.pythonhosted.org), `go` (proxy.golang.org, sum.golang.org), `maven` (repo.maven.apache.org, repo1.maven.org), `rubygems` (rubygems.org), `nuget` (api.nuget.org, globalcdn.nuget.org) and `github` (github.com, githubusercontent.com; GitHub can also receive data) |
 | `allow_domains` | `[]` | With the allowlist, more domains, such as `internal.example.com`, or an address with a port, `10.1.2.3:8443`. Each domain covers its subdomains; ports 80 and 443 unless the entry names one; an address needs its own entry |
+| `always_ask_to_leave` | `false` | A `bash` call that leaves the sandbox (`outside_sandbox`) asks every time, in every mode, Allow everything included, and "this pattern" is not offered. With `false`, Allow everything runs it without asking (but once for a command flagged with a risk that is asked every time, such as a credential store or administrator), and the other modes can allow its pattern for the session ([sandbox.md](sandbox.md#leaving-the-sandbox)) |
 
 The allowlist works where the sandbox can hold commands to the proxy: Seatbelt on macOS
 and bubblewrap on Linux. With Landlock Settings says "The allowlist needs bubblewrap.",
@@ -945,12 +960,12 @@ afterwards.
 ```toml
 [agents]                  # config.toml only
 enabled = true
-local = false             # also for local models (a sub-agent would evict the parent's cache)
-parallel = 4              # sub-agents at once on a cloud model, 1 to 8
-max_steps = 25            # of one sub-agent
+local = false             # also for local models (LOW's server then gets a slot per sub-agent)
+parallel = 8              # sub-agents at once on a cloud model, 1 to 24
+max_steps = 40            # of one sub-agent
 timeout_secs = 900        # of one sub-agent
 max_tokens = 300000       # of one sub-agent; 0 for no limit
-turn_max_tokens = 1000000 # input tokens of all the sub-agents one message starts; 0 for no limit
+turn_max_tokens = 3000000 # input tokens of all the sub-agents one message starts; 0 for no limit
 turn_timeout_secs = 1800  # their time together, not counting time spent waiting for you; 0 for no limit
 turn_max_cost_usd = 0     # their cost together, in dollars, on a model paid per token; 0 for no limit
 tools = ["bash", "fetch", "glob", "grep", "read"]
@@ -959,25 +974,30 @@ tools = ["bash", "fetch", "glob", "grep", "read"]
 | Key | Default | Settings row | Meaning |
 |---|---|---|---|
 | `enabled` | `true` | Let the model start sub-agents | Offer the `task` tool |
-| `local` | `false` | Also for local models | Offer it to local models too |
-| `parallel` | `4` | Run at once | Sub-agents at once on a cloud model, read as 1 to 8 |
-| `max_steps` | `25` | Most steps | Model steps of one sub-agent |
+| `local` | `false` | Also for local models | Offer it to local models too, and give LOW's own llama-server a slot for each sub-agent this computer can run beside the conversation |
+| `parallel` | `8` | Run at once | Sub-agents at once on a cloud model, read as 1 to 24 |
+| `max_steps` | `40` | Most steps | Model steps of one sub-agent, then one request for its report |
 | `timeout_secs` | `900` | Time limit | Seconds one sub-agent may run |
 | `max_tokens` | `300000` | Most input tokens | Prompt tokens over one sub-agent's run; 0 for no limit |
-| `turn_max_tokens` | `1000000` | Most input tokens per turn | Input tokens of all the sub-agents one message starts; 0 for no limit |
+| `turn_max_tokens` | `3000000` | Most input tokens per turn | Input tokens of all the sub-agents one message starts; 0 for no limit |
 | `turn_timeout_secs` | `1800` | Time limit per turn | Their time together, not counting time spent waiting for you; 0 for no limit |
 | `turn_max_cost_usd` | `0` | Most cost per turn | Their cost together in dollars, on a model paid per token; 0 for no limit |
 | `tools` | `["bash", "fetch", "glob", "grep", "read"]` | Tools | The built-in tools a sub-agent gets |
 
 The `task` tool runs a read-only sub-agent with its own limits, several at once when the
-model asks for several in one step; [agents.md](agents.md) describes it. A local model runs
-one at a time, and a provider can set its own number with `[providers.<id>] parallel`.
+model asks for several in one step; [agents.md](agents.md) describes it. On a model LOW
+runs itself the number comes from the computer: Settings › Advanced › Sub-agents › On this
+computer shows it, and it has no key
+([local-models.md](local-models.md#sub-agents-on-this-computer)). Ollama and other local
+servers run one at a time, and a provider can set its own number with
+`[providers.<id>] parallel`.
 `turn_max_cost_usd` may hold a fraction (`2.5`); Settings shows it as "$2.50" and its field
 takes whole dollars. The three `turn_` keys bound all the sub-agents one message starts
 together: when one is reached, the running ones stop, the queued ones do not start, and the
 turn goes on with what they wrote.
 
-The rows are on Settings › Advanced › Sub-agents, in the order of the table. A 0 in a
+The rows are on Settings › Advanced › Sub-agents, in the order of the table, with On this
+computer after Run at once. A 0 in a
 token, time or cost limit reads "No limit". `enabled` and `local` apply from a session's
 next context epoch; the others apply at once, from the next sub-agent or batch.
 

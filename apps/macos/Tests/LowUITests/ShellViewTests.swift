@@ -322,7 +322,7 @@ struct ShellViewTests {
         let id: SessionID = "20261127-0915-k3f9aq"
         await app.select(id)
         let session = try #require(app.sessions.model(for: id))
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
             styleMask: [.titled, .resizable], backing: .buffered, defer: true)
         window.contentView = NSHostingView(rootView: RootView(model: app))
@@ -417,7 +417,7 @@ struct ShellViewTests {
         #expect(empty.nsImage != nil)
         await app.select("20261127-0915-k3f9aq")
         for width in [1280.0, 1000, 700, 600] {
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: width, height: 760),
                 styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered,
                 defer: true)
@@ -573,7 +573,7 @@ struct ShellViewTests {
 @MainActor
 enum ToolbarWindow {
     static func make(_ view: some View, width: CGFloat, height: CGFloat = 800) -> NSWindow {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)

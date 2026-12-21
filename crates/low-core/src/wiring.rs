@@ -6,12 +6,15 @@ use crate::config::{
     Config, Paths, ProviderConfig, ProviderType, SamplingProfiles, ThinkingProfile,
 };
 use crate::engine::EngineConfig;
+use crate::local_provider::Slots;
 use crate::secrets::{self, Keys};
 use anyhow::{Context, bail};
-use low_providers::Provider;
 use low_providers::http::Secret;
 use low_providers::openai_chat::{Dialect, OpenAiCompat};
-use low_types::{ModelRef, PermissionMode, ProviderKind, ReasoningLevel, ServerEvent};
+use low_providers::{
+    CacheProfile, CancellationToken, ChatRequest, EventStream, Provider, ProviderError, ServerInfo,
+};
+use low_types::{ModelRef, PermissionMode, ProviderKind, ReasoningLevel, ServerEvent, StreamEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -378,6 +381,7 @@ pub async fn resolve_in(
                 p.set_read_tps(tps);
             }
             let mut t = from_compat(p, None).await?;
+            t.provider = Arc::new(Slotted::new(t.provider, &lt.record.model_id));
             t.label = format!("local/{}", lt.record.model_id);
             t.thinking = lt.thinking;
             t.sampling = lt.sampling;
@@ -405,6 +409,103 @@ pub async fn resolve_in(
         other => {
             bail!("unknown provider `{other}`; add it under [providers.{other}] in config.toml")
         }
+    }
+}
+
+/// A `local/<id>` server reached without the local models hub (`low -p`, a model the hub
+/// does not serve). On a server of several slots ([`crate::local::server_slots`]) each
+/// request is pinned to a slot and may ask for several tools at once, as
+/// [`crate::local_provider::LocalProvider`] does: the conversation keeps slot 0 and its
+/// prompt cache while sub-agents read in the others. With one slot the request is as before.
+struct Slotted {
+    inner: Arc<dyn Provider>,
+    /// The local model id, whose server's slots are looked up at each request.
+    model: String,
+    slots: Arc<std::sync::Mutex<Slots>>,
+}
+
+impl Slotted {
+    fn new(inner: Arc<dyn Provider>, model: &str) -> Self {
+        Self {
+            inner,
+            model: model.to_string(),
+            slots: Arc::default(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for Slotted {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn kind(&self) -> ProviderKind {
+        self.inner.kind()
+    }
+
+    async fn list_models(&self) -> Result<Vec<low_types::ModelInfo>, ProviderError> {
+        self.inner.list_models().await
+    }
+
+    async fn stream(
+        &self,
+        mut req: ChatRequest,
+        cancel: CancellationToken,
+    ) -> Result<EventStream, ProviderError> {
+        let conversation = req.tools.iter().any(|t| t.name == "task");
+        let slot = self.slots.lock().unwrap().pick(
+            crate::local::server_slots(&self.model),
+            req.cache_key.as_deref(),
+            conversation,
+        );
+        let Some(n) = slot else {
+            return self.inner.stream(req, cancel).await;
+        };
+        req.extra.insert("id_slot".into(), serde_json::json!(n));
+        req.extra
+            .insert("parallel_tool_calls".into(), serde_json::json!(true));
+        let agent = req.cache_key.clone().filter(|_| n > 0);
+        let stream = self.inner.stream(req, cancel).await?;
+        let Some(key) = agent else {
+            return Ok(stream);
+        };
+        // A sub-agent whose answer asks for no tool ended: its slot is free for the next.
+        let slots = self.slots.clone();
+        Ok(Box::pin(futures_util::StreamExt::inspect(
+            stream,
+            move |ev| {
+                if let Ok(StreamEvent::Finished { stop, .. }) = ev
+                    && *stop != low_types::StopReason::ToolUse
+                {
+                    slots.lock().unwrap().ended(&key);
+                }
+            },
+        )))
+    }
+
+    async fn count_tokens(&self, req: &ChatRequest) -> Result<Option<u32>, ProviderError> {
+        self.inner.count_tokens(req).await
+    }
+
+    async fn server_info(&self) -> Result<ServerInfo, ProviderError> {
+        self.inner.server_info().await
+    }
+
+    fn cache_profile(&self) -> CacheProfile {
+        self.inner.cache_profile()
+    }
+
+    fn efforts(&self, model: &str) -> Option<Vec<ReasoningLevel>> {
+        self.inner.efforts(model)
+    }
+
+    fn input_limits(
+        &self,
+        model: &str,
+        caps: Option<&low_types::Capabilities>,
+    ) -> low_types::InputLimits {
+        self.inner.input_limits(model, caps)
     }
 }
 
@@ -532,10 +633,14 @@ pub struct SessionOptions {
     /// Whether Allow everything is confirmed in the project, as a flag shared with the
     /// host (`crate::acks::Acked`); `None` reads `acks.toml` now (the terminal).
     pub allow_all_acked: Option<crate::acks::Acked>,
-    pub max_output: u32,
+    /// `--max-tokens`: output tokens per request; `None` is the route's
+    /// ([`default_output`]).
+    pub max_output: Option<u32>,
     /// Reasoning effort; `None` uses `default_effort`, else the model's own default.
     pub reasoning: Option<ReasoningLevel>,
-    pub max_steps: u32,
+    /// `--max-steps`: model requests per message; `None` reads `[agent] max_steps` (200)
+    /// at each message, so a change applies from the next one.
+    pub max_steps: Option<u32>,
     pub system_extra: Option<String>,
     /// No one is there to approve: asks become denials.
     pub headless: bool,
@@ -548,6 +653,26 @@ pub struct SessionOptions {
     pub profile: Option<String>,
 }
 
+/// The most output tokens a request asks for where nothing else says: 8192.
+pub const DEFAULT_OUTPUT: u32 = 8192;
+
+/// What a Claude model on Anthropic's API may write in one request by default: enough for a
+/// long `write`. The API takes it for every Claude model (each writes at least 64,000) and
+/// the provider clamps it to the model's own limit.
+pub const CLAUDE_OUTPUT: u32 = 32_000;
+
+/// The output tokens a request asks for when `--max-tokens` is not given: [`CLAUDE_OUTPUT`]
+/// for a Claude model on the Anthropic route, else [`DEFAULT_OUTPUT`]. Other routes keep
+/// the lower number: an OpenAI-compatible server can refuse a value over its model's limit,
+/// which LOW does not know, and the ChatGPT plan's route sends none.
+pub fn default_output(kind: ProviderKind, model: &str) -> u32 {
+    if kind == ProviderKind::Anthropic && model.starts_with("claude-") {
+        CLAUDE_OUTPUT
+    } else {
+        DEFAULT_OUTPUT
+    }
+}
+
 impl SessionOptions {
     pub fn new(cwd: PathBuf) -> Self {
         Self {
@@ -557,9 +682,9 @@ impl SessionOptions {
             auto_allowed: false,
             allow_all: false,
             allow_all_acked: None,
-            max_output: 8192,
+            max_output: None,
             reasoning: None,
-            max_steps: 50,
+            max_steps: None,
             system_extra: None,
             headless: false,
             trusted: None,
@@ -623,7 +748,7 @@ pub fn engine_config(
     // command line or by the app wins over both.
     let resumed = resume.as_ref().and_then(|r| r.profile.as_deref());
     let profile = session_profile(opts.profile.as_deref(), resumed, &config, paths);
-    let mode = opts
+    let mut mode = opts
         .mode
         .or(profile.info.default_mode)
         .unwrap_or(config.permissions.default_mode);
@@ -639,6 +764,14 @@ pub fn engine_config(
             .clone()
             .unwrap_or_else(|| crate::acks::Acked::of(paths, &opts.cwd))
     };
+    // A default of Allow everything holds only where it was confirmed (and a headless
+    // run has the flag); elsewhere the chat starts in Ask, and the engine says why.
+    if opts.mode.is_none()
+        && mode == PermissionMode::AllowAll
+        && (!allow_all_acked.get() || (opts.headless && !opts.allow_all))
+    {
+        mode = PermissionMode::Ask;
+    }
     if mode == PermissionMode::AllowAll {
         if opts.headless && !opts.allow_all {
             bail!("{}", crate::permissions::ALLOW_ALL_HEADLESS);
@@ -663,7 +796,7 @@ pub fn engine_config(
         model_ref,
         kind: target.kind,
         window: target.window,
-        max_output: opts.max_output,
+        max_output: opts.max_output.unwrap_or(0),
         thinking: target.thinking.clone(),
         sampling: target.sampling.clone(),
         reasoning: opts.reasoning.or(config.default_effort),
@@ -676,7 +809,7 @@ pub fn engine_config(
         config,
         paths: paths.clone(),
         headless: opts.headless,
-        max_steps: opts.max_steps,
+        max_steps: opts.max_steps.unwrap_or(0),
         read_tps: target.read_tps,
         strict_history: target.kind == ProviderKind::Anthropic,
         system_extra: opts.system_extra.clone(),
@@ -707,6 +840,47 @@ mod tests {
             owned_server: None,
             pricing: None,
         }
+    }
+
+    #[tokio::test]
+    async fn the_local_route_pins_each_request_to_a_slot_of_a_server_of_several() {
+        use low_providers::mock::MockReply;
+        async fn ask(p: &Slotted, key: &str) {
+            let mut req = ChatRequest::simple("m", vec![]);
+            req.cache_key = Some(key.into());
+            let s = p.stream(req, CancellationToken::new()).await.unwrap();
+            let _: Vec<_> = futures_util::StreamExt::collect(s).await;
+        }
+        let tool = || MockReply::tool("t", "read", serde_json::json!({}));
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("one slot"),
+            MockReply::text("parent"),
+            tool(),
+            tool(),
+            MockReply::text("agent-a is done"),
+            MockReply::text("agent-c"),
+        ]));
+        let p = Slotted::new(mock.clone(), "wiring-slotted-model");
+        let sent = |i: usize| mock.requests.lock().unwrap()[i].extra.clone();
+
+        // One slot (a server LOW does not know): the request is as before.
+        ask(&p, "parent").await;
+        assert!(sent(0).is_empty(), "{:?}", sent(0));
+
+        crate::local::note_slots("wiring-slotted-model", 3);
+        ask(&p, "parent").await;
+        ask(&p, "agent-a").await;
+        ask(&p, "agent-b").await;
+        let slot = |i: usize| sent(i)["id_slot"].as_u64();
+        assert_eq!((slot(1), slot(2), slot(3)), (Some(0), Some(1), Some(2)));
+        assert_eq!(sent(1)["parallel_tool_calls"], serde_json::json!(true));
+        // Each keeps its slot while it asks for tools.
+        ask(&p, "agent-a").await;
+        assert_eq!(slot(4), Some(1));
+        // "agent-a" answered without asking for a tool: its slot is the next sub-agent's.
+        ask(&p, "agent-c").await;
+        assert_eq!(slot(5), Some(1));
+        crate::local::forget_slots("wiring-slotted-model");
     }
 
     #[tokio::test]
@@ -918,6 +1092,87 @@ mod tests {
         shared.set(false);
         assert!(!ec.allow_all_acked.get(), "one flag");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// `default_mode = "allow-all"` holds in a folder where Allow everything was
+    /// confirmed, and for a headless run only with the flag; elsewhere the chat starts in
+    /// Ask. A resumed chat follows the same rule.
+    #[test]
+    fn a_default_of_allow_everything_holds_only_where_it_was_confirmed() {
+        let home = std::env::temp_dir().join(format!("low-wiring-default-{}", fastrand::u32(..)));
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::from_env(
+            |k| (k == "LOW_HOME").then(|| home.join("low")),
+            Some(home.clone()),
+        );
+        let mut cfg = Config::default();
+        cfg.permissions.default_mode = PermissionMode::AllowAll;
+        let opts = SessionOptions::new(dir.clone());
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::Ask, "not confirmed here");
+        crate::acks::Acks::load(&paths).ack(&dir).unwrap();
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::AllowAll, "confirmed here");
+        let headless = SessionOptions {
+            headless: true,
+            ..opts.clone()
+        };
+        let ec = engine_config(&headless, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::Ask, "headless without the flag");
+        // Another folder of the same config is not confirmed.
+        let other = home.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let ec = engine_config(
+            &SessionOptions::new(other),
+            &cfg,
+            &paths,
+            &mock_target(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(ec.mode, PermissionMode::Ask);
+        // A mode asked for on the command line is not a default: it still needs it.
+        crate::acks::Acks::load(&paths).forget_all().unwrap();
+        let asked = SessionOptions {
+            mode: Some(PermissionMode::AllowAll),
+            ..opts
+        };
+        assert!(engine_config(&asked, &cfg, &paths, &mock_target(), None).is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_output_budget_is_the_routes_unless_one_is_asked_for() {
+        assert_eq!(
+            default_output(ProviderKind::Anthropic, "claude-opus-5-5"),
+            32_000
+        );
+        for (kind, model) in [
+            (ProviderKind::Anthropic, "some-other-model"),
+            (ProviderKind::OpenAiCompat, "claude-opus-5-5"),
+            (ProviderKind::OpenAi, "gpt-6"),
+            (ProviderKind::LlamaServer, "qwen"),
+        ] {
+            assert_eq!(default_output(kind, model), 8_192, "{kind:?} {model}");
+        }
+        let paths = Paths::from_env(|_| None, Some(PathBuf::from("/nowhere")));
+        let cfg = Config::default();
+        let opts = SessionOptions::new(PathBuf::from("/p"));
+        assert_eq!((opts.max_output, opts.max_steps), (None, None));
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(
+            (ec.max_output, ec.max_steps),
+            (0, 0),
+            "decided by the engine"
+        );
+        let opts = SessionOptions {
+            max_output: Some(4_000),
+            max_steps: Some(7),
+            ..opts
+        };
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!((ec.max_output, ec.max_steps), (4_000, 7));
     }
 
     #[test]

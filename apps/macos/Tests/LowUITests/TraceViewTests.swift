@@ -92,7 +92,7 @@ struct TraceViewTests {
 
     /// The overlay over a window's content, playing.
     private func overlay(_ stage: LaunchStage, reduced: Bool = false) -> NSWindow {
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -173,7 +173,7 @@ struct TraceViewTests {
     @Test("a change of theme cross-fades the window; with reduced motion it does not")
     func themeFade() async {
         for reduced in [false, true] {
-            let window = NSWindow(
+            let window = TestWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
                 backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false

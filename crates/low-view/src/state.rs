@@ -372,6 +372,11 @@ pub struct AppState {
     /// When the calls that run side by side now began: a batch keeps its time while its
     /// calls start, end and wait.
     batch_since: Option<Instant>,
+    /// How the session runs its commands (`low_types::SessionSandbox`), as the host says;
+    /// `None` when it does not. The frontend sets it ([`AppState::set_sandbox`]).
+    pub sandbox: Option<low_types::SessionSandbox>,
+    /// The `bash` calls that asked to run outside the sandbox, by id.
+    outside: std::collections::BTreeSet<String>,
 }
 
 /// A local model that loads, and the memory it needs of the budget, in MiB, once the
@@ -510,6 +515,8 @@ impl AppState {
             shown_pending: None,
             task_prompts: Default::default(),
             batch_since: None,
+            sandbox: None,
+            outside: Default::default(),
         };
         for item in &snap.items {
             s.replay_item(item);
@@ -665,7 +672,8 @@ impl AppState {
     }
 
     /// A call of an answer, as it is replayed or committed: a `task` call's prompt for its
-    /// sub-agent, and the sub-agent's final node when the log kept it.
+    /// sub-agent, and the sub-agent's final node when the log kept it; a `bash` call that
+    /// asked to run outside the sandbox.
     fn note_task(
         &mut self,
         id: &str,
@@ -673,6 +681,9 @@ impl AppState {
         input: &serde_json::Value,
         node: Option<&low_types::AgentNode>,
     ) {
+        if crate::sandbox::asks_outside(name, input) {
+            self.outside.insert(id.to_string());
+        }
         if name != crate::group::TASK {
             return;
         }
@@ -682,6 +693,28 @@ impl AppState {
         if let Some(node) = node {
             self.agents.put(node.clone());
         }
+    }
+
+    /// How the session runs its commands, as the host says now.
+    pub fn set_sandbox(&mut self, s: Option<low_types::SessionSandbox>) {
+        self.sandbox = s;
+    }
+
+    /// The mark on a command row that ran outside the sandbox in a session whose commands
+    /// start inside it: "outside the sandbox" ([`crate::sandbox::outside_mark`]). A call
+    /// that was denied did not run, and has none.
+    pub fn outside_mark(&self, cell: &Cell) -> Option<&'static str> {
+        crate::sandbox::outside_mark(self.sandbox.as_ref(), self.ran_outside(cell))
+    }
+
+    /// The `bash` call of `cell` asked to run outside the sandbox and was not denied,
+    /// whatever the session's sandbox (a frontend with its own state says the mark).
+    pub fn ran_outside(&self, cell: &Cell) -> bool {
+        let denied = cell
+            .summary
+            .as_ref()
+            .is_some_and(|s| s.detail.as_deref() == Some("denied"));
+        !denied && cell.call.as_ref().is_some_and(|c| self.outside.contains(c))
     }
 
     /// Give every sub-agent its `task` cell, where it is now, and its prompt.
@@ -1817,6 +1850,97 @@ mod tests {
             .iter()
             .map(|c| (c.kind, c.handle.map(|h| h.to_string())))
             .collect()
+    }
+
+    /// A `bash` call that ran outside the sandbox says so on its row, live and replayed, in
+    /// a session whose commands start inside it; one that was denied did not run.
+    #[test]
+    fn a_command_outside_the_sandbox_is_marked() {
+        let bash = |id: &str, outside: bool| ContentBlock::ToolUse {
+            id: id.into(),
+            name: "bash".into(),
+            input: serde_json::json!({"command": "npm i", "outside_sandbox": outside}),
+            raw: None,
+        };
+        let mut it = item(
+            Origin::Assistant,
+            Message::new(
+                Role::Assistant,
+                vec![bash("in", false), bash("out", true), bash("no", true)],
+            ),
+        );
+        it.turn = 1;
+        let mut snap = snap();
+        snap.items = vec![it.clone()];
+        let replayed = AppState::new(&snap, false);
+        let mut live = AppState::new(&self::snap(), false);
+        live.apply(&Event::ItemCommitted(it));
+        for id in ["in", "out", "no"] {
+            live.apply(&Event::ToolStarted {
+                call: id.into(),
+                name: "bash".into(),
+                title: "bash npm i".into(),
+                label: None,
+            });
+        }
+        live.apply(&Event::ToolFinished {
+            call: "no".into(),
+            summary: low_types::ToolSummary {
+                detail: Some("denied".into()),
+                ..Default::default()
+            },
+        });
+        for mut s in [replayed, live] {
+            let marks = |s: &AppState| -> Vec<Option<&str>> {
+                ["in", "out"]
+                    .iter()
+                    .map(|id| {
+                        let c = s.cells.iter().find(|c| c.call.as_deref() == Some(*id));
+                        c.and_then(|c| s.outside_mark(c))
+                    })
+                    .collect()
+            };
+            assert_eq!(marks(&s), [None, None], "the host has not said");
+            s.set_sandbox(Some(low_types::SessionSandbox {
+                state: low_types::SandboxState::Verified,
+                ..Default::default()
+            }));
+            assert_eq!(marks(&s), [None, Some("outside the sandbox")]);
+            s.set_sandbox(Some(low_types::SessionSandbox::default()));
+            assert_eq!(
+                marks(&s),
+                [None, None],
+                "every command runs outside: no mark"
+            );
+        }
+    }
+
+    /// A background command that runs outside the sandbox says so in its detail, in a
+    /// session whose commands start inside it.
+    #[test]
+    fn a_background_command_outside_the_sandbox_is_marked() {
+        let node = |id: &str, sandboxed: bool| low_types::ProcessNode {
+            id: id.into(),
+            command: "npm run dev".into(),
+            sandboxed,
+            ..Default::default()
+        };
+        let mut snap = snap();
+        snap.processes = vec![node("b1", true), node("b2", false)];
+        let mut s = AppState::new(&snap, false);
+        let status =
+            |s: &AppState, id: &str| crate::procs::detail(s, id, 0).unwrap().facts[0].1.clone();
+        assert!(!status(&s, "b2").contains("outside the sandbox"));
+        s.set_sandbox(Some(low_types::SessionSandbox {
+            state: low_types::SandboxState::Verified,
+            ..Default::default()
+        }));
+        assert!(!status(&s, "b1").contains("outside the sandbox"));
+        assert!(
+            status(&s, "b2").ends_with(" · outside the sandbox"),
+            "{}",
+            status(&s, "b2")
+        );
     }
 
     #[test]

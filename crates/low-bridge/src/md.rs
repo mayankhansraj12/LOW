@@ -213,6 +213,30 @@ mod tests {
         );
     }
 
+    /// A link to a local file reaches the app as the file reference a chip carries, its
+    /// path percent-encoded, its words as written.
+    #[test]
+    fn links_to_files_carry_a_file_reference() {
+        assert_eq!(
+            parse("Saved [the clip](<out dir/my clip.mp4>) and [notes](notes%231.md#L3)."),
+            json!([{"kind": "p", "spans": [
+                {"t": "Saved "},
+                {"t": "the clip", "s": 8, "href": "low:file:out%20dir/my%20clip.mp4"},
+                {"t": " and "},
+                {"t": "notes", "s": 8, "href": "low:file:notes%231.md:3"},
+                {"t": "."}
+            ]}])
+        );
+        assert_eq!(
+            parse("[f](file:///tmp/a%20b.txt) [w](https://x.y/a%20b)"),
+            json!([{"kind": "p", "spans": [
+                {"t": "f", "s": 8, "href": "low:file:/tmp/a%20b.txt"},
+                {"t": " "},
+                {"t": "w", "s": 8, "href": "https://x.y/a%20b"}
+            ]}])
+        );
+    }
+
     #[test]
     fn table_rows_carry_their_cells() {
         let v = parse("| input | time |\n|---|---|\n| 1 MB | **2.30 ms** |\n|  | x |\n");

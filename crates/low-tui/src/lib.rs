@@ -158,6 +158,55 @@ pub struct TuiSession {
     /// The settings area closed while an update downloads or waits for a restart: its
     /// job's events still reach it, and it hands the update to the area opened next.
     kept: Option<Box<Screen>>,
+    /// Opens what a click on a link names ([`TuiSession::set_link_opener`]).
+    opener: LinkOpener,
+}
+
+/// What a click on a link in an answer opens, outside LOW.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// A local file or folder, by its full path: with the system's default application for
+    /// it, a folder in the file manager ([`low_core::open::open_path`]).
+    File(PathBuf),
+    /// A web or mail address, in the browser ([`low_core::open::open_url`]).
+    Url(String),
+}
+
+/// Opens a [`LinkTarget`]; `Err` is what went wrong, in words.
+pub type LinkOpener = std::sync::Arc<dyn Fn(&LinkTarget) -> Result<(), String> + Send + Sync>;
+
+/// The system's own opener for links.
+fn system_opener() -> LinkOpener {
+    std::sync::Arc::new(|t: &LinkTarget| match t {
+        LinkTarget::File(p) => low_core::open::open_path(p),
+        LinkTarget::Url(u) => low_core::open::open_url(u),
+    })
+}
+
+/// What a click on a link to `href` opens, for a session in `cwd` with `home` as the home
+/// folder: a local file (a `low:file:` href) found in `cwd` or under `~` and there; an
+/// `http:`, `https:` or `mailto:` address. `Ok(None)`: nothing (`low:#6.3`, another
+/// scheme). `Err`: the note when the file is not there.
+pub fn link_target(
+    href: &str,
+    cwd: &std::path::Path,
+    home: Option<&std::path::Path>,
+) -> Result<Option<LinkTarget>, String> {
+    if let Some(f) = low_view::markdown::file_of_href(href) {
+        let full = low_core::open::resolve(cwd, home, &f.path);
+        if !full.exists() {
+            return Err(format!(
+                "Could not open {}: it is not there any more",
+                f.path
+            ));
+        }
+        return Ok(Some(LinkTarget::File(full)));
+    }
+    let lower = href.to_ascii_lowercase();
+    let web = ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|p| lower.starts_with(p));
+    Ok(web.then(|| LinkTarget::Url(href.to_string())))
 }
 
 impl TuiSession {
@@ -167,7 +216,11 @@ impl TuiSession {
         for item in &snapshot.items {
             app.known.note(item);
         }
-        Self { app, kept: None }
+        Self {
+            app,
+            kept: None,
+            opener: system_opener(),
+        }
     }
 
     /// The interface for a session whose state another view already holds, so it can take
@@ -178,6 +231,44 @@ impl TuiSession {
         Self {
             app: app::App::with_state(state, pal, &opts),
             kept: None,
+            opener: system_opener(),
+        }
+    }
+
+    /// Open links with `opener` instead of the system's (tests).
+    pub fn set_link_opener(&mut self, opener: LinkOpener) {
+        self.opener = opener;
+    }
+
+    /// The link under the terminal cell at `column`, `row` in the transcript, as last
+    /// drawn: where it goes ([`render::link_at`]).
+    pub fn link_at(&self, column: u16, row: u16) -> Option<String> {
+        let view = self.app.view_info;
+        let at = ratatui::layout::Position::new(column, row);
+        if !view.area.contains(at) {
+            return None;
+        }
+        let line = view.top + usize::from(row - view.area.y);
+        render::link_at(&self.app, line, usize::from(column - view.area.x))
+    }
+
+    /// Open what a click on a link to `href` names ([`link_target`]); a note says why not.
+    fn open_link(&mut self, href: &str) {
+        let cwd = PathBuf::from(&self.app.state.session.cwd);
+        let home = std::env::home_dir();
+        let said = match link_target(href, &cwd, home.as_deref()) {
+            Ok(Some(t)) => (self.opener)(&t).err().map(|e| {
+                let what = match &t {
+                    LinkTarget::File(p) => p.display().to_string(),
+                    LinkTarget::Url(u) => u.clone(),
+                };
+                format!("Could not open {what}: {e}")
+            }),
+            Ok(None) => None,
+            Err(text) => Some(text),
+        };
+        if let Some(text) = said {
+            self.app.state.note(low_types::Level::Warn, text);
         }
     }
 
@@ -472,7 +563,8 @@ impl TuiSession {
 
     /// A mouse report (with [`mouse::EnableMouse`] on: buttons and the wheel, SGR
     /// coordinates). The wheel scrolls the transcript ([`TuiSession::on_scroll`]); a click
-    /// on the "lines below" label follows the end again. `ops` gets what acts on the
+    /// on the "lines below" label follows the end again, and one on a link in an answer
+    /// opens it (a file with its default application, a web address in the browser). `ops` gets what acts on the
     /// engine (nothing yet).
     pub fn on_mouse(&mut self, event: MouseEvent, ops: &dyn OpSender) {
         self.on_mouse_inner(event, ops);
@@ -547,10 +639,13 @@ impl TuiSession {
                     }
                 }
             }
+            // The "lines below" label follows the end again; a link opens.
             MouseEventKind::Down(MouseButton::Left) => {
                 let at = ratatui::layout::Position::new(event.column, event.row);
                 if self.app.below_label.is_some_and(|r| r.contains(at)) {
                     self.app.follow();
+                } else if let Some(href) = self.link_at(event.column, event.row) {
+                    self.open_link(&href);
                 }
             }
             _ => {}
@@ -577,6 +672,12 @@ impl TuiSession {
 
     /// Draw the whole interface into the frame.
     pub fn draw(&mut self, frame: &mut Frame) {
+        // How the session runs its commands, as this process's host keeps it: the header,
+        // the Allow everything confirmation and the command rows say the session's own.
+        let own = low_core::sandbox::session_report(&self.app.state.session.id.0);
+        if self.app.state.sandbox != own {
+            self.app.state.set_sandbox(own);
+        }
         render::draw(frame, &mut self.app);
     }
 
@@ -591,10 +692,20 @@ impl TuiSession {
         self.app.exit
     }
 
+    /// Reduced motion (`[app] reduce_motion`, or `motion = "reduced"`): the working light
+    /// and the running marks are drawn still, and no sheen passes.
+    pub fn set_reduce_motion(&mut self, on: bool) {
+        if on {
+            self.app.spinner = render::STILL;
+        } else if render::still(&self.app) {
+            self.app.spinner = 0;
+        }
+    }
+
     /// Advance the activity spinner. Call it every 100 ms or so while
     /// [`state`](Self::state)`().busy`; returns whether there is something new to draw.
     pub fn tick(&mut self) -> bool {
-        if self.app.state.busy {
+        if self.app.state.busy && !render::still(&self.app) {
             self.app.spinner += 1;
         }
         // The sheen after the launch moves on, and ends; this tick still draws its end.
@@ -649,9 +760,12 @@ impl TuiSession {
     /// The keymap and the user's commands of the configuration in `paths`, for a session
     /// in `cwd`: what [`run`] reads before it starts.
     pub fn configure(&mut self, paths: &low_core::config::Paths, cwd: &std::path::Path) {
-        let keys = low_core::config::load_user(paths)
-            .map(|c| c.keys)
-            .unwrap_or_default();
+        let cfg = low_core::config::load_user(paths).ok();
+        // The terminal has no system setting for motion: the user's own (ui-spec.md 5.9).
+        self.set_reduce_motion(cfg.as_ref().is_some_and(|c| {
+            c.app.reduce_motion || c.app.motion == low_types::MotionSetting::Reduced
+        }));
+        let keys = cfg.map(|c| c.keys).unwrap_or_default();
         let platform = low_view::keymap::Platform::current();
         self.set_keymap(low_view::keymap::Keymap::from_config(platform, &keys).0);
         self.set_commands(low_core::commands::for_folder(paths, cwd));
@@ -1900,6 +2014,40 @@ mod tests {
         assert_eq!(border.fg, tui.app.pal.warning().fg.unwrap());
     }
 
+    /// A grant that is more than a pattern says what it covers, and the line above it how
+    /// long it can last.
+    #[test]
+    fn the_approval_prompt_says_what_a_session_grant_covers() {
+        use low_types::ApprovalScope::{Once, Rule};
+        let why = "For this session at most: runs outside the sandbox";
+        let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        for (id, rule, words) in [
+            (
+                1,
+                "bash-outside(npm install*)",
+                "[a] Allow npm install outside the sandbox for this session",
+            ),
+            (
+                2,
+                "bash-exact(git push --force)",
+                "[a] Allow this command for this session",
+            ),
+            (
+                3,
+                "read(/srv/data/**)",
+                "[a] Allow reading /srv/data for this session",
+            ),
+        ] {
+            let mut tui = TuiSession::new(&snapshot(), options());
+            tui.apply(&approval(id, vec![Once, Rule], &[rule], Some(why)));
+            term.draw(|f| tui.draw(f)).unwrap();
+            let s = screen(&term);
+            assert!(s.contains(words), "{rule}: {s}");
+            assert!(s.contains(why), "{rule}: {s}");
+            assert!(s.contains("[y] once   [a] this pattern   [n] no"), "{s}");
+        }
+    }
+
     fn approval(
         id: u64,
         scopes: Vec<low_types::ApprovalScope>,
@@ -2073,7 +2221,10 @@ mod tests {
         for words in [
             "Allow everything in app?",
             "LOW will edit files and run commands in this session without asking.",
-            "Sandbox on: commands can write only inside this project and cannot use the network.",
+            "Sandbox on: commands start inside it and can write only inside this project and \
+             cannot use the",
+            "network. One the sandbox stops may run again outside it without asking, unless it reads",
+            "credentials, runs as administrator or runs what LOW cannot read.",
             "Still asked: erasing a disk or your home folder; your 2 \"ask first\" rules.",
             "Still blocked: keys and credentials; your deny rules.",
             "It lasts until you change the mode or this session closes. It is never a default.",
@@ -2108,6 +2259,50 @@ mod tests {
                 mode: PermissionMode::Ask
             })
         );
+    }
+
+    /// A session opened with the sandbox off says so beside its mode and in the Allow
+    /// everything confirmation, although Settings has it on now (the hook says so).
+    #[test]
+    fn the_session_says_its_own_sandbox_not_settings() {
+        let mut snap = snapshot();
+        let id = format!("tui-own-sandbox-{}", std::process::id());
+        snap.session.id = SessionId(id.clone());
+        let d = std::env::temp_dir().join(&id);
+        let home = d.clone();
+        let paths = low_core::config::Paths::from_env(
+            move |k| (k == "LOW_HOME").then(|| home.clone()),
+            None,
+        );
+        let off = low_core::sandbox::for_session(
+            &low_core::config::Config::default(),
+            &paths,
+            &d,
+            &d.join(&id),
+            &[],
+        );
+        let mut tui = TuiSession::new(&snap, options());
+        tui.set_allow_all(Box::new(Confirmations {
+            sandbox: true,
+            ..Default::default()
+        }));
+        let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(
+            screen(&term).contains("● ask sandbox off"),
+            "{}",
+            screen(&term)
+        );
+        tui.set_draft("/mode allow-all");
+        tui.on_key(key(KeyCode::Enter), &Sent::default());
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(
+            s.contains("Sandbox off: commands can change anything you can."),
+            "{s}"
+        );
+        assert!(!s.contains("Sandbox on"), "{s}");
+        drop(off);
     }
 
     #[test]
@@ -2238,7 +2433,8 @@ mod tests {
         assert!(s.contains("  │ ✓ read  src/token.rs · exit 0"), "{s}");
         assert!(s.contains("  │ ✓ glob  src/*.rs"), "{s}");
         assert!(
-            s.contains("  │ ◌ Run the parser tests  cargo test parser"),
+            // While the turn runs, the running row's mark turns: its first frame.
+            s.contains("  │ ⣾ Run the parser tests  cargo test parser"),
             "{s}"
         );
         // The trace is quiet.
@@ -2489,6 +2685,57 @@ mod tests {
         tui.apply(&approval(1, Vec::new(), &[], None));
         term.draw(|f| tui.draw(f)).unwrap();
         assert!(screen(&term).lines().nth(7).unwrap().starts_with("  ◆ "));
+    }
+
+    /// What runs moves: a running tool row's mark turns with the ticks, an eighth of a turn
+    /// each; with reduced motion it stays the still `◌` and the working light rests at the
+    /// hole (ui-spec.md 5.9).
+    #[test]
+    fn running_marks_turn_and_reduced_motion_keeps_them_still() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.app.ascii = false;
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        tool(&mut tui, "c1", "bash cargo test parser", None, false);
+        let mut term = Terminal::new(TestBackend::new(80, 16)).unwrap();
+        let mark = |term: &Terminal<TestBackend>| {
+            let s = screen(term);
+            let row = s
+                .lines()
+                .find(|l| l.contains("bash  cargo test parser"))
+                .unwrap_or_else(|| panic!("{s}"))
+                .to_string();
+            // "  │ ⣾ bash …": after the rail.
+            row.chars().nth(4).unwrap()
+        };
+        let light = |term: &Terminal<TestBackend>| {
+            let s = screen(term);
+            let row = s
+                .lines()
+                .find(|l| l.contains("esc to stop"))
+                .unwrap()
+                .to_string();
+            row.chars().skip(2).take(5).collect::<String>()
+        };
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            term.draw(|f| tui.draw(f)).unwrap();
+            seen.push(mark(&term));
+            tui.tick();
+        }
+        assert_eq!(seen, ['⣾', '⣽', '⣻', '⢿'], "{}", screen(&term));
+        tui.set_reduce_motion(true);
+        let mut lights = Vec::new();
+        for _ in 0..4 {
+            term.draw(|f| tui.draw(f)).unwrap();
+            assert_eq!(mark(&term), '◌', "{}", screen(&term));
+            lights.push(light(&term));
+            tui.tick();
+        }
+        assert!(lights.iter().all(|l| l == "⠭⠭⠭⠤⢤"), "{lights:?}");
+        // Back to motion: it turns again.
+        tui.set_reduce_motion(false);
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert_eq!(mark(&term), '⣾');
     }
 
     fn intro_env() -> intro::Env {
@@ -3395,7 +3642,7 @@ mod tests {
         term.draw(|f| tui.draw(f)).unwrap();
         let shown = screen(&term);
         let header = shown.lines().next().unwrap();
-        assert!(header.ends_with(" ● accept-edits "), "{header}");
+        assert!(header.ends_with(" ○ accept-edits "), "{header}");
         let buf = term.backend().buffer();
         let at = header.chars().count() as u16 - 14;
         assert!(
@@ -3562,9 +3809,9 @@ mod tests {
         let s = screen(&term);
         assert!(s.contains("  ● 4 sub-agents"), "{s}");
         assert!(s.contains("live · 0:42"), "{s}");
-        assert!(s.contains("  │ ◌ Task 0 · grep parse src · 0:42"), "{s}");
-        assert!(s.contains("  │ ◌ Task 1 · thinking · 0:42"), "{s}");
-        assert!(s.contains("  │ ◌ Task 2 · waiting to retry · 0:08"), "{s}");
+        assert!(s.contains("  │ ⣾ Task 0 · grep parse src · 0:42"), "{s}");
+        assert!(s.contains("  │ ⣾ Task 1 · thinking · 0:42"), "{s}");
+        assert!(s.contains("  │ ⣾ Task 2 · waiting to retry · 0:08"), "{s}");
         assert!(s.contains("  │ ◷ Task 3 · queued"), "{s}");
         tui.set_ascii(true);
         term.draw(|f| tui.draw(f)).unwrap();

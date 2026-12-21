@@ -17,7 +17,8 @@ mod overview;
 use crate::dispatch::{Ctx, Reply, wire_theme};
 use crate::wire::{
     self, ConfigReloaded, ErrorKind, KeyChecked, KeyList, KeyParams, KeySet, KeySource, KeyStatus,
-    KeymapSetParams, PrefsParams, Request, RpcError, RuleCheck, SettingSet, Settings, ThemeList,
+    KeymapSetParams, LocalAgents, PrefsParams, Request, RpcError, RuleCheck, SettingSet, Settings,
+    ThemeList,
 };
 use low_core::config::{ConfigError, Paths, ProviderType};
 use low_core::secrets;
@@ -122,7 +123,14 @@ fn settings_get(ctx: &Ctx) -> Reply {
         // `f32` fields keep the digits the file has (46.7, not 46.70000076293945).
         config: wire::to_exact_value(&config),
         error,
+        local_agents: local_agents(low_core::local::agents_now()),
     })
+}
+
+/// `Settings.local_agents` from `low_core::local::agents_now`: the servers this host
+/// process started or adopted.
+fn local_agents(now: Option<(String, u32)>) -> Option<LocalAgents> {
+    now.map(|(model, agents)| LocalAgents { model, agents })
 }
 
 fn settings_set(ctx: &Ctx, p: &SettingSet) -> Reply {
@@ -501,6 +509,28 @@ mod tests {
             Some("missing `)` at the end of `bash(cargo test`")
         );
         assert!(!rule_check("(src/**)").ok);
+    }
+
+    #[test]
+    fn local_agents_are_left_out_until_a_local_model_is_loaded() {
+        let mut s = Settings {
+            file: "config.toml".into(),
+            exists: false,
+            config: serde_json::json!({}),
+            error: None,
+            local_agents: local_agents(None),
+        };
+        let json = serde_json::to_value(&s).unwrap();
+        assert!(json.get("local_agents").is_none(), "{json}");
+
+        s.local_agents = local_agents(Some(("qwen3-8b".into(), 3)));
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(
+            json["local_agents"],
+            serde_json::json!({"model": "qwen3-8b", "agents": 3})
+        );
+        let back: Settings = serde_json::from_value(json).unwrap();
+        assert_eq!(back, s);
     }
 
     #[test]

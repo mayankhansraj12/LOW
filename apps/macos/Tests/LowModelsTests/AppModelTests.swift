@@ -112,7 +112,9 @@ struct AppModelTests {
             return
         }
         #expect(push.risk == ["force-pushes git history"])
-        #expect(push.suggestedRule == nil)
+        // Offered for this exact command line, for the session at most.
+        #expect(push.suggestedRule?.hasPrefix("bash-exact(") == true)
+        #expect(push.scopes == [.once, .rule])
         try await model.approvals.decide(
             4, .deny(feedback: "Don't commit; I'll review the change first."))
         await host.settle()

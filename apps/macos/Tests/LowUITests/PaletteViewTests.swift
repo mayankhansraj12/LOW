@@ -114,7 +114,7 @@ struct PaletteViewTests {
         let app = AppModel(client: host, env: .testing())
         await app.start()
         let root = Color.clear.frame(width: 1000, height: 700).paletteOverlay(app) { _ in }
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled],
             backing: .buffered, defer: true)
         let view = NSHostingView(rootView: root)
@@ -313,7 +313,7 @@ struct PaletteViewTests {
 
     private func png(_ view: some View) throws -> Data {
         let host = NSHostingView(rootView: view)
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.contentView = host

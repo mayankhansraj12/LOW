@@ -451,10 +451,8 @@ fn dynamic(word: &str) -> bool {
 
 /// A variable whose value changes which program runs.
 fn steering(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_uppercase().as_str(),
-        "PATH" | "PATHEXT" | "COMSPEC"
-    )
+    let name = name.trim().to_ascii_uppercase();
+    matches!(name.as_str(), "PATHEXT" | "COMSPEC") || super::steering_var(&name)
 }
 
 /// What [`external`] and the dialects' own tables found about a program.
@@ -969,15 +967,12 @@ pub(super) fn shell(
 /// `git`: its read-only commands, and `push --force`.
 pub(super) fn git(args: &[String], out: &mut Classification) -> bool {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    if a.first() == Some(&"push") && a.iter().any(|w| *w == "--force" || *w == "-f") {
+    if super::reads::git_sub(&a).is_some_and(|(sub, rest)| {
+        sub == "push" && rest.iter().any(|w| *w == "--force" || *w == "-f")
+    }) {
         out.risk(FORCE_PUSH);
     }
-    a.first().is_some_and(|s| super::GIT_READ_ONLY.contains(s))
-        || (a.first() == Some(&"branch")
-            && !a
-                .iter()
-                .any(|w| w.starts_with("-d") || w.starts_with("-D") || *w == "-m"))
-        || (a.first() == Some(&"remote") && a.get(1).is_none_or(|w| *w == "-v"))
+    super::reads::git(&a)
 }
 
 /// Windows programs every shell can start, by name as [`key`] gives it.

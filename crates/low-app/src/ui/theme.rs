@@ -155,10 +155,11 @@ impl Look {
         }
     }
 
-    /// Whether the status line's spinner turns. Reduced motion stops it; low-memory mode
-    /// only slows it (ui-spec.md 10.3).
+    /// Whether what works moves: the working indicator and the running marks. Reduced
+    /// motion, asked for (`reduce_motion`, or `motion = "reduced"`), keeps them still;
+    /// low-memory mode only slows them (ui-spec.md 5.9, 10.3).
     pub fn spinner_turns(&self) -> bool {
-        !self.reduce_motion
+        !self.reduce_motion && self.motion_setting != MotionSetting::Reduced
     }
 
     /// Steps a second of the turning spinner (ui-spec.md 3.8).
@@ -910,6 +911,11 @@ mod tests {
         assert_eq!(full.clone().with_local_model(true).motion, Tier::Balanced);
         assert!(full.with_local_model(true).transitions());
         assert!(!small.shadows() && small.spinner_turns());
+        let reduced = Look::new(&theme::low_dark()).with_motion_setting(MotionSetting::Reduced);
+        assert!(
+            !reduced.spinner_turns(),
+            "motion = \"reduced\" keeps them still"
+        );
         assert_eq!(small.spinner_fps(false), 4);
         assert_eq!(Look::new(&theme::low_dark()).spinner_fps(false), 8);
         assert_eq!(Look::new(&theme::low_dark()).spinner_fps(true), 4);

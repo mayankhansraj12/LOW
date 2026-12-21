@@ -471,7 +471,29 @@ struct Row {
     /// `task` call and the title. While one waits the row needs approval, whatever the
     /// other sub-agents do meanwhile.
     asking: Vec<(low_types::RequestId, String, String)>,
+    /// The words of the engine's step-limit notice in this turn ([`step_limit_words`]), for
+    /// the turn's end.
+    step_limit: Option<String>,
 }
+
+/// The words a turn stopped at its step limit ends with, from the engine's notice
+/// ([`crate::engine::step_limit_notice`]): its first part, "stopped after 200 steps, the
+/// limit for one message". `None` for any other text.
+fn step_limit_words(text: &str) -> Option<String> {
+    let n: u32 = text
+        .strip_prefix("stopped after ")?
+        .split_once(' ')?
+        .0
+        .parse()
+        .ok()?;
+    if text != crate::engine::step_limit_notice(n) {
+        return None;
+    }
+    clip(text.split_once(';').map_or(text, |(first, _)| first))
+}
+
+/// The words of a turn stopped at its step limit when the notice was not seen.
+const STEP_LIMIT_WORDS: &str = "stopped at the step limit for one message";
 
 impl Row {
     /// The running turn's sub-agents that have not ended: [`AppEvent::Status`]'s `agents`.
@@ -552,6 +574,12 @@ impl Row {
                 }
                 None
             }
+            Event::Notice { text, .. } => {
+                if let Some(words) = step_limit_words(text) {
+                    self.step_limit = Some(words);
+                }
+                None
+            }
             _ => None,
         };
         let detail = match (new, event) {
@@ -559,9 +587,11 @@ impl Row {
             (NeedsApproval, Event::ApprovalRequested(r)) => clip(&r.title),
             (Asked, Event::AskRequested(a)) => clip(&a.question),
             (Failed | Finished, Event::TurnFinished { reason, .. }) => match reason {
-                StopReason::Other { detail } if detail == "max_steps" => {
-                    Some("stopped after too many steps".into())
-                }
+                StopReason::Other { detail } if detail == "max_steps" => Some(
+                    self.step_limit
+                        .take()
+                        .unwrap_or_else(|| STEP_LIMIT_WORDS.into()),
+                ),
                 StopReason::Other { detail } => clip(detail),
                 StopReason::ContextOverflow => Some("the context window is full".into()),
                 StopReason::Refusal { .. } => Some("the model declined".into()),
@@ -579,6 +609,7 @@ impl Row {
         if let Event::TurnFinished { .. } = event {
             self.in_turn = false;
             self.tool = None;
+            self.step_limit = None;
         }
         self.with_agents(event, new, detail)
     }
@@ -1148,6 +1179,13 @@ impl Host {
     /// confirmations" (`permissions.acks`). Runs nothing.
     pub fn acks_count(&self) -> u32 {
         crate::acks::Acks::load(&self.inner.paths).folders().count() as u32
+    }
+
+    /// How the open session `id` runs its commands: with the sandbox it was opened with,
+    /// which a change in Settings does not alter ([`crate::sandbox::session_report`]).
+    /// `None` for a session this process does not run. Runs nothing.
+    pub fn session_sandbox(&self, id: &SessionId) -> Option<low_types::SessionSandbox> {
+        crate::sandbox::session_report(&id.0)
     }
 
     /// The OS sandbox's status as last checked. Runs nothing.
@@ -3526,7 +3564,7 @@ mod tests {
                     detail: "max_steps".into(),
                 },
                 Failed,
-                Some("stopped after too many steps"),
+                Some("stopped at the step limit for one message"),
             ),
             (
                 StopReason::ContextOverflow,
@@ -3553,6 +3591,29 @@ mod tests {
                 "{status:?}"
             );
         }
+        // The step limit, with the engine's notice before the end: its words.
+        let mut now = (Idle, None);
+        let got = changes(
+            &mut row,
+            &mut now,
+            [
+                Event::TurnStarted { turn: 3 },
+                Event::Notice {
+                    level: Level::Warn,
+                    text: crate::engine::step_limit_notice(200),
+                },
+                fin(StopReason::Other {
+                    detail: "max_steps".into(),
+                }),
+            ],
+        );
+        assert_eq!(
+            got.last().unwrap(),
+            &(
+                Failed,
+                Some("stopped after 200 steps, the limit for one message".into())
+            )
+        );
         let mut now = (Finished, Some("2 files changed".into()));
         let got = changes(&mut row, &mut now, [started("bash ls"), done]);
         assert_eq!(got, [said(Running, "Running ls"), (Idle, None)]);

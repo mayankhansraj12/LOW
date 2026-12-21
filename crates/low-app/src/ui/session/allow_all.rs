@@ -2,9 +2,9 @@
 //! the first time the mode is chosen in a project, once the host has said what the dialog
 //! says ([`low_view::app::permissions`]).
 //!
-//! "Allow everything in api-server?", what the mode does, then three lines: the sandbox
-//! (or, when it is off, a warning strip with "Turn on the sandbox"), what is still asked,
-//! and what is still blocked; how long it lasts; Cancel (the default, also Esc) and "Allow
+//! "Allow everything in api-server?", what the mode does, then three lines: the session's
+//! own sandbox (or, when its commands do not run inside one, a warning strip with "Turn on
+//! the sandbox"), what is still asked, and what is still blocked; how long it lasts; Cancel (the default, also Esc) and "Allow
 //! everything". A click on the scrim does not close it. While the confirmation is written
 //! the main button waits. The frame draws it with its other dialogs (`ui/frame.rs`).
 
@@ -13,9 +13,10 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, Fit, Type, look};
 use crate::ui::widgets::{Button, Dialog, DialogAction, DialogOutcome};
 use egui::{Color32, Context, Sense, Ui, pos2, vec2};
-use low_types::AllowAllInfo;
+use low_types::{AllowAllInfo, NetMode, SandboxState, SessionSandbox};
 use low_view::app::permissions::PermissionsAction;
 use low_view::app::{AppModel, SettingsSection, UiAction};
+use low_view::sandbox::AllowAllLine;
 
 /// The dialog's id.
 const SALT: &str = "low-allow-all";
@@ -25,14 +26,27 @@ pub fn title(project: &str) -> String {
     format!("Allow everything in {project}?")
 }
 
-/// The three lines under the text, as (icon, words): the sandbox, what still asks, what is
-/// still blocked. With the sandbox off the first is `None`: the warning strip says it.
-pub fn lines(info: &AllowAllInfo) -> [(Icon, String); 3] {
-    let sandbox = if info.network {
-        "Sandbox on: commands can write only inside this project. Leaving the sandbox still asks."
-    } else {
-        "Sandbox on: commands can write only inside this project and cannot use the network. Leaving the sandbox still asks."
-    };
+/// The dialog's sandbox line for the session it is chosen in: its own sandbox (`sb`, as the
+/// host says), never the one Settings has now; while the host has not said, what
+/// `info` says of Settings.
+pub fn sandbox_line(info: &AllowAllInfo, sb: Option<&SessionSandbox>) -> AllowAllLine {
+    match sb {
+        Some(sb) => low_view::sandbox::allow_all_line(sb),
+        None => low_view::sandbox::allow_all_line(&SessionSandbox {
+            state: if info.sandbox {
+                SandboxState::Verified
+            } else {
+                SandboxState::Off
+            },
+            net: NetMode::from_bool(info.network),
+            ..Default::default()
+        }),
+    }
+}
+
+/// The two lines under the sandbox's, as (icon, words): what still asks, what is still
+/// blocked.
+pub fn lines(info: &AllowAllInfo) -> [(Icon, String); 2] {
     let asks = match info.ask_rules.len() {
         0 => "Still asked: erasing a disk or your home folder.".to_string(),
         1 => "Still asked: erasing a disk or your home folder; your \"ask first\" rule.".into(),
@@ -45,11 +59,7 @@ pub fn lines(info: &AllowAllInfo) -> [(Icon, String); 3] {
     } else {
         "Still blocked: keys and credentials; your deny rules.".to_string()
     };
-    [
-        (Icon::Shield, sandbox.to_string()),
-        (Icon::Alert, asks),
-        (Icon::Error, blocked),
-    ]
+    [(Icon::Alert, asks), (Icon::Error, blocked)]
 }
 
 /// What the dialog says the mode does.
@@ -57,8 +67,6 @@ pub const TEXT: &str = "LOW will edit files and run commands in this session wit
 /// How long it lasts.
 pub const LASTS: &str =
     "It lasts until you change the mode or this session closes. It is never a default.";
-/// The warning strip with the sandbox off.
-pub const SANDBOX_OFF: &str = "Sandbox off: commands can change anything you can";
 
 /// Draw the dialog while the model asks for it; what the user chose goes to `out`.
 pub fn show(ctx: &Context, model: &AppModel, out: &mut Vec<UiAction>) {
@@ -82,6 +90,7 @@ pub fn show(ctx: &Context, model: &AppModel, out: &mut Vec<UiAction>) {
     }
     let mut sandbox_settings = false;
     let error = model.permissions.error.clone();
+    let sandbox = sandbox_line(info, model.sandbox_of(&ask.session));
     let outcome = Dialog::new(SALT, title(project))
         .text(TEXT)
         .cancel_default()
@@ -89,11 +98,10 @@ pub fn show(ctx: &Context, model: &AppModel, out: &mut Vec<UiAction>) {
         .action(DialogAction::cancel("Cancel"))
         .action(main)
         .show(ctx, |ui| {
-            let [sandbox, asks, blocked] = lines(info);
-            if info.sandbox {
-                line(ui, sandbox.0, &sandbox.1, None);
-            } else {
-                sandbox_settings = strip(ui);
+            let [asks, blocked] = lines(info);
+            match &sandbox {
+                AllowAllLine::Shield(words) => line(ui, Icon::Shield, words, None),
+                AllowAllLine::Warning(words) => sandbox_settings = strip(ui, words),
             }
             line(ui, asks.0, &asks.1, None);
             line(ui, blocked.0, &blocked.1, None);
@@ -153,9 +161,10 @@ fn line(ui: &mut Ui, icon: Icon, text: &str, color: Option<Color32>) {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
 }
 
-/// The sandbox-off strip: `warning_soft`, the alert, the words and a soft small "Turn on the
-/// sandbox". Returns whether that was clicked.
-fn strip(ui: &mut Ui) -> bool {
+/// The strip when commands do not run inside the sandbox (off, none here, or refused):
+/// `warning_soft`, the alert, the words and a soft small "Turn on the sandbox" (Settings ›
+/// Permissions). Returns whether that was clicked.
+fn strip(ui: &mut Ui, words: &str) -> bool {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
@@ -168,7 +177,7 @@ fn strip(ui: &mut Ui) -> bool {
             t.space.sp6 as i8,
         ))
         .show(ui, |ui| {
-            line(ui, Icon::Alert, SANDBOX_OFF, Some(c.warning));
+            line(ui, Icon::Alert, words, Some(c.warning));
             clicked = ui.add(Button::new("Turn on the sandbox").small()).clicked();
         });
     clicked
@@ -187,15 +196,51 @@ mod tests {
             ask_rules: vec!["bash(git push*)".into(), "bash(rm *)".into()],
             deny_rules: Vec::new(),
         };
-        let [s, a, b] = lines(&info);
-        assert!(s.1.contains("cannot use the network"));
+        let [a, b] = lines(&info);
         assert!(a.1.ends_with("your 2 \"ask first\" rules."));
         assert_eq!(b.1, "Still blocked: keys and credentials.");
-        info.network = true;
         info.deny_rules = vec!["read(~/.aws/*)".into()];
-        let [s, _, b] = lines(&info);
-        assert!(!s.1.contains("network"));
+        let [_, b] = lines(&info);
         assert!(b.1.ends_with("your deny rules."));
         assert_eq!(title("api-server"), "Allow everything in api-server?");
+    }
+
+    /// The session's own sandbox, not Settings': one opened with it off says so although
+    /// Settings has it on now; the allowlist is not "no network"; a failed check refuses.
+    #[test]
+    fn the_sandbox_line_is_the_session_s_own() {
+        let info = AllowAllInfo {
+            sandbox: true,
+            ..Default::default()
+        };
+        let shield = |l: AllowAllLine| match l {
+            AllowAllLine::Shield(w) => w,
+            AllowAllLine::Warning(w) => panic!("a warning: {w}"),
+        };
+        let fallback = shield(sandbox_line(&info, None));
+        assert!(fallback.contains("cannot use the network"), "{fallback}");
+        assert_eq!(
+            sandbox_line(&info, Some(&SessionSandbox::default())),
+            AllowAllLine::Warning("Sandbox off: commands can change anything you can")
+        );
+        let allow = SessionSandbox {
+            state: SandboxState::Verified,
+            net: NetMode::Allowlist,
+            ..Default::default()
+        };
+        let words = shield(sandbox_line(&info, Some(&allow)));
+        assert!(!words.contains("cannot use the network"), "{words}");
+        assert!(
+            words.ends_with("runs as administrator or runs what LOW cannot read."),
+            "{words}"
+        );
+        let failed = SessionSandbox {
+            state: SandboxState::Failed,
+            ..Default::default()
+        };
+        assert!(matches!(
+            sandbox_line(&info, Some(&failed)),
+            AllowAllLine::Warning(w) if w.contains("refused")
+        ));
     }
 }

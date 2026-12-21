@@ -37,8 +37,9 @@ struct PermissionsPage: View {
     }
 }
 
-/// "Default mode": three radio cards with the mode picker's descriptions, and the line on
-/// auto mode under them.
+/// "Default mode": a radio card per mode with the mode picker's descriptions (Allow
+/// everything applies only in folders where it was confirmed), and the line on auto mode
+/// under them.
 private struct DefaultModeGroup: View {
     let model: SettingsModel
 
@@ -51,7 +52,7 @@ private struct DefaultModeGroup: View {
                 SettingsGroupTitle(row.label)
                 RadioCardGroup(
                     row.label, selection: selection,
-                    options: row.choices.map {
+                    options: model.defaultModeChoices(row).map {
                         RadioCardGroup.Option($0.value, $0.label, detail: $0.detail ?? "")
                     }, layout: .row)
                 if let note = row.detail {

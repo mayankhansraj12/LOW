@@ -97,7 +97,7 @@ struct ModelsSnapshotTests {
         let host = NSHostingView(
             rootView: view.frame(width: width).background(Look().color(.background)).look(Look()))
         let size = host.fittingSize
-        let window = NSWindow(
+        let window = TestWindow(
             contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.contentView = host

@@ -366,7 +366,12 @@ pub fn detail(state: &AppState, id: &str, now_ms: u64) -> Option<ProcDetail> {
     let node = state.process(id)?;
     let w = words(node, now_ms);
     let cell = cell_of(state, node);
-    let mut facts = vec![(words::FACT_STATUS.to_string(), w.state)];
+    // It runs outside the sandbox, in a session whose commands start inside it.
+    let mark = crate::sandbox::outside_mark(state.sandbox.as_ref(), !node.sandboxed);
+    let mut facts = vec![(
+        words::FACT_STATUS.to_string(),
+        crate::sandbox::with_mark(w.state, mark),
+    )];
     if node.running() || node.lines > 0 {
         facts.push((words::PROC_FACT_OUTPUT.to_string(), output_fact(node)));
     }

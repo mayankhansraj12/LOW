@@ -33,6 +33,7 @@ Set-Location sub; cargo test	-	no	no	bash(cargo test*)
 cd sub; npm test	-	no	no	bash(npm test*)
 $env:RUST_LOG = 'debug'; cargo test	-	no	no	bash(cargo test*)
 $env:PATH = "C:\tools;$env:PATH"; cargo test	-	no	no	bash(cargo test*)
+$env:GIT_EXTERNAL_DIFF = 'x'; git diff	-	no	no	*
 .\gradlew.bat build	-	no	no	bash(.\gradlew.bat build*)
 & "C:\Program Files\nodejs\npm.cmd" test	-	no	no	bash(npm test*)
 python -c "print(1)"	-	no	no	bash(python *)

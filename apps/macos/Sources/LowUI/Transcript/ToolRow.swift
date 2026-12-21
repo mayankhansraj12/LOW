@@ -209,7 +209,9 @@ extension ToolLine {
         guard row.verb == "bash", row.state != .running,
             let p = model.process(atCell: cell.index)
         else { return row.details }
-        return ProcessWords.tag(p.id, moved: ProcessWords.moved(cell.fullText ?? cell.text))
+        return SessionSandboxWords.withMark(
+            ProcessWords.tag(p.id, moved: ProcessWords.moved(cell.fullText ?? cell.text)),
+            model.outsideMark(cell, state: row.state))
     }
 
     /// The line of a tool cell's row.
@@ -437,7 +439,8 @@ struct AgentCellView: View {
     let node: AgentView
     @Environment(\.look) private var look
 
-    /// The glyph of a sub-agent's line (4.4's table): a still spinner while it runs.
+    /// The glyph of a sub-agent's line (4.4's table): the spinner while it runs, turning
+    /// unless motion is reduced.
     static func glyph(_ node: AgentView) -> AgentGlyph {
         node.status == .running ? .spinner : AgentWords.glyph(node.status)
     }

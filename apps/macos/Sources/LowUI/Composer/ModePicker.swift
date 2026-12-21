@@ -64,7 +64,7 @@ struct ModePicker: View {
     }
 }
 
-/// A mode's state dot, 6 across: filled in `accent` or `warning`, or a `warning` ring.
+/// A mode's state dot, 6 across: filled in `accent` or `warning`, or a ring in `text`.
 struct ModeDotView: View {
     let dot: ModeDot
     @Environment(\.look) private var look
@@ -76,8 +76,8 @@ struct ModeDotView: View {
             switch dot {
             case .accent: Circle().fill(look.color(.accent))
             case .warning: Circle().fill(look.color(.warning))
-            case .hollowWarning:
-                Circle().strokeBorder(look.color(.warning), lineWidth: Tokens.Stroke.focus * 0.75)
+            case .hollowText:
+                Circle().strokeBorder(look.color(.text), lineWidth: Tokens.Stroke.focus * 0.75)
             }
         }
         .frame(width: ModeDotView.side, height: ModeDotView.side)

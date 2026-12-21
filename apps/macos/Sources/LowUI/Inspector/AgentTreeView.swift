@@ -14,7 +14,8 @@ import SwiftUI
 // the section stops all when two or more run.
 
 extension AgentGlyph {
-    /// The 12 pt glyph (4.3's table): a still picture, never a turning spinner.
+    /// The 12 pt glyph (4.3's table) where motion is reduced. Where it is not, what runs
+    /// (`turns`) is the turning spinner instead.
     var glyph: Glyph {
         switch self {
         case .queued: .clock
@@ -26,6 +27,10 @@ extension AgentGlyph {
         case .spinner: .spinner
         }
     }
+
+    /// Whether it is a sub-agent or a step at work, whose glyph turns unless motion is
+    /// reduced.
+    var turns: Bool { self == .running || self == .spinner }
 
     /// Its colour: `accent` only for what is live, `warning` with the diamond, the quiet
     /// roles for what ended.
@@ -47,10 +52,16 @@ struct AgentGlyphView: View {
 
     var body: some View {
         ZStack {
-            LowGlyph(glyph.glyph)
-                .foregroundStyle(look.color(glyph.role))
-                .id(glyph)
-                .transition(.opacity)
+            Group {
+                if glyph.turns && TurningSpinner.turns(look) {
+                    TurningSpinner()
+                } else {
+                    LowGlyph(glyph.glyph)
+                }
+            }
+            .foregroundStyle(look.color(glyph.role))
+            .id(glyph)
+            .transition(.opacity)
         }
         .frame(width: look.scaled(16), height: look.fixed.statusGlyph)
         .animation(look.animation(.fast), value: glyph)

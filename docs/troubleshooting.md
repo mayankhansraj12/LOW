@@ -442,16 +442,19 @@ default.
 
 ## The OS sandbox
 
-With `[sandbox] enabled = true`, the commands the agent runs go through the operating
-system's sandbox ([sandbox.md](sandbox.md)). `low doctor` checks it every time it runs:
-`sandbox: seatbelt · verified (14 probes) · network off`, or the probes that failed and
-what to do.
+The sandbox is off until you turn it on (`[sandbox] enabled = true`); then the commands
+the agent runs go through the operating system's sandbox ([sandbox.md](sandbox.md)). Each
+session says beside its mode whether its own commands run inside it ("sandbox on",
+"sandbox off", …): a session keeps the sandbox it was opened with, so after you change
+Settings, open a new session. `low doctor` says first whether commands run inside it now,
+then checks it: `sandbox: on · commands run inside seatbelt · network off` and `check:
+seatbelt · verified (14 probes) · network off`, or the probes that failed and what to do.
 
 | Message | What to do |
 |---|---|
 | "The sandbox check failed (…); commands are not run. Turn the sandbox off in Settings › Permissions or see `low doctor`." | LOW never runs commands unsandboxed when the check fails. Run `low doctor` to see the failing probe, then fix it, or turn the sandbox off. |
 | "the sandbox did not start (…); commands are not run until its check passes again (`low doctor`)" | The wrapper failed at run time. Run `low doctor`, or Settings › Permissions › Sandbox › Check again. |
-| "[sandbox] This command was kept from writing outside the project or from using the network." | The command needed a folder or the network the sandbox keeps it from. Add the folder to `[permissions] add_dirs`, set `[sandbox] network = true`, or approve the model's request to run it outside the sandbox (asked every time). |
+| "[sandbox] This command was kept from writing outside the project or from using the network. If the task needs that, run it again with outside_sandbox: true; the user may be asked first." | The command needed a folder or the network the sandbox keeps it from. Add the folder to `[permissions] add_dirs`, set `[sandbox] network = true`, or approve the model's request to run it outside the sandbox ("this pattern" allows the same pattern to leave it for the session; Allow everything does not ask unless `always_ask_to_leave` is set). Its row then says "outside the sandbox". |
 | "[sandbox] This tool tried to start its own sandbox, which cannot run inside LOW's; look for a flag that turns it off (swift build --disable-sandbox)." | Use the tool's flag that turns its own sandbox off |
 | "Install bubblewrap (apt install bubblewrap). Until then commands run unsandboxed; auto mode needs --dangerously-auto." | Linux without bubblewrap: install it |
 | "Ubuntu limits user namespaces: sudo apt install apparmor-profiles, then …" | Ubuntu 24.04 and later: load bubblewrap's AppArmor profile as the message says ([sandbox.md](sandbox.md#linux-bubblewrap-then-landlock)) |
@@ -463,9 +466,10 @@ what to do.
 LOW's proxy connects to an allowed domain directly, not through a proxy of your own
 (`HTTPS_PROXY`), so where the network needs that proxy, the allowlist cannot reach out.
 
-Tools that keep caches in your home folder (`swift build`, cargo updating `~/.cargo`)
-cannot write them from inside the sandbox on macOS; [sandbox.md](sandbox.md#macos-seatbelt)
-has workarounds.
+Tools that keep caches in your home folder (cargo updating `~/.cargo`, npm writing
+`~/.npm`) cannot write them from inside the sandbox on macOS. LOW points compilers' module
+caches and Go's build cache to the project's own cache folder
+([sandbox.md](sandbox.md#tool-caches)); `swift build` needs `--disable-sandbox`.
 
 **On Windows** LOW has no OS sandbox for commands yet: the status says it is not
 available ("LOW has no OS sandbox on Windows yet"), commands run with your own rights in a

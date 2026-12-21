@@ -24,7 +24,7 @@
                         │▌  Keep the instructions cached for             1 hour ▾  │
                         │   Keep the co┌─ Keep the instructions cached for ─┐es ▾  │
                         │   Remind the │ ( ) 5 minutes                      │] on  │
-                        │              │ (•) 1 hour        default          │      │
+                        │   Most steps │ (•) 1 hour        default          │ 200  │
                         │              │                                    │      │
                         │              │ ↑↓ move · Enter choose · Esc cancel│      │
                         │              └────────────────────────────────────┘      │

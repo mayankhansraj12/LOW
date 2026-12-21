@@ -57,6 +57,8 @@ pub fn slide(ctx: &Context, pane: Pane, docked: bool, width: f32) -> (f32, f32) 
     let full = ctx
         .data(|d| d.get_temp::<f32>(id.with("width")))
         .unwrap_or(width);
+    // The launch assembles in the middle of the chat area these widths leave.
+    crate::ui::intro::note_pane(ctx, pane, if docked { full } else { 0.0 });
     let target = if docked { 1.0 } else { 0.0 };
     // It stops within half a point of its place, as positions do: the last third of a
     // point is not worth the frames past the settle time.

@@ -124,24 +124,22 @@ impl From<RpcError> for Reply {
 
 /// Bytes of a background command's log that end at `before` (its end without it), at most
 /// `limit` of them (at most [`PROCESS_OUTPUT_MAX`]): from the first line that begins in
-/// that range, unless that leaves nothing. A log not written yet reads as empty.
+/// that range, unless that leaves nothing. A log not written yet reads as empty. Only a
+/// plain file inside `session` (the session's folder) is read ([`open_log`]).
 pub(crate) fn read_output(
     path: &Path,
+    session: &Path,
     before: Option<u64>,
     limit: u32,
 ) -> std::io::Result<ProcessOutput> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut file = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ProcessOutput {
-                text: String::new(),
-                start: 0,
-                end: 0,
-                total: 0,
-            });
-        }
-        Err(e) => return Err(e),
+    let Some(mut file) = open_log(path, session)? else {
+        return Ok(ProcessOutput {
+            text: String::new(),
+            start: 0,
+            end: 0,
+            total: 0,
+        });
     };
     let total = file.metadata()?.len();
     let end = before.map_or(total, |b| b.min(total));
@@ -164,6 +162,50 @@ pub(crate) fn read_output(
         end: start + bytes.len() as u64,
         total,
     })
+}
+
+/// The log at `path`, opened only when it is a plain file inside `session` reached through
+/// no symbolic link, neither at its path nor a folder on its way: commands can write the
+/// session's folder (on Linux, or with the sandbox off), and LOW reads it outside the
+/// sandbox. `None`: there is nothing at the path yet.
+fn open_log(path: &Path, session: &Path) -> std::io::Result<Option<std::fs::File>> {
+    use std::path::Component;
+    let refused = || std::io::Error::other("it is not a log in the session's folder");
+    let below = path.strip_prefix(session).map_err(|_| refused())?;
+    if below.as_os_str().is_empty()
+        || !below
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(refused());
+    }
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    // Checked once it is open, so what was opened is what was checked: its folder is the
+    // session's folder with the same names below it (no folder on the way is a link), and
+    // what is at its path is a plain file, the one opened.
+    let opened = file.metadata()?;
+    let dir = path.parent().ok_or_else(refused)?;
+    let real_dir = low_types::fs::canonicalize(dir)?;
+    let real_session = low_types::fs::canonicalize(session)?;
+    if real_dir.strip_prefix(&real_session).ok() != dir.strip_prefix(session).ok() {
+        return Err(refused());
+    }
+    let there = std::fs::symlink_metadata(path)?;
+    if !there.is_file() || !opened.is_file() {
+        return Err(refused());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (there.dev(), there.ino()) != (opened.dev(), opened.ino()) {
+            return Err(refused());
+        }
+    }
+    Ok(Some(file))
 }
 
 pub(crate) fn unknown_session(id: &SessionId) -> Reply {
@@ -968,9 +1010,18 @@ impl Ctx {
                 total: 0,
             });
         };
+        // The session's folder: `<sessions>/<project>/<id>`, where its logs are.
+        let log = PathBuf::from(log);
+        let sessions = self.host.paths().sessions_dir();
+        let session = log
+            .strip_prefix(&sessions)
+            .ok()
+            .and_then(|rest| rest.components().next())
+            .map(|project| sessions.join(project).join(&q.id.0))
+            .unwrap_or(sessions);
         let (before, limit) = (q.before, q.limit);
         let read = tokio::task::spawn_blocking(move || {
-            read_output(Path::new(&log), before, limit.unwrap_or(PROCESS_OUTPUT_MAX))
+            read_output(&log, &session, before, limit.unwrap_or(PROCESS_OUTPUT_MAX))
         })
         .await;
         match read {
@@ -1372,30 +1423,77 @@ mod tests {
         std::fs::write(&log, text).unwrap();
         let total = text.len() as u64;
 
-        let all = read_output(&log, None, PROCESS_OUTPUT_MAX).unwrap();
+        let all = read_output(&log, &dir, None, PROCESS_OUTPUT_MAX).unwrap();
         assert_eq!((all.text.as_str(), all.start, all.end), (text, 0, total));
         assert_eq!(all.total, total);
 
         // 9 bytes from the end cut into "three é": the page starts at "four".
-        let tail = read_output(&log, None, 9).unwrap();
+        let tail = read_output(&log, &dir, None, 9).unwrap();
         assert_eq!(tail.text, "four\n");
         assert_eq!((tail.start, tail.end), (total - 5, total));
 
         // The page before it, by `before`.
-        let page = read_output(&log, Some(tail.start), 12).unwrap();
+        let page = read_output(&log, &dir, Some(tail.start), 12).unwrap();
         assert_eq!(page.text, "three é\n");
         assert_eq!(page.end, tail.start);
         // A limit past the cap is the cap; `before` past the end is the end.
-        let capped = read_output(&log, Some(total + 100), u32::MAX).unwrap();
+        let capped = read_output(&log, &dir, Some(total + 100), u32::MAX).unwrap();
         assert_eq!(capped.end, total);
 
         // A cut with no line end in it keeps what it read.
         std::fs::write(&log, "x".repeat(100)).unwrap();
-        let one = read_output(&log, None, 10).unwrap();
+        let one = read_output(&log, &dir, None, 10).unwrap();
         assert_eq!((one.text.len(), one.start, one.end), (10, 90, 100));
 
-        let none = read_output(&dir.join("b2.txt"), None, 10).unwrap();
+        let none = read_output(&dir.join("b2.txt"), &dir, None, 10).unwrap();
         assert_eq!((none.text.as_str(), none.total), ("", 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A log is read only as a plain file inside the session's folder: never through a
+    /// link at its path or a folder on its way that is a link, and never outside.
+    #[cfg(unix)]
+    #[test]
+    fn process_output_never_reads_through_a_link() {
+        let dir = std::env::temp_dir().join(format!(
+            "low-proc-out-link-{}-{}",
+            std::process::id(),
+            fastrand::u32(..)
+        ));
+        let session = dir.join("sessions/p/s1");
+        std::fs::create_dir_all(session.join("spill")).unwrap();
+        let secret = dir.join("secret.txt");
+        std::fs::write(&secret, "SECRET\n").unwrap();
+        let log = session.join("spill/b1.txt");
+        std::fs::write(&log, "mine\n").unwrap();
+        assert_eq!(
+            read_output(&log, &session, None, 100).unwrap().text,
+            "mine\n"
+        );
+
+        let refused = |r: std::io::Result<ProcessOutput>| {
+            let e = r.unwrap_err();
+            assert_eq!(e.to_string(), "it is not a log in the session's folder");
+        };
+        // A link at the log's path.
+        std::fs::remove_file(&log).unwrap();
+        std::os::unix::fs::symlink(&secret, &log).unwrap();
+        refused(read_output(&log, &session, None, 100));
+        // The spill folder swapped for a link to a folder outside.
+        std::fs::remove_dir_all(session.join("spill")).unwrap();
+        let away = dir.join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        std::fs::write(away.join("b1.txt"), "SECRET\n").unwrap();
+        std::os::unix::fs::symlink(&away, session.join("spill")).unwrap();
+        refused(read_output(&log, &session, None, 100));
+        // A path outside the session's folder, or climbing out of it.
+        refused(read_output(&secret, &session, None, 100));
+        refused(read_output(
+            &session.join("../../../secret.txt"),
+            &session,
+            None,
+            100,
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

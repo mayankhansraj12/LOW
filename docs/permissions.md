@@ -9,7 +9,9 @@ and [trust.md](trust.md).
 
 You choose a session's mode with `--mode` on the command line, `/mode` and Shift+Tab in the
 terminal, or the mode picker in the apps. `[permissions] default_mode` sets the mode new
-sessions start in (`ask` unless you change it).
+sessions start in (`ask` unless you change it). It may be `allow-all`, in your `config.toml`
+only (a project's settings file that sets it is refused); that applies only in a folder
+where Allow everything was confirmed ([below](#allow-everything)).
 
 ## The order
 
@@ -19,8 +21,15 @@ sessions start in (`ask` unless you change it).
    credential store (SSH keys)"; the OS sandbox, when it is on, also keeps commands from
    reading them, except under Landlock ([sandbox.md](sandbox.md)).
 2. **Your `deny` rules** refuse the call.
-3. **Leaving the sandbox** (`bash` with `outside_sandbox`, when the OS sandbox is on) asks,
-   every time.
+3. **Leaving the sandbox** (`bash` with `outside_sandbox`, when the OS sandbox is on) asks
+   in every mode but Allow everything, whatever your `allow` rules say; its pattern can be
+   allowed for the session ([below](#what-an-approval-grants)). In Allow everything it
+   asks only for a command flagged with a risk that is asked every time (administrator, a
+   credential store or saved passwords, a download piped into a shell, a script or program
+   LOW cannot see, the registry, Windows settings, tasks and services, a command LOW
+   cannot parse): the sandbox is what keeps those out, so leaving it asks once. With
+   `[sandbox] always_ask_to_leave = true` it asks every time, in every mode, Allow
+   everything included.
 4. **Your `ask` rules** ask, every time, whatever was allowed before.
 5. **Your `allow` rules**, and what you allowed in this session, let the call through.
 6. Otherwise the **mode** decides.
@@ -79,8 +88,20 @@ they also match with the program's name in lower case (`GIT push`). Only the pro
 changes: `git PUSH` is not `git push`. A part whose program is itself computed
 (`$(echo git) push`, `$g push`), git's own options before its command (`git -C app push`)
 and shell functions or aliases are not seen through; a deny list is a tripwire, and the OS
-sandbox is what contains a command. `allow` rules match only the command as written, so
-`bash(cargo build*)` does not allow `nice cargo build`.
+sandbox is what contains a command.
+
+`allow` rules match the command as written, and the same command without its transparent
+wrappers: `timeout` and its duration, `nice`, `time`, `nohup`, `stdbuf`, `command` (not
+`command -v`) and `env NAME=value`. These run the same program with the same arguments and
+rights, so `bash(cargo test*)` allows `timeout 120 cargo test` and `nice cargo test -p x`.
+Each wrapper's options are read by its own table, as GNU and BSD spell them, so a value is
+never taken for the program (`time -o make sh -c '…'` runs `sh`, not `make`). A wrapper
+option the table does not know, or one that changes what runs or writes (`time -o FILE`,
+`env -i`, `-u`, `-C`, `-P`, `-S`), makes the wrapper not transparent. Nothing else widens
+an allow rule: quoting (`'cargo' build`), a full path (`/usr/bin/cargo build`), `sudo`,
+`doas`, `xargs`, `exec`, `env`'s own options and a variable that changes which program runs
+(`env PATH=… cargo build`, `RUSTC_WRAPPER=… cargo build`) keep `bash(cargo build*)` from
+allowing the command.
 
 ### Credential stores
 
@@ -89,7 +110,9 @@ Under the home folder, on every OS: `.ssh`, `.aws`, `.azure`, `.gnupg`, `.config
 `_netrc`, `.git-credentials`, and the browsers' profiles, which hold saved passwords and
 cookies: Chrome, Edge, Brave, Vivaldi, Chromium and Firefox, under `Library/Application
 Support/` on macOS and `.config/` (Firefox: `.mozilla/firefox`) on Linux. `.npmrc` is not
-on the list: npm reads its settings there.
+on the list: npm reads its settings there. The OS sandbox, when it is on, also keeps
+commands from reading LOW's own `credentials.toml` and sign-in state and other tools' token
+files ([sandbox.md](sandbox.md)).
 
 On Windows, also:
 
@@ -144,15 +167,43 @@ request also offers:
   `.low/settings.toml`, and allowed for this session at once.
 
 When no rule fits the request (a URL LOW cannot read a host from, a command whose first
-word is not plain text), "this pattern" is not offered.
+word is not plain text), "this pattern" is not offered. A command behind a transparent
+wrapper offers the wrapped command's pattern: `timeout 120 cargo test` offers
+`bash(cargo test*)`.
+
+Some requests offer **once, and this pattern for the session at most**: never every call
+of the tool, never the project. The line under the card's header starts "For this session
+at most":
+
+- a flagged command that can be undone (`chmod -R`, `rm -rf *`, a path outside the
+  project): this pattern is the exact command line, `bash-exact(chmod -R u+w build)`, with
+  the call's `cwd` when it names one. The same line runs again without asking; any other
+  line asks;
+- a read outside the project: its folder, such as `read(/srv/data/**)`, or the file itself
+  when the folder is the disk's root or holds your home folder;
+- an `.env` file: the file itself, such as `read(/work/app/.env)`. On Windows neither read
+  is offered for the session yet: it is asked once each time;
+- leaving the sandbox: one `bash-outside(…)` rule per part of the command, such as
+  `bash-outside(npm install*)`, and the exact line when the command is also flagged. Commands
+  that match then leave the sandbox without asking for the rest of the session. These
+  rules are kept apart from the others: `bash(npm install*)` never lets a command leave the
+  sandbox, and `bash-outside(…)` in a config file does nothing.
+
+"For this project" on such a request (from an older client) allows it for the session, with
+a notice; nothing is saved.
 
 Some requests are **asked every time** and offer only "once". The line under the card's
 header says why:
 
-- a flagged command: "Asked every time: runs as administrator";
-- a read outside the project, unless an `allow` rule covers it, or of an `.env` file,
-  unless an `allow` rule names it;
-- leaving the sandbox: "Asked every time: runs outside the sandbox";
+- a flagged command LOW cannot see into or that runs with more rights: "Asked every time:
+  runs as administrator". The same goes for piping a download into a shell, a program named
+  by a substitution or a variable, an encoded script, `Invoke-Expression`, starting a
+  program out of LOW's sight, a credential store or a program that reads saved passwords,
+  the registry, Windows settings, tasks and services, and a command LOW cannot parse or that
+  nests substitutions too deep;
+- what cannot be undone ([below](#flagged-commands));
+- leaving the sandbox in Plan mode, for what is asked every time anyway, or with
+  `[sandbox] always_ask_to_leave = true`: "Asked every time: runs outside the sandbox";
 - your own `ask` rule: "Your rule `bash(git push*)` asks every time".
 
 Nothing you allow for the session lets these through without asking. An older client that
@@ -168,14 +219,18 @@ checked against the rules as they are now, so a rule you granted since the sub-a
 started answers it without asking. When several sub-agents run at once, "for this
 session" (or "every call of the tool, this session", or "for this project") also answers
 the other sub-agents' matching requests that already wait: they leave the queue at once.
-A request asked every time is still asked for each sub-agent ([agents.md](agents.md#approvals)).
+Sub-agents that ask the same thing (the same tool with the same command or target) while one
+of them waits share one request: you are asked once, and your answer, "once" or "deny"
+included, goes to each of them. A sub-agent that asks the same after you answered "once" is
+asked again ([agents.md](agents.md#approvals)).
 
 An `edit` rule covers new files as well: `edit(src/a/**)` lets `write` create
 `src/a/new.rs`. A `write` rule covers only `write`.
 
 An `.env` file (`.env`, or a name that starts with `.env.`) is read without asking only
 with a rule whose pattern names it, such as `read(.env)` or `read(**/.env*)`. A bare `read`
-rule, or `read(**)`, is not enough. Allow everything reads it without asking.
+rule, or `read(**)`, is not enough. "This pattern" on its request allows that file for the
+session. Allow everything reads it without asking.
 
 ## How a command is read
 
@@ -199,14 +254,55 @@ PowerShell are [below](#cmd-and-powershell).
 - **Neutral parts** need no rule: `cd`, `pushd` and `popd` inside the project, `export
   NAME=…`, `set -…`, `true` and `:`. `cd sub && npm test` asks only about `npm test`, and
   `bash(npm test*)` then allows it. A `cd` out of the project is not neutral, nor is setting
-  a variable that changes which program runs (`PATH`, `LD_*`, `DYLD_*`, `BASH_ENV`, `IFS`
-  and a few more): `PATH=./bin npm test` asks even with `bash(npm test*)` allowed.
+  a variable that changes which program runs or what it loads: `PATH`, `LD_*`, `DYLD_*`,
+  `BASH_ENV`, `ENV`, `IFS`, `SHELL`, `ZDOTDIR`, `HOME`, `XDG_CONFIG_HOME`, every `GIT_*`
+  (`GIT_EXTERNAL_DIFF`, `GIT_CONFIG_*`), `RUSTC`, `RUSTC_WRAPPER`,
+  `RUSTC_WORKSPACE_WRAPPER`, `RUSTDOC`, `CARGO_BUILD_RUSTC*`, `CARGO_TARGET_*_RUNNER` and
+  `_LINKER`, `CARGO_HOME`, `RUSTUP_*`, `NODE_OPTIONS`, `NODE_PATH`, `PYTHONSTARTUP`,
+  `PYTHONPATH`, `PYTHONHOME`, `PERL5OPT`, `PERL5LIB`, `RUBYOPT`, `RUBYLIB`, `GEM_*`,
+  `npm_config_*`, `JAVA_TOOL_OPTIONS`, `GOFLAGS`, `GOTOOLCHAIN`, the pagers and editors
+  (`EDITOR`, `VISUAL`, `PAGER`, `MANPAGER`, `LESS`, `LESSOPEN`), `RIPGREP_CONFIG_PATH`,
+  `DEVELOPER_DIR` and a few more. `PATH=./bin npm test` asks even with `bash(npm test*)`
+  allowed, and `GIT_PAGER=… git log` is not read-only. `CARGO_TARGET_DIR`, `RUST_LOG`,
+  `NODE_ENV`, `CI`, `LANG`, `LC_*`, `TZ` and the like only tune what runs.
 - **Read-only parts** (`ls`, `cat`, `grep`, `git status`, `git log` and the like, without
   a redirection that writes a file) need no rule either, so `ls && cargo test 2>&1 | tail`
-  needs only `bash(cargo test*)`.
+  needs only `bash(cargo test*)`. Also read-only: `ps`, `lsof`, `sw_vers`, `od`,
+  `hexdump`, `strings`, `readlink`, the checksums (`shasum`, `md5`, `sha256sum`, …),
+  `printenv`, a bare `env`, `mdls`; `sort` without `-o`, `-T` or `--compress-program`,
+  `uniq` with one file, `tree` without `-o` or `-R`, `file` without `-C`, `less` and
+  `more` without `-o`, `-O`, `-k` or a `+command`, `rg` without `--pre`; `sed` without
+  `-i` or `-f` whose script only prints (no `w`, `r`, `e`, `a`, `i` or `c` command, no
+  `s///w` or `s///e`); `awk` with only `-F` and `-v` whose program has no `system`,
+  `getline`, `ARGV` or `ARGC`, no `|` but `||`, and no `>` inside an action (a `>` in a
+  pattern compares: `awk '$3 > 5 {print $1}'` is read-only, `awk '{ if ($2 > 3) print }'`
+  asks); `xxd` without `-r` (in any spelling) or an output file; `sysctl` without `-w` or
+  `name=value`; `defaults read`; `plutil -p`; `ffprobe` with display options only
+  (`-show_format`, `-show_streams`, `-v`, `-of`, `-select_streams`, `-show_entries`, …)
+  on plain file paths (no `-f`, no protocol or URL, no `:` or `=` in an input);
+  `diskutil list` and `info`, `fdisk -l` and `parted -l`; a well-known tool's version
+  (`node --version`, `python3 -V`, `go version`, `ffmpeg -version`); and git's listing
+  forms: `git -C dir`, `--no-pager` and `-P` before a read-only command, `stash list`,
+  `branch` listing (no name to make, no `-d`, `-m`, `-c`, `-u`), `tag` listing, `config
+  --get` and `--list`, `remote` and `remote -v`, `reflog` (not `expire` or `delete`),
+  `worktree list`, `rev-list`, `cat-file`, `ls-tree`, `for-each-ref` and the like.
+  `git diff --output=…`, `git grep -O` and `--open-files-in-pager` are not read-only in
+  any spelling (bundled, `--outp=…`, `--open`), nor is `git -c …`.
+
+  A recogniser is read-only only where it is sure, for GNU and BSD (macOS) tools alike:
+  an option it does not know, an abbreviated long option, or a script GNU and BSD would
+  read differently (a `sed` bracket expression holding the delimiter, a label with a
+  blank) is not read-only. A program named by a path is read-only only from a system
+  folder (`/bin`, `/usr/bin`, `/sbin`, `/usr/sbin`, `/usr/local/bin`, `/opt/homebrew/bin`):
+  `./node --version` and `/tmp/x/cat` ask. Behind `xargs`, which adds arguments from its
+  input, only programs none of whose options writes stay read-only (`grep`, `cat`, `head`,
+  `wc`, `ls` and the like; not `find`, `sed` or `sort`). A string in an `awk` program
+  that names a path is checked as a path.
 - **Prefixes.** `RUST_LOG=debug cargo test` is matched as `cargo test`. `sudo`, `doas`,
   `pkexec`, `env`, `nice`, `nohup`, `time`, `timeout`, `xargs`, `stdbuf`, `exec`,
-  `command` and `builtin` are looked through, so what they run is read too.
+  `command` and `builtin` are looked through, so what they run is read too. Behind the
+  transparent ones (`timeout`, `nice`, `time`, `nohup`, `stdbuf`, `command`,
+  `env NAME=value`) the pattern offered is the wrapped command's ([above](#rules)).
 - **Comments** (`# …` at the start of a word) are skipped.
 
 ### cmd and PowerShell
@@ -217,7 +313,8 @@ the next character and quotes hold `&` and `|`. `if … ( … ) else ( … )` an
 and `start` are looked through; `cmd /c "…"` and `powershell -Command "…"` are read as
 scripts. A program named by a variable (`%X%`, `!X!`) is flagged "cannot tell which
 program runs". `cd`, `cd /d`, `pushd` and `popd` are followed; `set NAME=…` is neutral
-unless it sets `PATH`, `PATHEXT` or `COMSPEC`.
+unless it sets `PATHEXT`, `COMSPEC` or a variable that changes which program runs (the
+list above: `PATH`, `GIT_*`, …).
 
 Read-only in cmd: `dir`, `type`, `where`, `findstr`, `find`, `more`, `tree`, `fc`, `ver`,
 `whoami`, `hostname`, `echo`, a bare `set` and `cd`, and git's read-only commands.
@@ -231,7 +328,8 @@ them (`-Rec`, `-Fo`). `& $x` or `. $x` is "cannot tell which program runs". A sc
 given to `powershell -Command`, `pwsh -c`, `cmd /c`, `Invoke-Expression 'literal'`,
 `Invoke-Command { }`, `Start-Process … -ArgumentList` or `-EncodedCommand` (decoded) is
 read as commands; an encoded script that does not decode is flagged "runs an encoded
-script". `$env:PATH = …` (and `PATHEXT`, `COMSPEC`, `PSModulePath`) needs a rule.
+script". `$env:PATH = …` (and `PATHEXT`, `COMSPEC`, `PSModulePath`, and the variables listed
+above, such as `$env:GIT_EXTERNAL_DIFF`) needs a rule.
 
 Read-only in PowerShell: `Get-ChildItem`, `Get-Content`, `Get-Item`, `Get-ItemProperty`,
 `Get-Location`, `Select-String`, `Test-Path`, `Resolve-Path`, `Split-Path`, `Join-Path`,
@@ -294,9 +392,13 @@ Plan refuses it:
 
 - `rm` of `/`, the home folder or a folder above it, or of everything (`*`) in one of
   them (`rm -rf ~`, `rm -rf /*`, `cd / && rm -rf *`), and `find` deleting from one of
-  them (`find ~ -delete`, `-exec`);
-- `mkfs` (and `mkfs.*`), `dd` to a device (`of=/dev/disk4`), `diskutil`, `fdisk`,
-  `parted`;
+  them: `-delete`, or `-exec`, `-execdir`, `-ok` or `-okdir` running anything but a
+  program that only reads (`find ~ -name '*.log' -exec rm {} +` is caught,
+  `find . -exec grep -l TODO {} +` in the home folder is not);
+- `mkfs` (and `mkfs.*`), `dd` to a device (`of=/dev/disk4`), `diskutil` with any verb but
+  `list`, `info`, `activity` and `listFilesystems` (so `eraseDisk`, `partitionDisk`,
+  `zeroDisk`, `apfs deleteContainer` and any verb LOW does not know), `fdisk` and `parted`
+  except `fdisk -l` and `parted -l`;
 - `shutdown`, `reboot`, `halt`, `poweroff`.
 
 On Windows:
@@ -328,13 +430,14 @@ tools and reads outside the project without asking. What still stops or asks:
 
 | Guard | In Allow everything |
 |---|---|
-| Credential stores | Refused to LOW's own tools, as always. A shell command that names one is flagged, so it runs; the OS sandbox, when on, still keeps it out (not under Landlock). |
+| Credential stores | Refused to LOW's own tools, as always. A shell command that names one is flagged, so it runs; the OS sandbox, when on, still keeps it out (not under Landlock), and the same command leaving the sandbox asks once. |
 | Your `deny` rules | Refused |
 | Your `ask` rules | Still ask |
 | Edits outside the project | Refused |
-| The OS sandbox, when on | Commands still run inside it; leaving it still asks |
+| The OS sandbox, when on | Commands still run inside it; one that leaves it (`outside_sandbox`) runs without asking, unless it is flagged with a risk asked every time (administrator, a credential store or saved passwords, a download piped into a shell, a script or program LOW cannot see, the registry, settings, tasks, a command LOW cannot parse), which asks once, or `[sandbox] always_ask_to_leave = true`, which asks every time |
 | What cannot be undone (above) | Still asks |
 | Pre-tool hooks | Still run, and can block |
+| A new domain under `[sandbox] network = "allowlist"` | Still asks ([sandbox.md](sandbox.md)) |
 | Questions and plan approvals | Still shown: they are not permissions |
 
 **Choosing it.** It is the last item of the mode picker, in the palette and in
@@ -346,8 +449,18 @@ that changes it.
 
 **How long.** The session, in this run of LOW. The mode is never written to the session's
 log, so a resumed session starts in the default mode; a session that hibernates and wakes
-keeps it. It can never be the default: `permissions.default_mode = "allow-all"` is a
-config error. Sub-agents run in it too.
+keeps it. Sub-agents run in it too, and a sub-agent's request that waits when you switch to
+it is answered at once.
+
+**As the default mode.** `[permissions] default_mode = "allow-all"` in `config.toml` (or
+`low settings set permissions.default_mode allow-all`) makes new and resumed chats start in
+it, but only in a folder where Allow everything was confirmed. A project's
+`.low/settings.toml` or `.low/settings.local.toml` cannot set it: the file is refused with a
+message naming it ([trust.md](trust.md)), and the terminal's Settings, with a project's
+file in scope, marks the Allow everything card "not available here". The confirmation is
+still per folder. Elsewhere a chat starts in Ask, and says so once: "Allow everything is your default
+mode, but it was not confirmed in this folder: this chat starts in Ask." A headless run
+starts in it only with `--dangerously-allow-all`.
 
 **Headless.** `low -p` cannot show the dialog: `low -p --mode allow-all` needs
 `--dangerously-allow-all`, which also implies `--dangerously-auto`. What still asks is

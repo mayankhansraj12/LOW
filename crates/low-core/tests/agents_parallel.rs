@@ -467,14 +467,14 @@ async fn tasks_apart_run_as_two_batches_in_order() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_seventeenth_task_in_one_answer_is_not_started() {
-    let dir = tmp("seventeen");
-    let list: Vec<_> = (1..=17)
+async fn a_twenty_fifth_task_in_one_answer_is_not_started() {
+    let dir = tmp("twenty-five");
+    let list: Vec<_> = (1..=25)
         .map(|i| task(&format!("t{i}"), "Item", &format!("Find item {i:02}.")))
         .collect();
     let parent = Arc::new(MockProvider::new([answer(&list), MockReply::text("Done.")]));
     let items = Arc::new(MockProvider::new([]));
-    for i in 1..=16 {
+    for i in 1..=24 {
         items.push_for(
             format!("Find item {i:02}"),
             MockReply::text(format!("Item {i}.")),
@@ -485,24 +485,123 @@ async fn a_seventeenth_task_in_one_answer_is_not_started() {
     let (_snap, mut rx) = handle.attach().await.unwrap();
     let events = drive(&handle, &mut rx, "Find them all", |_, _| Vec::new()).await;
 
-    assert_eq!(items.request_count(), 16);
-    let (h, result, is_error) = result_of(&parent, 1, "t17");
-    assert_eq!(h, "#1.17");
+    assert_eq!(items.request_count(), 24);
+    let (h, result, is_error) = result_of(&parent, 1, "t25");
+    assert_eq!(h, "#1.25");
     assert_eq!(
         result,
-        "This sub-agent was not started: one step starts at most 16."
+        "This sub-agent was not started: one step starts at most 24."
     );
     assert!(is_error);
-    assert_eq!(result_of(&parent, 1, "t16").1, "Item 16.");
+    assert_eq!(result_of(&parent, 1, "t24").1, "Item 24.");
     assert_eq!(
         notices(&events, "sub-agents start from one step"),
-        ["Only 16 sub-agents start from one step; 1 was not started."]
+        ["Only 24 sub-agents start from one step; 1 was not started."]
     );
-    let node = last_node(&events, "t17");
+    let node = last_node(&events, "t25");
     assert_eq!(node.status, AgentStatus::Stopped);
-    assert_eq!(node.limit, Some(AgentLimit::TooMany(16)));
+    assert_eq!(node.limit, Some(AgentLimit::TooMany(24)));
     assert_eq!(node.started_ms, None);
     handle.send(Op::Shutdown);
+}
+
+/// One step with 24 `task` calls, each answering after `ms`, on `[agents] parallel`
+/// `parallel`; the first one is refused for rate once when `refuse_first`. The parent's
+/// mock, the router (which counts how many ask at once) and the turn's events.
+async fn twenty_four(
+    name: &str,
+    parallel: u32,
+    ms: u64,
+    refuse_first: bool,
+) -> (Arc<MockProvider>, Arc<support::ByTask>, Vec<Event>) {
+    let dir = tmp(name);
+    let ids: Vec<String> = (1..=24).map(|i| format!("t{i:02}")).collect();
+    let parent = Arc::new(MockProvider::new([
+        answer(
+            &ids.iter()
+                .map(|id| task(id, id, &format!("Job {id}: report.")))
+                .collect::<Vec<_>>(),
+        ),
+        MockReply::text("Done."),
+    ]));
+    let routes: Vec<(String, Arc<dyn Provider>)> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let reply = Step::After(
+                Duration::from_millis(ms),
+                MockReply::text(format!("Report {id}.")),
+            );
+            let p: Arc<dyn Provider> = if i == 0 && refuse_first {
+                Scripted::new([
+                    Step::Fail(ProviderError::Http {
+                        status: 429,
+                        body: "rate_limit_error: slow down".into(),
+                        retry_after: Some(1),
+                    }),
+                    reply,
+                ])
+            } else {
+                Scripted::new([reply])
+            };
+            (format!("Job {id}"), p)
+        })
+        .collect();
+    let model = by_task(
+        parent.clone(),
+        routes
+            .iter()
+            .map(|(n, p)| (n.as_str(), p.clone()))
+            .collect(),
+    );
+    let mut cfg = config(model.clone(), &dir, true);
+    cfg.config.agents.parallel = parallel;
+    let handle = spawn(cfg);
+    let (_snap, mut rx) = handle.attach().await.unwrap();
+    let events = drive(&handle, &mut rx, "Twenty-four jobs", |_, _| Vec::new()).await;
+    handle.send(Op::Shutdown);
+    for id in &ids {
+        assert_eq!(
+            result_of(&parent, 1, id).1,
+            format!("Report {id}."),
+            "every one reported"
+        );
+    }
+    (parent, model, events)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn twenty_four_sub_agents_run_at_the_same_moment_on_a_limit_of_twenty_four() {
+    let (_parent, model, events) = twenty_four("all-24", 24, 1500, false).await;
+    assert_eq!(model.seen.most(), 24, "all twenty-four at once");
+    // Every one was running before the first one ended.
+    let first_end = position(&events, |e| matches!(e, Event::ToolFinished { .. }));
+    let running = events[..first_end]
+        .iter()
+        .filter_map(|e| match e {
+            Event::Agent(n) if n.status == AgentStatus::Running => Some(n.call.clone()),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(running.len(), 24);
+    assert!(notices(&events, "sub-agents start from one step").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lower_limit_runs_only_that_many_of_twenty_four_at_once() {
+    let (_parent, model, _events) = twenty_four("five-of-24", 5, 150, false).await;
+    assert_eq!(model.seen.most(), 5, "never more than the limit");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rate_limit_halves_a_limit_of_twenty_four() {
+    let (_parent, _model, events) = twenty_four("rate-24", 24, 300, true).await;
+    assert_eq!(
+        notices(&events, "limiting requests"),
+        [
+            "The provider is limiting requests. Sub-agents now run 12 at a time and wait before they retry."
+        ]
+    );
 }
 
 /// Two sub-agents that each run a command that needs an answer.
@@ -614,13 +713,15 @@ async fn allowing_for_the_session_answers_the_other_sub_agents_request_too() {
         answer(&[task("t3", "Third", "Job three: and again.")]),
         MockReply::text("All made."),
     ]));
-    let make = |t: &str| Scripted::new([Step::Reply(bash("touch made.txt")), text(t)]);
+    // Two commands of one pattern: the same request would be asked once anyway.
+    let make =
+        |f: &str, t: &str| Scripted::new([Step::Reply(bash(&format!("touch -c {f}"))), text(t)]);
     let model = by_task(
         parent.clone(),
         vec![
-            ("Job one", make("Made it.")),
-            ("Job two", make("Made it again.")),
-            ("Job three", make("Made it a third time.")),
+            ("Job one", make("made.txt", "Made it.")),
+            ("Job two", make("again.txt", "Made it again.")),
+            ("Job three", make("third.txt", "Made it a third time.")),
         ],
     );
     let handle = spawn(config(model, &dir, false));
@@ -704,43 +805,119 @@ async fn a_mode_change_during_a_batch_settles_what_it_allows() {
     handle.send(Op::Shutdown);
 }
 
+/// Both sub-agents wait on a request: their nodes say so.
+fn both_waiting(seen: &[Event]) -> bool {
+    ["t1", "t2"].iter().all(|c| {
+        nodes_of(seen, c)
+            .pop()
+            .is_some_and(|n| n.status == AgentStatus::Waiting && !n.pending.is_empty())
+    })
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_risk_is_asked_for_each_sub_agent() {
-    let dir = tmp("risk");
+async fn the_same_request_from_two_sub_agents_is_asked_once() {
+    let dir = tmp("same");
     let (parent, _model, handle) = two_asking(&dir, "cat /etc/hosts", "cat /etc/hosts");
     let (_snap, mut rx) = handle.attach().await.unwrap();
-    let mut answered: Vec<low_types::RequestId> = Vec::new();
-    let mut early = None;
+    let mut answered = false;
     let events = drive(&handle, &mut rx, "Read it twice", |_, seen| {
         let asked = requests(seen);
-        if asked.len() < 2 {
+        if answered || asked.is_empty() || !both_waiting(seen) {
             return Vec::new();
         }
-        let (first, second) = (asked[0].id, asked[1].id);
-        if answered.is_empty() {
-            answered.push(first);
-            return vec![Op::Approval {
-                request: first,
-                decision: Decision::AllowSession,
-            }];
-        }
-        // The second is still asked once the first was answered for the session.
-        let first_done = decided(seen, first).is_some();
-        if decided(seen, second).is_some() && !answered.contains(&second) {
-            early = Some(second);
-        }
-        if first_done && !answered.contains(&second) {
-            answered.push(second);
-            return vec![Op::Approval {
-                request: second,
-                decision: Decision::AllowOnce,
-            }];
-        }
-        Vec::new()
+        answered = true;
+        // Once: it lets both through, and grants nothing.
+        vec![Op::Approval {
+            request: asked[0].id,
+            decision: Decision::AllowOnce,
+        }]
     })
     .await;
-    assert_eq!(early, None, "a risk is never answered by a grant");
-    assert_eq!(requests(&events).len(), 2);
+    let asked = requests(&events);
+    assert_eq!(asked.len(), 1, "asked once for both: {asked:#?}");
+    assert_eq!(decided(&events, asked[0].id), Some(true));
+    let told = events
+        .iter()
+        .filter(|e| matches!(e, Event::ApprovalDecided { .. }))
+        .count();
+    assert_eq!(told, 1, "decided once");
+    assert_eq!(result_of(&parent, 1, "t1").1, "Made one.");
+    assert_eq!(result_of(&parent, 1, "t2").1, "Made two.");
+    assert!(last_node(&events, "t1").pending.is_empty());
+    assert!(last_node(&events, "t2").pending.is_empty());
+    assert!(handle.attach().await.unwrap().0.pending.is_empty());
+    handle.send(Op::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_denial_of_the_same_request_reaches_both_sub_agents() {
+    let dir = tmp("same-deny");
+    let (parent, _model, handle) = two_asking(&dir, "touch same.txt", "touch same.txt");
+    let (_snap, mut rx) = handle.attach().await.unwrap();
+    let mut answered = false;
+    let events = drive(&handle, &mut rx, "Make it twice", |_, seen| {
+        let asked = requests(seen);
+        if answered || asked.is_empty() || !both_waiting(seen) {
+            return Vec::new();
+        }
+        answered = true;
+        vec![Op::Approval {
+            request: asked[0].id,
+            decision: Decision::Deny { feedback: None },
+        }]
+    })
+    .await;
+    assert_eq!(requests(&events).len(), 1);
+    assert_eq!(result_of(&parent, 1, "t1").1, "Made one.");
+    assert_eq!(result_of(&parent, 1, "t2").1, "Made two.");
+    assert!(!dir.join("same.txt").exists(), "denied for both");
+    handle.send(Op::Shutdown);
+}
+
+/// "Once" lets the request through once: the same request from a sub-agent that asks
+/// after the answer is asked again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_request_after_an_answer_once_is_asked_again() {
+    let dir = tmp("same-later");
+    let parent = Arc::new(MockProvider::new([
+        answer(&[
+            task("t1", "Make one", "Job one: make it."),
+            task("t2", "Make two", "Job two: make it."),
+        ]),
+        MockReply::text("Both done."),
+    ]));
+    let second = Scripted::new([
+        Step::After(Duration::from_millis(400), bash("cat /etc/hosts")),
+        text("Made two."),
+    ]);
+    let model = by_task(
+        parent.clone(),
+        vec![
+            (
+                "Job one",
+                Scripted::new([Step::Reply(bash("cat /etc/hosts")), text("Made one.")]),
+            ),
+            ("Job two", second),
+        ],
+    );
+    let handle = spawn(config(model, &dir, false));
+    let (_snap, mut rx) = handle.attach().await.unwrap();
+    let mut answered: Vec<low_types::RequestId> = Vec::new();
+    let events = drive(&handle, &mut rx, "Read it twice", |_, seen| {
+        let mut ops = Vec::new();
+        for r in requests(seen) {
+            if !answered.contains(&r.id) {
+                answered.push(r.id);
+                ops.push(Op::Approval {
+                    request: r.id,
+                    decision: Decision::AllowOnce,
+                });
+            }
+        }
+        ops
+    })
+    .await;
+    assert_eq!(requests(&events).len(), 2, "asked again after once");
     assert_eq!(result_of(&parent, 1, "t1").1, "Made one.");
     assert_eq!(result_of(&parent, 1, "t2").1, "Made two.");
     handle.send(Op::Shutdown);

@@ -17,6 +17,33 @@ fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8000).any(|&b| b == 0)
 }
 
+/// The kind of image `head` (a file's first bytes) starts, by its signature: the image
+/// types every route that reads images takes.
+pub fn image_kind(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("PNG")
+    } else if head.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("JPEG")
+    } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        Some("GIF")
+    } else if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        Some("WebP")
+    } else {
+        None
+    }
+}
+
+/// The first bytes of `path`, enough for [`image_kind`].
+fn head_of(path: &Path) -> Vec<u8> {
+    use std::io::Read as _;
+    let mut head = vec![0u8; 16];
+    let n = std::fs::File::open(path)
+        .and_then(|mut f| f.read(&mut head))
+        .unwrap_or(0);
+    head.truncate(n);
+    head
+}
+
 fn truncate_line(line: &str) -> String {
     if line.chars().count() <= MAX_LINE_CHARS {
         return line.to_string();
@@ -47,12 +74,15 @@ impl Tool for Read {
     fn spec(&self, profile: Profile) -> ToolSpec {
         let description = match profile {
             Profile::Lean => {
-                "Read a text file with line numbers. For big files pass offset and limit (1-based lines)."
+                "Read a text file with line numbers. For big files pass offset and limit (1-based lines). \
+                 An image file is shown as the image."
             }
             Profile::Full => {
                 "Read a text file, returned with line numbers. Large files are returned in windows: \
                  pass `offset` (1-based first line) and `limit` (number of lines) to page through them. \
-                 Read only the part you need; re-reading an unchanged range returns a short note instead of the text."
+                 Read only the part you need; re-reading an unchanged range returns a short note instead of the text. \
+                 An image file (PNG, JPEG, GIF, WebP) is returned as the image, so you can look at it, \
+                 where the model reads images."
             }
         };
         ToolSpec {
@@ -108,6 +138,15 @@ impl Tool for Read {
                 ));
             }
             return Ok(ToolOutput::ok(text).with_detail(format!("{total} entries")));
+        }
+        // An image: the engine sends it as the image where the model reads images.
+        if let Some(kind) = image_kind(&head_of(&path)) {
+            cx.mark_read(&path);
+            return Ok(ToolOutput {
+                image: Some(path.clone()),
+                ..ToolOutput::ok(format!("{shown} is a {kind} image ({} bytes).", md.len()))
+                    .with_detail("image")
+            });
         }
         if md.len() > MAX_READ_BYTES {
             return Err(ToolError::Invalid(format!(
@@ -434,6 +473,31 @@ mod tests {
             .await
             .unwrap();
         assert!(tail.text.contains("   300\tline 300"));
+    }
+
+    #[tokio::test]
+    async fn read_hands_an_image_file_to_the_engine_and_says_what_it_is() {
+        assert_eq!(image_kind(b"\x89PNG\r\n\x1a\n\0\0"), Some("PNG"));
+        assert_eq!(image_kind(&[0xff, 0xd8, 0xff, 0xe0]), Some("JPEG"));
+        assert_eq!(image_kind(b"GIF89a.."), Some("GIF"));
+        assert_eq!(image_kind(b"RIFF\0\0\0\0WEBPVP8 "), Some("WebP"));
+        assert_eq!(image_kind(b"RIFF\0\0\0\0WAVEfmt "), None);
+        assert_eq!(image_kind(b"plain text"), None);
+
+        let d = tempdir("image");
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&[0u8; 56]);
+        std::fs::write(d.join("shot.png"), &png).unwrap();
+        let c = cx(&d);
+        let out = Read.run(json!({"path": "shot.png"}), &c).await.unwrap();
+        assert_eq!(out.text, "shot.png is a PNG image (64 bytes).");
+        assert_eq!(out.image, Some(d.join("shot.png")));
+        assert_eq!(out.detail.as_deref(), Some("image"));
+        // Any other binary file is still only named.
+        std::fs::write(d.join("blob.bin"), [0u8, 1, 2, 3]).unwrap();
+        let out = Read.run(json!({"path": "blob.bin"}), &c).await.unwrap();
+        assert!(out.text.contains("is a binary file (4 bytes); not shown."));
+        assert_eq!(out.image, None);
     }
 
     #[tokio::test]

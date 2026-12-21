@@ -66,8 +66,8 @@ These go before the command, or with no command at all:
 | `--show-thinking` | | off | `-p` | Prints the model's reasoning to stderr in `text` format. |
 | `--no-tools` | | off | `-p` | Plain chat: one request, no tools, no session. |
 | `--system` | `TEXT` | | `low`, `-p` | Extra system prompt text. |
-| `--max-tokens` | `N` | `8192` | `low`, `-p` | The most output tokens per model request. |
-| `--max-steps` | `N` | `50` | `low`, `-p` | The most model requests in one turn. |
+| `--max-tokens` | `N` | `32000` for a Claude model on Anthropic's API, else `8192` | `low`, `-p` | The most output tokens per model request. Anthropic's API is given at most the model's own limit; the ChatGPT plan's route sends none. |
+| `--max-steps` | `N` | `[agent] max_steps` (200) | `low`, `-p` | The most model requests for one message. At the limit the model is asked once more, without running tools, what is done and what is not. |
 | `-h`, `--help` | | | all | Prints help. |
 | `-V`, `--version` | | | all | Prints `low` and its version. |
 
@@ -468,8 +468,12 @@ apps:
 - the shell commands run in, with its version and path (`shell: Git Bash 2.47.1 ·
   C:\Program Files\Git\bin\bash.exe`), and a line when the shell `[shell] windows`
   chose was not found;
-- the OS sandbox, checked again every time, with each failing probe and what to do, and
-  how the attached-file readers are held (`readers: …`);
+- how the attached-file readers are held (`readers: …`);
+- the OS sandbox: first whether commands run inside it now (`sandbox: on · commands run
+  inside seatbelt · network off`, `sandbox: off · commands run unsandboxed …`, `sandbox:
+  unavailable · …`, or that commands are refused because the check failed), then what
+  its check found (`check: …`), which runs every time, as if it were on when it is off,
+  with each failing probe and what to do ([sandbox.md](sandbox.md));
 - the usage history: its folder, size and requests, and problems in your `[[prices]]`;
 - the last requests that read less from the provider's cache than expected, for no
   reason LOW knows of;

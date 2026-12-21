@@ -39,6 +39,7 @@ pub struct EngineConfig {
     pub kind: ProviderKind,
     /// Context window the server/model provides.
     pub window: u32,
+    /// Output tokens per request; 0 for the route's ([`crate::wiring::default_output`]).
     pub max_output: u32,
     pub thinking: Option<ThinkingProfile>,
     pub sampling: SamplingProfiles,
@@ -60,6 +61,7 @@ pub struct EngineConfig {
     pub paths: Paths,
     /// No human present: anything that would ask is denied with an explanation.
     pub headless: bool,
+    /// Model requests one message may make; 0 reads `[agent] max_steps` at each message.
     pub max_steps: u32,
     pub read_tps: Option<f32>,
     pub strict_history: bool,
@@ -398,6 +400,15 @@ pub fn reasoning_control(cfg: &EngineConfig) -> Option<ReasoningControl> {
     }
 }
 
+/// The output tokens `cfg`'s requests ask for: `--max-tokens`, else the route's
+/// ([`crate::wiring::default_output`], read again after a change of model).
+fn max_output(cfg: &EngineConfig) -> u32 {
+    match cfg.max_output {
+        0 => crate::wiring::default_output(cfg.kind, &cfg.model),
+        n => n,
+    }
+}
+
 /// The context policy for `cfg`'s model, reading at `read_tps` when that is known (else
 /// the configured speed, else a guess by kind).
 fn policy_for(cfg: &EngineConfig, read_tps: Option<f32>) -> ContextPolicy {
@@ -408,7 +419,7 @@ fn policy_for(cfg: &EngineConfig, read_tps: Option<f32>) -> ContextPolicy {
     ContextPolicy::new(
         local,
         cfg.window,
-        cfg.max_output,
+        max_output(cfg),
         read_tps,
         &cfg.config.context,
         cfg.strict_history,
@@ -599,6 +610,9 @@ struct Engine {
     _lock: Option<crate::session::lock::SessionLock>,
     /// Another process has this session open, so nothing here is saved.
     lock_notice: Option<String>,
+    /// Why the chat is not in its default mode, Allow everything: told to the first
+    /// window that attaches.
+    mode_notice: Option<String>,
     logged_changes: usize,
     /// (user item, number of file changes before it) for rewind.
     checkpoints: Vec<(low_types::ItemId, usize)>,
@@ -915,6 +929,54 @@ pub const NARRATE_NUDGE: &str = "The user hasn't heard from you in a while: say 
 const NARRATE_AFTER: u32 = 5;
 const NARRATE_MAX: u32 = 2;
 
+/// What an image in a tool result is counted as, before the provider says (`read` of an
+/// image, `recall` of an attached one).
+const IMAGE_TOKENS: u32 = 1_500;
+
+/// What the engine says when a message has used its model steps (`[agent] max_steps`): one
+/// more request, whose answer ends the turn and whose tool calls do not run.
+pub const STEP_LIMIT_NUDGE: &str = "You have reached the step limit for this message. Do not call tools. Say what is done, what is not, and what you would do next.";
+
+/// The result of a call made in the answer to [`STEP_LIMIT_NUDGE`].
+const STEP_LIMIT_NOT_RUN: &str = "Not run: the step limit for this message was reached.";
+
+/// The notice when a turn ends at its step limit.
+pub fn step_limit_notice(max_steps: u32) -> String {
+    format!(
+        "stopped after {max_steps} steps, the limit for one message; the last answer says what is done and what is not"
+    )
+}
+
+/// What the engine says, once a turn, when the model ends its turn with items of its todo
+/// list still open; the open items are listed before it ([`open_todos_reminder`]).
+pub const TODO_NUDGE: &str = "If the work is not finished, continue it now. If these items no longer apply, update the list with `todo`, then give your answer.";
+
+/// The reminder for the items of `todos` that are not done (pending or in progress), or
+/// `None` when every item is done or there is no list.
+fn open_todos_reminder(todos: &[low_types::Todo]) -> Option<String> {
+    let open: Vec<&low_types::Todo> = todos
+        .iter()
+        .filter(|t| t.status != low_types::TodoStatus::Done)
+        .collect();
+    if open.is_empty() {
+        return None;
+    }
+    let items: Vec<String> = open
+        .iter()
+        .map(|t| {
+            let mark = match t.status {
+                low_types::TodoStatus::InProgress => "[~]",
+                _ => "[ ]",
+            };
+            format!("{mark} {}", t.text)
+        })
+        .collect();
+    Some(format!(
+        "You ended your turn, but your todo list still has open items:\n{}\n{TODO_NUDGE}",
+        items.join("\n")
+    ))
+}
+
 /// The system prompt of a session (`child`: a sub-agent's).
 fn system_prompt(
     cfg: &EngineConfig,
@@ -1052,6 +1114,17 @@ impl Engine {
             &cfg.sandbox_roots,
         );
         perms.sandboxed = matches!(sandbox, crate::sandbox::Session::Wrapped(_));
+        perms.always_ask_to_leave = cfg.config.sandbox.always_ask_to_leave;
+        let default_mode = cfg
+            .profile
+            .info
+            .default_mode
+            .unwrap_or(cfg.config.permissions.default_mode);
+        let mode_notice = (extras.child.is_none()
+            && default_mode == PermissionMode::AllowAll
+            && cfg.mode != PermissionMode::AllowAll
+            && !cfg.allow_all_acked.get())
+        .then(|| crate::permissions::ALLOW_ALL_DEFAULT_UNCONFIRMED.to_string());
         let proxy = sandbox.proxy();
         // A sub-agent's commands are checkpointed with its parent's session.
         let checkpoint = match extras.child.as_ref().and_then(|c| c.checkpoint.clone()) {
@@ -1217,6 +1290,7 @@ impl Engine {
             draft,
             _lock: lock,
             lock_notice,
+            mode_notice,
             logged_changes: 0,
             checkpoints: Vec::new(),
             title_logged: false,
@@ -1817,6 +1891,13 @@ impl Engine {
                 text: text.clone(),
             });
         }
+        // The first window is told why the default Allow everything did not apply.
+        if let Some(text) = self.mode_notice.take() {
+            let _ = etx.send(Event::Notice {
+                level: Level::Info,
+                text,
+            });
+        }
         if tx.send((self.snapshot(), erx)).is_ok() {
             // Background commands tell their changes from their own tasks.
             self.procs.subscribe(etx.clone());
@@ -2116,6 +2197,7 @@ impl Engine {
                 perms.grant_session(rule.clone());
             }
             perms.sandboxed = self.perms.sandboxed;
+            perms.always_ask_to_leave = self.perms.always_ask_to_leave;
             perms.dialect = self.perms.dialect;
             self.perms = perms;
             let c = &mut self.cfg.config.permissions;
@@ -3124,6 +3206,11 @@ impl Engine {
         let seed = self.cache_seed.as_deref().unwrap_or(&self.info.id.0);
         req.cache_key = Some(low_providers::cache_key(seed));
         self.cut = None;
+        // Images in tool results (`read`, `recall`) were read on a model that takes them;
+        // one that does not (after a change of model) gets a line in their place.
+        if !self.inputs().vision {
+            strip_result_images(&mut req, &self.cfg.model_ref.model);
+        }
         // The request as the transcript has it, for a second expansion when the route
         // refuses a file part and then says it takes less.
         let unexpanded = req.clone();
@@ -3736,7 +3823,7 @@ impl Engine {
         let effort = self.request_effort();
         let req = self.ctx.build_request(
             &self.cfg.model,
-            self.cfg.max_output,
+            max_output(&self.cfg),
             self.sampling(),
             effort,
         );
@@ -4475,6 +4562,88 @@ impl Engine {
         self.sync_inputs();
     }
 
+    /// `read` of an image file at `path`: its facts, and the image as the route takes it
+    /// (within its edge and bytes, as an attached image is sent) when the model reads
+    /// images. The file goes through the attachment store, which reads its size and makes
+    /// the smaller copy once. Without the image, the text says why.
+    async fn read_image(
+        &mut self,
+        path: &std::path::Path,
+    ) -> (tools::ToolOutput, Option<ResultPart>) {
+        let shown = tools::display(path, &self.cfg.cwd);
+        let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let limits = self.inputs();
+        let model = self.cfg.model_ref.model.clone();
+        if !limits.vision {
+            let text = format!(
+                "{shown} is an image ({bytes} bytes). {model} does not read images, so it cannot be shown; \
+                 describe it from its facts or use a tool that reads them."
+            );
+            return (
+                tools::ToolOutput::ok(text).with_detail("image, not shown"),
+                None,
+            );
+        }
+        let store = self.files.clone();
+        let cancel = CancellationToken::new();
+        let opts = crate::attach::StageOpts {
+            source: Some("read".into()),
+            ..Default::default()
+        };
+        let staged = self.pump(store.stage(path, opts, &|_| {}), &cancel).await;
+        let fail = |text: String| {
+            (
+                tools::ToolOutput {
+                    text,
+                    is_error: true,
+                    detail: Some("image, not shown".into()),
+                    ..Default::default()
+                },
+                None,
+            )
+        };
+        let staged = match staged {
+            Ok(f) if f.kind == low_types::FileKind::Image => f,
+            Ok(_) => return fail(format!("{shown} could not be read as an image.")),
+            Err(why) => return fail(format!("{shown} cannot be shown: {why}")),
+        };
+        let file = low_types::FileBlock {
+            blob: staged.blob,
+            name: staged.name,
+            media_type: staged.media_type,
+            kind: staged.kind,
+            bytes: staged.bytes,
+            facts: staged.facts,
+            n: 0,
+            form: Default::default(),
+            part: None,
+            edge: None,
+        };
+        let got = self
+            .pump(crate::attach::image_for(&file, &limits, &store), &cancel)
+            .await;
+        let Some((media_type, data)) = got else {
+            return fail(format!("{shown} could not be read as an image."));
+        };
+        let size = match (file.facts.width, file.facts.height) {
+            (Some(w), Some(h)) => {
+                let (sw, sh) =
+                    low_attach::fit(w, h, limits.image_edge.max(1), &limits.image_tokens);
+                if (sw, sh) == (w, h) {
+                    format!(", {w}\u{d7}{h}")
+                } else {
+                    format!(", {w}\u{d7}{h}, shown at {sw}\u{d7}{sh}")
+                }
+            }
+            _ => String::new(),
+        };
+        use base64::Engine as _;
+        let data = base64::engine::general_purpose::STANDARD.encode(&data);
+        let out = tools::ToolOutput::ok(format!("{shown}: image ({bytes} bytes{size})."))
+            .with_detail("image");
+        (out, Some(ResultPart::Image { media_type, data }))
+    }
+
     /// `recall` of a file handle (plan-attachments 5.6): `#6.f1` reads the file's text
     /// (an image on a vision route comes back as the image, the second value), `#6.f1:p3-5`
     /// pages, slides or sheets, `#6.f1:120-140` lines. It reads the store, so it works after
@@ -4764,19 +4933,21 @@ impl Engine {
         let mut calls_made = 0u32;
         // Tool steps in a row with nothing said, and the nudges given this turn.
         let (mut quiet, mut nudged) = (0u32, 0u32);
+        // Whether the turn's open todo items were named to the model once already.
+        let mut todos_reminded = false;
         let mut overflow_retried = false;
         let reason;
         let mut step = 0;
+        // At the step limit one more request asks for the turn's report
+        // ([`STEP_LIMIT_NUDGE`]); this says it was asked for.
+        let max_steps = self.max_steps();
+        let mut closing = false;
         loop {
-            if step >= self.cfg.max_steps {
-                self.notice(
-                    Level::Warn,
-                    format!("stopped after {} steps", self.cfg.max_steps),
-                );
-                reason = StopReason::Other {
-                    detail: "max_steps".into(),
-                };
-                break;
+            if step >= max_steps && !closing {
+                // After an answer (a pause, a reminder): the request rides on its own.
+                closing = true;
+                let item = self.ctx.push_reminder(STEP_LIMIT_NUDGE);
+                self.emit(Event::ItemCommitted(item));
             }
             step += 1;
             let stepped = match not_ready.take() {
@@ -4864,6 +5035,8 @@ impl Engine {
                 Vec::new()
             };
             let said = !notes.is_empty() || !streamed.message.text().trim().is_empty();
+            // An answer that ends in a question waits for the user.
+            let asks = streamed.message.text().trim_end().ends_with('?');
             let message = if empty {
                 Message::assistant_text("(no response)")
             } else {
@@ -4887,6 +5060,26 @@ impl Engine {
                 reason = streamed.stop;
                 break;
             }
+            if closing {
+                // The report the step limit asked for ends the turn; calls in it do not run,
+                // but each gets its result, so the next message's request is whole.
+                if has_tools {
+                    let results = calls
+                        .iter()
+                        .map(|c| {
+                            calls_made += 1;
+                            with_handle(error_result(&c.id, STEP_LIMIT_NOT_RUN), turn, calls_made)
+                        })
+                        .collect();
+                    let item = self.ctx.push_tool_results(results);
+                    self.emit(Event::ItemCommitted(item));
+                }
+                self.notice(Level::Warn, step_limit_notice(max_steps));
+                reason = StopReason::Other {
+                    detail: "max_steps".into(),
+                };
+                break;
+            }
             if streamed.stop == StopReason::PauseTurn && !has_tools {
                 // The provider paused its own tool loop (a long web search): the same
                 // conversation goes again, with no message of the user's, and it resumes
@@ -4899,6 +5092,20 @@ impl Engine {
                         Level::Warn,
                         "the reply hit the output limit and was cut off",
                     );
+                }
+                // Open todo items: the model is reminded of them once, and goes on.
+                if streamed.stop == StopReason::EndTurn
+                    && !todos_reminded
+                    && step < max_steps
+                    && !asks
+                    && !cancel.is_cancelled()
+                    && self.reminds_todos()
+                    && let Some(text) = open_todos_reminder(&self.todos)
+                {
+                    todos_reminded = true;
+                    let item = self.ctx.push_reminder(text);
+                    self.emit(Event::ItemCommitted(item));
+                    continue;
                 }
                 reason = streamed.stop;
                 break;
@@ -4995,6 +5202,11 @@ impl Engine {
             if let Some(todos) = self.edited_todos.take() {
                 self.edit_todos(todos);
             }
+            // The last step the limit allows: its results ask for the turn's report.
+            if step >= max_steps && !interrupted {
+                closing = true;
+                self.ctx.queue_reminder(STEP_LIMIT_NUDGE);
+            }
             let mut shown = Shown::default();
             if !interrupted && !self.steer.is_empty() {
                 let text = std::mem::take(&mut self.steer).join("\n\n");
@@ -5055,6 +5267,21 @@ impl Engine {
         self.cfg.config.agent.narrate == crate::config::Narrate::On
             && !self.cfg.headless
             && self.extras.child.is_none()
+    }
+
+    /// The most model requests one message makes before the closing one: `--max-steps`,
+    /// else `[agent] max_steps` as it is now (a sub-agent's is `[agents] max_steps`).
+    fn max_steps(&self) -> u32 {
+        match self.cfg.max_steps {
+            0 => self.cfg.config.agent.max_steps.max(1),
+            n => n,
+        }
+    }
+
+    /// Whether an answer that leaves todo items open gets [`open_todos_reminder`]: not in
+    /// plan mode (the plan is the answer), and not in a sub-agent (it has no list).
+    fn reminds_todos(&self) -> bool {
+        self.perms.mode != PermissionMode::Plan && self.extras.child.is_none()
     }
 
     fn request_id(&mut self) -> RequestId {
@@ -5349,7 +5576,7 @@ impl Engine {
                     let (out, image) = self.recall_file(h).await;
                     if let Some(image) = image {
                         // An image on a vision route comes back as the image itself.
-                        let tokens = self.ctx.tokens_of(&out.text) + 1_500;
+                        let tokens = self.ctx.tokens_of(&out.text) + IMAGE_TOKENS;
                         finish(self, true, String::new(), out.detail.clone(), tokens, None);
                         return ContentBlock::ToolResult {
                             tool_use_id: call.id.clone(),
@@ -5544,10 +5771,26 @@ impl Engine {
             }
         }
         match result {
-            Ok(out) => {
+            Ok(mut out) => {
                 if let Some(t) = &out.todos {
                     self.todos = t.clone();
                     self.emit(Event::Todos { todos: t.clone() });
+                }
+                // `read` of an image file: the image itself where the model reads images.
+                if let Some(path) = out.image.take() {
+                    let image;
+                    (out, image) = self.read_image(&path).await;
+                    if let Some(image) = image {
+                        allowed_by_mode
+                            .store(by_mode.is_some(), std::sync::atomic::Ordering::Relaxed);
+                        let tokens = self.ctx.tokens_of(&out.text) + IMAGE_TOKENS;
+                        finish(self, true, String::new(), out.detail.clone(), tokens, None);
+                        return ContentBlock::ToolResult {
+                            tool_use_id: call.id.clone(),
+                            content: vec![ResultPart::Text { text: out.text }, image],
+                            is_error: false,
+                        };
+                    }
                 }
                 let admitted = self.ctx.admit(&call.name, &call.id, &out);
                 let spilled = admitted.spilled.as_ref().map(|p| p.display().to_string());
@@ -5890,7 +6133,10 @@ impl Engine {
         self.live = None;
         stats.tool_ms += started.elapsed().as_millis() as u64;
         let ran = b.subs.iter().any(|s| s.log.is_some());
-        if ran && self.cfg.kind.is_local() && !self.shutdown {
+        if ran
+            && crate::subagent::shares_cache(&self.cfg.model_ref, self.cfg.kind)
+            && !self.shutdown
+        {
             let secs = self.ctx.meter().full_reread_secs;
             let cost = if secs.is_finite() && secs > 0.0 {
                 format!(" (about {})", duration_words(secs))
@@ -5931,7 +6177,8 @@ impl Engine {
         s.queued = false;
         s.started = Instant::now();
         let extras = Extras {
-            files: None,
+            // The session's store: an image a sub-agent reads is made smaller there once.
+            files: Some(self.files.clone()),
             models: self.extras.models.clone(),
             local_events: None,
             resume_kind: ResumeKind::Restart,
@@ -6217,7 +6464,18 @@ impl Engine {
             }
             return;
         }
-        let id = self.request_id();
+        // The same request another sub-agent asks already (the same tool, the same
+        // command or target) is shown once: this one waits for that answer.
+        let same = b
+            .subs
+            .iter()
+            .flat_map(|s| s.relayed.iter())
+            .find(|x| same_request(&x.req.call, &r.call))
+            .map(|x| x.id);
+        let id = match same {
+            Some(id) => id,
+            None => self.request_id(),
+        };
         let s = &mut b.subs[i];
         let req = ApprovalRequest {
             id,
@@ -6248,8 +6506,10 @@ impl Engine {
             req: req.clone(),
         });
         let slot = s.slot;
-        self.pending.push(Pending::Approval(req.clone()));
-        self.emit(Event::ApprovalRequested(req));
+        if same.is_none() {
+            self.pending.push(Pending::Approval(req.clone()));
+            self.emit(Event::ApprovalRequested(req));
+        }
         if let Some(slot) = slot {
             let n = &mut self.turn_agents[slot].node;
             n.status = low_types::AgentStatus::Waiting;
@@ -6262,16 +6522,22 @@ impl Engine {
         }
     }
 
-    /// The user answered a request a sub-agent of the batch asked: it is granted here as
-    /// the session's own would be, and the sub-agent is told to go on once (or not at all).
-    /// A rule granted answers the other sub-agents' requests it now allows.
+    /// The user answered a request sub-agents of the batch asked: it is granted here as
+    /// the session's own would be, and each sub-agent that waits for it (one, or several
+    /// that asked the same) is told to go on once (or not at all). A rule granted answers
+    /// the other sub-agents' requests it now allows. Any other answer goes where it would
+    /// outside the batch: to a domain's card, if one waits for it.
     fn sub_answered(&mut self, b: &mut Batch, request: RequestId, decision: Decision) {
-        let Some((i, k)) = b.subs.iter().enumerate().find_map(|(i, s)| {
-            s.relayed
-                .iter()
-                .position(|r| r.id == request)
-                .map(|k| (i, k))
-        }) else {
+        let waiting = |b: &Batch| {
+            b.subs.iter().enumerate().find_map(|(i, s)| {
+                s.relayed
+                    .iter()
+                    .position(|r| r.id == request)
+                    .map(|k| (i, k))
+            })
+        };
+        let Some((i, k)) = waiting(b) else {
+            self.domain_answer(request, decision);
             return;
         };
         let req = b.subs[i].relayed[k].req.clone();
@@ -6287,7 +6553,9 @@ impl Engine {
             Decision::Deny { .. } => given,
             _ => Decision::AllowOnce,
         };
-        self.answer_relayed(b, i, k, to_child);
+        while let Some((i, k)) = waiting(b) {
+            self.answer_relayed(b, i, k, to_child.clone());
+        }
         if !matches!(decision, Decision::AllowOnce | Decision::Deny { .. }) {
             self.settle_relayed(b);
         }
@@ -6310,12 +6578,17 @@ impl Engine {
                 }
             }
         }
+        let mut told: Vec<RequestId> = Vec::new();
         for (i, id) in allowed {
             let Some(k) = b.subs[i].relayed.iter().position(|r| r.id == id) else {
                 continue;
             };
-            let call = b.subs[i].call.id.clone();
-            self.decided(id, &call, Some(&Decision::AllowOnce));
+            // Sub-agents that asked the same wait for one request: it is decided once.
+            if !told.contains(&id) {
+                told.push(id);
+                let call = b.subs[i].relayed[k].req.call.id.clone();
+                self.decided(id, &call, Some(&Decision::AllowOnce));
+            }
             self.answer_relayed(b, i, k, Decision::AllowOnce);
         }
     }
@@ -6403,12 +6676,20 @@ impl Engine {
         s.grace
             .get_or_insert(tokio::time::Instant::now() + CHILD_GRACE);
         let call = s.call.id.clone();
+        let slot = s.slot;
         for r in std::mem::take(&mut s.relayed) {
+            // Another sub-agent that asked the same still waits for it.
+            if b.subs
+                .iter()
+                .any(|o| o.relayed.iter().any(|x| x.id == r.id))
+            {
+                continue;
+            }
             self.pending
                 .retain(|p| !matches!(p, Pending::Approval(a) if a.id == r.id));
             self.decided(r.id, &call, Some(&Decision::Deny { feedback: None }));
         }
-        if let Some(slot) = s.slot {
+        if let Some(slot) = slot {
             let n = &mut self.turn_agents[slot].node;
             n.pending.clear();
             if n.status == low_types::AgentStatus::Waiting {
@@ -6551,8 +6832,14 @@ impl Engine {
         let call = s.call.clone();
         let (stopped, slot, spill) = (s.stopped, s.slot, s.spill);
         for r in std::mem::take(&mut s.relayed) {
-            self.pending
-                .retain(|p| !matches!(p, Pending::Approval(a) if a.id == r.id));
+            if !b
+                .subs
+                .iter()
+                .any(|o| o.relayed.iter().any(|x| x.id == r.id))
+            {
+                self.pending
+                    .retain(|p| !matches!(p, Pending::Approval(a) if a.id == r.id));
+            }
         }
         // The node as it ends, kept with the call's summary.
         let node = slot.map(|slot| {
@@ -6796,6 +7083,20 @@ impl Engine {
                 } else {
                     S::Project
                 };
+                // "For this project" on what can be allowed for the session at most
+                // (a risk, a read outside, leaving the sandbox): the session.
+                if scope == S::Project && !offered(S::Project) && offered(S::Rule) {
+                    let file = crate::config::project::settings_file(&self.cfg.cwd);
+                    let shown = tools::display(&file, &self.cfg.cwd);
+                    self.notice(
+                        Level::Info,
+                        format!(
+                            "`{}` is allowed for this session; it is not saved to {shown}",
+                            req.title
+                        ),
+                    );
+                    return self.grant(&Decision::AllowSession, req, tool_rules);
+                }
                 if !offered(scope) {
                     let file = crate::config::project::settings_file(&self.cfg.cwd);
                     let shown = tools::display(&file, &self.cfg.cwd);
@@ -6962,8 +7263,22 @@ impl Sub {
 }
 
 /// A sub-agent's request, as its parent asked it.
+/// Two sub-agents' calls ask the same: the same tool with the same input, the model's
+/// `description` of it aside.
+fn same_request(a: &ToolCall, b: &ToolCall) -> bool {
+    let bare = |v: &Value| match v {
+        Value::Object(m) => {
+            let mut m = m.clone();
+            m.remove("description");
+            Value::Object(m)
+        }
+        other => other.clone(),
+    };
+    a.name == b.name && bare(&a.input) == bare(&b.input)
+}
+
 struct Relayed {
-    /// The parent's request.
+    /// The parent's request; sub-agents that asked the same share it.
     id: RequestId,
     /// The child's.
     theirs: RequestId,
@@ -7261,6 +7576,35 @@ fn slim_for_summary(items: &[low_types::TranscriptItem]) -> Vec<Message> {
             m
         })
         .collect()
+}
+
+/// `req` for a model that reads no images: each image in a tool result becomes a line that
+/// says so. The transcript keeps the images, for a model that reads them.
+fn strip_result_images(req: &mut ChatRequest, model: &str) {
+    let is_image = |p: &ResultPart| matches!(p, ResultPart::Image { .. });
+    let has = req.messages.iter().flat_map(|m| &m.content).any(
+        |b| matches!(b, ContentBlock::ToolResult { content, .. } if content.iter().any(is_image)),
+    );
+    if !has {
+        return;
+    }
+    let line = format!("[An image was here; {model} does not read images.]");
+    let messages: Vec<Message> = req
+        .messages
+        .iter()
+        .map(|m| {
+            let mut m = m.clone();
+            for b in &mut m.content {
+                if let ContentBlock::ToolResult { content, .. } = b {
+                    for p in content.iter_mut().filter(|p| is_image(p)) {
+                        *p = ResultPart::Text { text: line.clone() };
+                    }
+                }
+            }
+            m
+        })
+        .collect();
+    req.messages = Arc::from(messages);
 }
 
 /// The line a file becomes in a summary request after a refusal for size:
@@ -8616,8 +8960,9 @@ mod tests {
     async fn allowing_for_the_project_without_a_rule_saves_nothing() {
         let dir = tmp("no-rule");
         let outside = tmp("no-rule-outside");
-        std::fs::write(outside.join("far.txt"), "far away\n").unwrap();
-        let far = outside.join("far.txt").display().to_string();
+        // A glob's special characters in its name: no rule can name it.
+        std::fs::write(outside.join("far[1].txt"), "far away\n").unwrap();
+        let far = outside.join("far[1].txt").display().to_string();
         let mock = Arc::new(MockProvider::new([
             MockReply::tool("r1", "read", json!({ "path": far })),
             MockReply::text("done"),
@@ -11450,7 +11795,17 @@ mod tests {
         let (events, result, is_error) = run_one_task("task-steps", agents, child.clone()).await;
         assert!(!is_error, "what it wrote is still worth having");
         assert!(result.ends_with("[stopped: step limit of 2]"), "{result}");
-        assert_eq!(child.request_count(), 2);
+        // Two steps, then the request for its report, whose call does not run.
+        assert_eq!(child.request_count(), 3);
+        let last = child.requests.lock().unwrap().last().unwrap().clone();
+        assert!(
+            last.messages
+                .last()
+                .unwrap()
+                .text()
+                .contains(STEP_LIMIT_NUDGE),
+            "the third request asks for the report"
+        );
         assert!(task_summary(&events, "t1").ok);
 
         // Prompt tokens over the run; a model that takes its time, as real ones do.
@@ -11561,7 +11916,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sub_agents_risk_answered_for_the_session_is_allowed_once_and_asked_again() {
+    async fn a_sub_agents_risk_answered_for_the_session_holds_for_the_same_command() {
         let dir = tmp("task-risk");
         let parent = Arc::new(MockProvider::new([
             calls(&[
@@ -11603,17 +11958,24 @@ mod tests {
             Some(Decision::AllowSession)
         })
         .await;
-        assert_eq!(asked.len(), 2, "a risk is never granted: {asked:?}");
-        assert_eq!(asked[0].scopes, [low_types::ApprovalScope::Once]);
+        assert_eq!(asked.len(), 1, "the same line is granted: {asked:?}");
+        assert_eq!(
+            asked[0].scopes,
+            [
+                low_types::ApprovalScope::Once,
+                low_types::ApprovalScope::Rule
+            ]
+        );
+        assert_eq!(asked[0].rules, ["bash-exact(cat /etc/hosts)"]);
         assert!(
             asked[0]
                 .why
                 .as_deref()
                 .unwrap()
-                .starts_with("Asked every time")
+                .starts_with("For this session at most")
         );
         assert!(
-            events
+            !events
                 .iter()
                 .any(|e| warning(e).is_some_and(|t| t.contains("was allowed once"))),
             "{events:?}"

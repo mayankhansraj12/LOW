@@ -34,7 +34,7 @@ use low_view::app::{InspectorTab, UiAction};
 use low_view::keymap::{Action as KeyAction, Keymap, Platform};
 use low_view::slash::{self, UiCommand};
 use low_view::{AppState, CellKind, Theme, UiPrefs};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Where a session's operations go.
@@ -81,6 +81,43 @@ pub struct GuiOptions {
     pub auto_allowed: bool,
 }
 
+/// Opens a file or folder by its full path ([`Opener::open`]).
+pub type OpenFn = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+
+/// How the view opens local files and folders outside LOW (a file link, a file chip, a log,
+/// "Show in the file manager"): the system's own opener, never the web browser. Tests put
+/// a recorder in its place ([`SessionUi::set_opener`]) so that nothing is launched.
+#[derive(Clone)]
+pub struct Opener {
+    /// Open a file with its default application, a folder in the file manager
+    /// ([`low_core::open::open_path`]).
+    pub open: OpenFn,
+    /// The home folder a `~/…` path is in.
+    pub home: Option<PathBuf>,
+}
+
+impl Default for Opener {
+    fn default() -> Self {
+        Self {
+            open: Arc::new(low_core::open::open_path),
+            home: std::env::home_dir(),
+        }
+    }
+}
+
+impl Opener {
+    /// Open `path` of a session whose folder is `cwd`: a relative path is in `cwd`, `~/…`
+    /// in the home folder. `Err`: the toast ("Could not open out/clip.mp4: it is not there
+    /// any more").
+    pub fn open_in(&self, cwd: &str, path: &str) -> Result<(), String> {
+        let full = low_core::open::resolve(Path::new(cwd), self.home.as_deref(), path);
+        if !full.exists() {
+            return Err(format!("Could not open {path}: it is not there any more"));
+        }
+        (self.open)(&full).map_err(|e| format!("Could not open {path}: {e}"))
+    }
+}
+
 pub struct SessionUi {
     pub state: AppState,
     sink: Box<dyn OpSink>,
@@ -104,9 +141,9 @@ pub struct SessionUi {
     settings: Settings,
     /// The model runs on the user's ChatGPT plan (the composer says so).
     plan: bool,
-    /// Commands run inside the OS sandbox, as the host last said (`None`: not said); the
-    /// idle status line in Allow everything says it.
-    sandbox: Option<bool>,
+    /// The sandbox as Settings has it now, as the host last said: the sandbox chip's
+    /// tooltip says when the session's own differs.
+    sandbox_now: Option<low_types::SandboxStatus>,
     /// The models the model picker offers (`models.list`), from the shell.
     models: Vec<ModelChoice<'static>>,
     /// Its place at its local model, when it waits in line or the model is lent.
@@ -115,6 +152,8 @@ pub struct SessionUi {
     cache_note: Option<String>,
     /// What the shell is asked to do, since it last took them.
     requests: Vec<SessionRequest>,
+    /// Opens local files and folders.
+    opener: Opener,
     /// The user's own commands (`<config>/commands`, and the folder's when it is trusted).
     commands: Vec<UserCommand>,
     /// The same, as `/` completion offers them.
@@ -227,12 +266,13 @@ impl SessionUi {
             transcript: Transcript::new(),
             settings: Settings::default(),
             plan: false,
-            sandbox: None,
+            sandbox_now: None,
             scratch: false,
             models: Vec::new(),
             queue: None,
             cache_note: None,
             requests: Vec::new(),
+            opener: Opener::default(),
             commands: Vec::new(),
             command_items: Vec::new(),
             log_open: false,
@@ -490,11 +530,9 @@ impl SessionUi {
                     .get(token)
                     .and_then(|f| f.origin.as_ref())
                     .and_then(|p| p.parent())
+                    .map(Path::to_path_buf)
                 {
-                    ctx.open_url(egui::OpenUrl::new_tab(file_url(
-                        "",
-                        &dir.display().to_string(),
-                    )));
+                    self.open_full(&dir);
                 }
             }
             TrayAction::InsertText(token) => {
@@ -520,12 +558,10 @@ impl SessionUi {
             return;
         };
         match host.preview_path(blob, name) {
-            Ok(path) => ctx.open_url(egui::OpenUrl::new_tab(file_url(
-                "",
-                &path.display().to_string(),
-            ))),
+            Ok(path) => self.open_full(&path),
             Err(e) => self.state.note(Level::Warn, e),
         }
+        ctx.request_repaint();
     }
 
     /// Preview `items[at]` in the sheet, at `page`.
@@ -996,17 +1032,44 @@ impl SessionUi {
         std::mem::take(&mut self.requests)
     }
 
-    /// Whether commands run inside the OS sandbox ([`AppModel::sandbox_on`]).
-    ///
-    /// [`AppModel::sandbox_on`]: low_view::app::AppModel::sandbox_on
+    /// Open local files and folders with `opener` instead of the system's.
+    pub fn set_opener(&mut self, opener: Opener) {
+        self.opener = opener;
+    }
+
+    /// Open `path` of the session in `cwd` ([`Opener::open_in`]); a toast says why not.
+    fn open_local(&mut self, cwd: &str, path: &str) {
+        if let Err(text) = self.opener.open_in(cwd, path) {
+            self.requests.push(SessionRequest::Toast(text));
+        }
+    }
+
+    /// Open a file or folder by its full path; a toast says why not.
+    fn open_full(&mut self, path: &Path) {
+        let path = path.display().to_string();
+        self.open_local("", &path);
+    }
+
     /// The session works in a scratch folder: its new-session view offers "Choose a
     /// folder…".
     pub fn set_scratch(&mut self, on: bool) {
         self.scratch = on;
     }
 
-    pub fn set_sandbox(&mut self, on: Option<bool>) {
-        self.sandbox = on;
+    /// How the session runs its commands (`Host::session_sandbox`), and the sandbox as
+    /// Settings has it now: the chip beside the mode picker, the idle status line in Allow
+    /// everything and the command rows say the session's own.
+    pub fn set_sandbox(
+        &mut self,
+        own: Option<low_types::SessionSandbox>,
+        now: Option<&low_types::SandboxStatus>,
+    ) {
+        if self.state.sandbox != own {
+            self.state.set_sandbox(own);
+        }
+        if self.sandbox_now.as_ref() != now {
+            self.sandbox_now = now.cloned();
+        }
     }
 
     /// The session's model runs on the user's ChatGPT plan.
@@ -1280,11 +1343,8 @@ impl SessionUi {
             }
             SheetAction::OpenLog(path) => self.act(ctx, Action::OpenLog(path)),
             SheetAction::RevealLog(path) => {
-                if let Some(dir) = std::path::Path::new(&home_path(&path)).parent() {
-                    ctx.open_url(egui::OpenUrl::new_tab(file_url(
-                        "",
-                        &dir.display().to_string(),
-                    )));
+                if let Some(dir) = Path::new(&home_path(&path)).parent() {
+                    self.open_full(dir);
                 }
             }
             SheetAction::Copy(text) => ctx.copy_text(text),
@@ -1300,7 +1360,7 @@ impl SessionUi {
                     .as_ref()
                     .and_then(|s| s.guest())
                     .map_or_else(|| self.state.session.cwd.clone(), |g| g.session.cwd.clone());
-                ctx.open_url(egui::OpenUrl::new_tab(file_url(&cwd, &path)));
+                self.open_local(&cwd, &path);
             }
             SheetAction::Transcript(a) if agent_sheet::carried_out(&a) => self.act(ctx, a),
             SheetAction::Transcript(_) => {}
@@ -1685,6 +1745,7 @@ impl SessionUi {
                 CardAction::Answered(id) => self.answered(id),
                 CardAction::Step { forward } => self.state.step_pending(forward),
                 CardAction::ShowAgent(call) => self.show_agent(ui.ctx(), call),
+                CardAction::OpenFile(path) => self.act(ui.ctx(), Action::OpenFile(path)),
             }
         }
         if let Some(a) = problem {
@@ -1724,14 +1785,20 @@ impl SessionUi {
             }
             Action::ToggleThinking => self.toggle_thinking(),
             Action::OpenFile(path) => {
-                if self.state.changes.iter().any(|c| c.path == path) {
+                // A binary file's diff has no lines (a video, an image the session made):
+                // it opens as a file.
+                if self
+                    .state
+                    .changes
+                    .iter()
+                    .any(|c| c.path == path && !c.binary)
+                {
                     // The inspector shows the diff the engine sends (Changes, 6.9).
                     self.sink.send(Op::FileDiff { path });
                 } else {
-                    ctx.open_url(egui::OpenUrl::new_tab(file_url(
-                        &self.state.session.cwd,
-                        &path,
-                    )));
+                    // With the system's default application for it, never the browser.
+                    let cwd = self.state.session.cwd.clone();
+                    self.open_local(&cwd, &path);
                 }
             }
             Action::Quote(text) => self.quote(ctx, &text),
@@ -1747,16 +1814,12 @@ impl SessionUi {
             }
             Action::ShowAgent(call) => self.show_agent(ctx, call),
             Action::OpenAgent(call) => self.open_agent(ctx, &call),
-            Action::OpenLog(path) => {
-                ctx.open_url(egui::OpenUrl::new_tab(file_url("", &home_path(&path))));
-            }
+            Action::OpenLog(path) => self.open_full(Path::new(&home_path(&path))),
             Action::RevealFile(path) => {
-                let full = std::path::Path::new(&self.state.session.cwd).join(&path);
-                let folder = full
-                    .parent()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| self.state.session.cwd.clone());
-                ctx.open_url(egui::OpenUrl::new_tab(file_url("", &folder)));
+                let cwd = Path::new(&self.state.session.cwd);
+                let full = low_core::open::resolve(cwd, self.opener.home.as_deref(), &path);
+                let folder = full.parent().unwrap_or(cwd).to_path_buf();
+                self.open_full(&folder);
             }
         }
         ctx.request_repaint();
@@ -1792,7 +1855,7 @@ impl SessionUi {
             .and_then(problems::disables_composer);
         props.disabled = missing.as_deref();
         props.plan = self.plan;
-        props.sandbox = self.sandbox;
+        props.sandbox_now = self.sandbox_now.as_ref();
         props.activity = self.queue.as_ref().map(|q| q.activity(&self.state.meter));
         props.note = self.cache_note.as_deref();
         let hold = self.tray.hold();
@@ -2029,22 +2092,6 @@ fn home_path(path: &str) -> String {
     match (path.strip_prefix("~/"), std::env::var("HOME")) {
         (Some(rest), Ok(home)) => format!("{home}/{rest}"),
         _ => path.to_string(),
-    }
-}
-
-/// A `file://` address for a path, relative to `cwd` unless absolute.
-fn file_url(cwd: &str, path: &str) -> String {
-    let p = std::path::Path::new(path);
-    let full = if p.is_absolute() || cwd.is_empty() {
-        p.to_path_buf()
-    } else {
-        std::path::Path::new(cwd).join(p)
-    };
-    let s = full.display().to_string().replace('\\', "/");
-    if s.starts_with('/') {
-        format!("file://{s}")
-    } else {
-        format!("file:///{s}")
     }
 }
 

@@ -210,8 +210,12 @@ public struct ToolRowInfo: Hashable, Sendable {
         argument = step.argument
         self.state = state
         let elapsed = cell.startedAt.map { now.timeIntervalSince($0) } ?? 0
-        details = ToolDetails.text(
-            step, state: state, elapsedSecs: elapsed, output: cell.text, outputIsCut: cell.isCut)
+        // A command that ran outside the sandbox, in a session whose commands start inside it.
+        details = SessionSandboxWords.withMark(
+            ToolDetails.text(
+                step, state: state, elapsedSecs: elapsed, output: cell.text,
+                outputIsCut: cell.isCut),
+            model.outsideMark(cell, state: state))
         counts =
             state == .done && step.staysClosed && !cell.isCut
             ? ToolDetails.diffCounts(cell.text) : nil

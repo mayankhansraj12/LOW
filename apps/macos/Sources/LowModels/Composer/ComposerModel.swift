@@ -169,6 +169,20 @@ import Observation
     /// The permission mode, as last asked for.
     public var mode: PermissionMode { requestedMode ?? status?.mode ?? .ask }
 
+    /// Beside the mode picker, in every mode: how the session runs its commands ("sandbox
+    /// on", "sandbox off"), its own sandbox, never the one Settings has now. `nil` from a
+    /// host that does not say.
+    public var sandboxChip: SessionSandboxWords.Chip? {
+        status?.sandbox.flatMap(SessionSandboxWords.chip)
+    }
+
+    /// The chip's tooltip: what the state means for the session's commands, and that a
+    /// change in Settings applies to new sessions.
+    public var sandboxTip: String {
+        guard let sandbox = status?.sandbox else { return "" }
+        return SessionSandboxWords.tip(sandbox, mode: mode, now: env.info.sandbox)
+    }
+
     /// Auto may be chosen: the session's `Status.auto_allowed` first, then
     /// `Hello.auto_allowed`.
     public var autoAllowed: Bool { status?.autoAllowed ?? env.info.hello?.autoAllowed ?? false }
@@ -852,8 +866,14 @@ import Observation
 
     // MARK: - Pickers
 
-    /// The mode picker, or Shift+Tab.
+    /// The mode picker, or Shift+Tab. Allow everything goes through its confirmation
+    /// (3.1.3), which switches the session itself once the folder is confirmed; the engine
+    /// takes it from no other way, so the picker never shows it before the engine does.
     public func setMode(_ mode: PermissionMode) {
+        if mode == .allowAll {
+            onIntent?(.allowEverything)
+            return
+        }
         requestedMode = mode
         run { [self] in
             do {
@@ -1067,6 +1087,16 @@ import Observation
                     conversationFiles.append(card)
                 }
             }
+        }
+        // A mode the engine refused comes back as a notice with no status: show the mode
+        // it has, never the one asked for.
+        if update.status == nil,
+            update.cells.contains(where: {
+                if case .put(let c) = $0 { return c.kind == .notice }
+                return false
+            })
+        {
+            requestedMode = nil
         }
         for case .put(let cell) in update.cells
         where cell.kind == .user && !userCells.contains(cell.index) {

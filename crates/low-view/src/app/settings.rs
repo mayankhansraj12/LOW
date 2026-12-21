@@ -451,6 +451,40 @@ pub const CACHE_HELP: &str = "How long the provider keeps the instructions and t
 pub const NARRATE_HELP: &str = "After five steps in a row with nothing said, LOW asks the \
      model to say in a few words what it is doing.";
 
+/// The line under "On this computer" (`agents.local_parallel`).
+pub const LOCAL_AGENTS_HELP: &str = "How many sub-agents work at the same time on a local \
+     model. It comes from this computer's memory and cores and the model's size, at most 24, \
+     and is set when the model loads.";
+
+/// What "On this computer" (`agents.local_parallel`) shows: how many sub-agents work at
+/// once on a local model, from `config` (`[agents] enabled` and `local`) and `now`, the
+/// local model loaded now and how many sub-agents its server runs beside the conversation
+/// (`low_core::local::agents_now`): "Up to 3 at once with qwen3-8b".
+pub fn local_agents_words(config: &Value, now: Option<(&str, u32)>) -> String {
+    let flag = |k: &str, default: bool| {
+        config
+            .pointer(&format!("/agents/{k}"))
+            .and_then(Value::as_bool)
+            .unwrap_or(default)
+    };
+    if !(flag("enabled", true) && flag("local", false)) {
+        return words::AGENTS_HERE_OFF.into();
+    }
+    match now {
+        None => words::AGENTS_HERE_UNKNOWN.into(),
+        Some((_, 0 | 1)) => words::AGENTS_HERE_ONE.into(),
+        Some((model, n)) => words::fill(
+            words::AGENTS_HERE_UP_TO,
+            &[("n", &n.to_string()), ("model", model)],
+        ),
+    }
+}
+
+/// The line under "Most steps for one message" (`[agent] max_steps`).
+pub const MAX_STEPS_HELP: &str = "Model requests one message may make. At the limit LOW asks \
+     the model, once more and without tools, what is done and what is not. Applies from the \
+     next message.";
+
 pub const UPDATES_HELP: &str = "LOW asks its releases page only when you click.";
 
 /// The line under "Let cloud models search the web".
@@ -751,6 +785,11 @@ pub const MODES: &[Choice] = &[
         value: V::Str("accept-edits"),
         label: "Accept edits",
         detail: Some("Edits inside the project run. Commands still ask."),
+    },
+    Choice {
+        value: V::Str("allow-all"),
+        label: "Allow everything",
+        detail: Some("Applies only in folders where it was confirmed."),
     },
 ];
 
@@ -1467,6 +1506,26 @@ pub static ROWS: &[Row] = &[
         ),
         Applies::Now,
     ),
+    applies(
+        with_default(
+            with_detail(
+                row(
+                    "agent.max_steps",
+                    S::Context,
+                    "Most steps for one message",
+                    Control::Number {
+                        unit: "",
+                        min: 10,
+                        max: 1000,
+                    },
+                    Store::Config("agent.max_steps"),
+                ),
+                MAX_STEPS_HELP,
+            ),
+            V::Int(200),
+        ),
+        Applies::Now,
+    ),
     // Advanced
     applies(
         apps_only(with_detail(
@@ -1522,6 +1581,21 @@ pub static ROWS: &[Row] = &[
         "Setup",
         Control::Actions,
         Store::None,
+    ),
+    // Sub-agents at once on a local model: shown, never typed (the rest of the group is
+    // the terminal's rows, `terminal::ROWS_TERMINAL`).
+    in_group(
+        with_detail(
+            row(
+                "agents.local_parallel",
+                S::Advanced,
+                "On this computer",
+                Control::Fact,
+                Store::None,
+            ),
+            LOCAL_AGENTS_HELP,
+        ),
+        words::SUB_AGENTS,
     ),
     // About
     row(
@@ -2847,13 +2921,20 @@ impl Settings {
 
     /// Why a choice cannot be made. "Default" (effort) can always be: it takes the key out
     /// of config.toml ([`SettingsEffect::Unset`]). The network's Allowlist cannot where the
-    /// sandbox cannot hold commands to LOW's proxy ([`allowlist_reason`]).
+    /// sandbox cannot hold commands to LOW's proxy ([`allowlist_reason`]). Allow everything
+    /// is the default mode only in config.toml: a project's file that sets it is refused.
     pub fn choice_reason(&self, row: &Row, choice: &Choice) -> Option<String> {
         self.choice_reason_on(Os::current(), row, choice)
     }
 
     /// [`Settings::choice_reason`] on `os`.
     pub fn choice_reason_on(&self, os: Os, row: &Row, choice: &Choice) -> Option<String> {
+        if row.id == "permissions.default_mode"
+            && choice.value == V::Str("allow-all")
+            && self.scope != Scope::User
+        {
+            return Some(words::ALLOW_ALL_DEFAULT_USER_ONLY.to_string());
+        }
         (row.id == "sandbox.network" && choice.value == V::Str(ALLOWLIST))
             .then(|| allowlist_reason(os, self.facts.sandbox.as_ref()))
             .flatten()
@@ -5086,6 +5167,25 @@ mod tests {
                 .unwrap()
                 .contains("next time a model loads")
         );
+    }
+
+    /// Allow everything is not offered as a project's default mode: the engine refuses a
+    /// project's file that sets it.
+    #[test]
+    fn allow_everything_is_the_default_only_in_your_settings() {
+        let mut m = loaded();
+        let row = row_by_id("permissions.default_mode").unwrap();
+        let all = MODES.last().unwrap();
+        assert_eq!(all.value, V::Str("allow-all"));
+        assert_eq!(m.settings.choice_reason(row, all), None);
+        m.settings.layers.folder = Some("/work/api".into());
+        act(&mut m, SettingsAction::Scope(Scope::ProjectLocal));
+        assert_eq!(m.settings.scope, Scope::ProjectLocal);
+        assert_eq!(
+            m.settings.choice_reason(row, all).as_deref(),
+            Some(words::ALLOW_ALL_DEFAULT_USER_ONLY)
+        );
+        assert_eq!(m.settings.choice_reason(row, &MODES[2]), None);
     }
 
     #[test]

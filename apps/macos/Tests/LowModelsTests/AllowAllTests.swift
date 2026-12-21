@@ -53,9 +53,12 @@ struct AllowAllTests {
             denyRules: [])
         #expect(AllowAllWords.title(project: "api-server") == "Allow everything in api-server?")
         #expect(
-            AllowAllWords.sandbox(info)
-                == "Sandbox on: commands can write only inside this project and cannot use the "
-                + "network. Leaving the sandbox still asks.")
+            AllowAllWords.sandbox(info, session: nil)
+                == .shield(
+                    "Sandbox on: commands start inside it and can write only inside this project "
+                        + "and cannot use the network. One the sandbox stops may run again "
+                        + "outside it without asking, unless it reads credentials, runs as "
+                        + "administrator or runs what LOW cannot read."))
         #expect(
             AllowAllWords.stillAsked(info)
                 == "Still asked: erasing a disk or your home folder; your 2 \"ask first\" rules.")
@@ -63,7 +66,9 @@ struct AllowAllTests {
         info.sandbox = false
         info.askRules = []
         info.denyRules = ["read(.env)"]
-        #expect(AllowAllWords.sandbox(info) == "Sandbox off: commands can change anything you can.")
+        #expect(
+            AllowAllWords.sandbox(info, session: nil)
+                == .warning("Sandbox off: commands can change anything you can"))
         #expect(
             AllowAllWords.stillAsked(info) == "Still asked: erasing a disk or your home folder.")
         #expect(

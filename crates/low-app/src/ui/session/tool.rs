@@ -421,7 +421,9 @@ fn paint_mark(
     };
     let mut new = p.clone();
     new.set_opacity(p.opacity() * if n == 0 { 1.0 } else { k });
-    icons::paint(&new, cur.0, at, size * pop, cur.1);
+    // A running tool's or sub-agent's spinner turns.
+    let look = theme::look(ui);
+    crate::ui::widgets::status::paint_mark(&new, &look, cur.0, at, size * pop, cur.1);
 }
 
 /// The state as a word, for the row's accessible value.
@@ -1065,8 +1067,8 @@ pub fn step_line_paint(ui: &mut Ui, rect: Rect, f: &StepFacts<'_>, id: Id) -> bo
 // ---------------------------------------------------------------------------------------
 // Sub-agents (the plan for parallel sub-agents, 4.4)
 
-/// A sub-agent's glyph in the transcript and its colour: a running one is the still
-/// spinner in `accent`, an ended one in the quiet colours.
+/// A sub-agent's glyph in the transcript and its colour: a running one is the spinner in
+/// `accent`, which turns where it is drawn, an ended one in the quiet colours.
 pub fn agent_mark(g: low_view::agents::Glyph, c: &Colors32) -> (Glyph, Color32) {
     use low_view::agents::Glyph as G;
     match g {
@@ -1108,7 +1110,7 @@ pub struct AgentLineFacts<'a> {
     pub value: &'a str,
 }
 
-/// Draw a sub-agent's line (a trace row, `tool_row` high): its still glyph, the task in
+/// Draw a sub-agent's line (a trace row, `tool_row` high): its glyph, the task in
 /// `ui`, then its details in `small` tabular figures, and a chevron once it has a report to
 /// open. A button named "Sub-agent: {task}". Returns whether it was used to open or close.
 pub fn agent_line_paint(ui: &mut Ui, rect: Rect, f: &AgentLineFacts<'_>, id: Id) -> bool {

@@ -79,7 +79,7 @@ impl Tool for Bash {
             });
             properties["outside_sandbox"] = json!({
                 "type": "boolean",
-                "description": "Run outside the OS sandbox, which keeps commands from writing outside the project and from using the network. The user is asked every time; use it only when the sandbox stopped something the task needs."
+                "description": "Run outside the OS sandbox, which keeps commands from writing outside the project and from using the network. The user may be asked; use it only when the sandbox stopped something the task needs."
             });
         }
         properties["background"] = json!({

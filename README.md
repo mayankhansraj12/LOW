@@ -215,7 +215,7 @@ desktop app. Project instructions go in `LOW.md` (or `AGENTS.md`) at the project
 
 | Feature | What it does |
 |---|---|
-| **Parallel sub-agents** | The model hands self-contained jobs to read-only sub-agents, up to 4 at once by default, each with its own context. A live tree in the apps' Agents tab and the terminal's Ctrl+G screen; Stop one without stopping the turn. [agents.md](docs/agents.md) |
+| **Parallel sub-agents** | The model hands self-contained jobs to read-only sub-agents, up to 8 at once by default and 24 at most on a cloud model (on a local model, as many as the computer has memory and cores for), each with its own context. A live tree in the apps' Agents tab and the terminal's Ctrl+G screen; Stop one without stopping the turn. [agents.md](docs/agents.md) |
 | **Attachments** | Pictures, PDFs, Word, Excel, PowerPoint and text, sent in the form each model reads best, with the cost shown before you send. Readers run in a short-lived child process, in the OS sandbox on macOS, Linux and Windows. [attachments.md](docs/attachments.md) |
 | **Live web search** | The provider's own search on Claude, and on your ChatGPT plan when you turn it on. Each search is a step in the transcript, with the cited pages under the answer. [config.md](docs/config.md#tools) |
 | **Review and rewind** | Every file the agent changed, by an edit or by a command, hunk by hunk: Keep, Revert one hunk alone, or comment on a line and send the comments back. Rewind to a message puts the files back. [ui-spec.md](docs/design/ui-spec.md#69-reviewing-and-reverting-changes), [files.md](docs/files.md#what-commands-change) |
@@ -225,7 +225,7 @@ desktop app. Project instructions go in `LOW.md` (or `AGENTS.md`) at the project
 | **Local model manager** | Hardware probe, memory-fit planner, Hugging Face downloads with resume and checksums, llama-server started on first message and stopped for you. [local-models.md](docs/local-models.md) |
 | **Context management** | Append-only context epochs, tool output budgets sized to your model, priced compaction, and a context meter. [context.md](docs/context.md) |
 | **Permissions and modes** | Plan, Ask, Accept edits, Auto and Allow everything, with `allow`, `ask` and `deny` rules per tool and per command. [permissions.md](docs/permissions.md) |
-| **OS sandbox** | Commands run in Seatbelt on macOS, or bubblewrap or Landlock on Linux; LOW checks it with probes before trusting it. The network can be off, on, or an allowlist of domains (package registries, your own) through a proxy inside LOW. [sandbox.md](docs/sandbox.md) |
+| **OS sandbox** | Off until you turn it on. Then commands run in Seatbelt on macOS, or bubblewrap or Landlock on Linux; LOW checks it with probes before trusting it, and each session says beside its mode whether its commands run inside it. The network can be off, on, or an allowlist of domains (package registries, your own) through a proxy inside LOW. [sandbox.md](docs/sandbox.md) |
 | **MCP, hooks and skills** | Tools from MCP servers, started only when needed; your own commands before and after tool calls; folders of instructions the model loads when a task matches. [mcp.md](docs/mcp.md), [hooks.md](docs/hooks.md), [skills.md](docs/skills.md) |
 | **Usage history** | Every request's tokens and cost, kept on this computer until you delete it. ChatGPT plan rows show what they would have cost at API prices. [usage.md](docs/usage.md) |
 | **Settings in the terminal** | The apps' Settings, model manager and Usage, as `/settings`, `/models`, `/usage` and `low settings`. [tui.md](docs/tui.md#settings) |
@@ -336,7 +336,7 @@ deny = ["bash(git push*)"]
 enabled = true
 
 [agents]
-parallel = 4                              # sub-agents at once on a cloud model
+parallel = 8                              # sub-agents at once on a cloud model, 1 to 24
 
 [secrets]
 store = "file"                            # keys in credentials.toml, never the keychain

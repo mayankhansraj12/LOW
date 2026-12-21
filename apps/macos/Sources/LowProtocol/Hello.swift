@@ -191,9 +191,9 @@ public struct Theme: Codable, Hashable, Sendable {
         colors: ThemeColors(
             background: "#121218", surface: "#1a1a24", border: "#30303f", text: "#e4e4ec",
             textMuted: "#9c9cb0", accent: "#8f9dff", user: "#a9b4ff", assistant: "#e4e4ec",
-            thinking: "#8d8da1", tool: "#a8a8bc", success: "#7cc39a", warning: "#d6b06c",
+            thinking: "#8d8da1", tool: "#a8a8bc", success: "#7cc39a", warning: "#e6b48c",
             error: "#e58f95", selection: "#2a2d4a", code: "#c3c6d8", diffAdd: "#7cc39a",
-            diffDel: "#e58f95", meterOk: "#8f9dff", meterWarn: "#d6b06c", meterCrit: "#e58f95"))
+            diffDel: "#e58f95", meterOk: "#8f9dff", meterWarn: "#e6b48c", meterCrit: "#e58f95"))
 }
 
 public struct ThemeColors: Codable, Hashable, Sendable {

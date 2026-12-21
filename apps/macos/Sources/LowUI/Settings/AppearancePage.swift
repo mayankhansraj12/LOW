@@ -204,15 +204,19 @@ private struct ThemePickerRow: View {
     }
 }
 
-/// "Reduce motion": on macOS the system's setting decides, shown as a fact.
+/// "Reduce motion": on macOS the system's setting decides, or `reduce_motion = true` in
+/// config.toml's `[app]`; shown as a fact.
 private struct ReduceMotionRow: View {
     let model: SettingsModel
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.look) private var look
 
     var body: some View {
-        SettingsRow("Reduce motion", detail: "Follows the system's setting.") {
-            Text(systemReduceMotion ? "On" : "Off")
+        SettingsRow(
+            "Reduce motion",
+            detail: "Follows the system's setting, or reduce_motion in config.toml."
+        ) {
+            Text(systemReduceMotion || model.bool("app.reduce_motion") ? "On" : "Off")
                 .lowFont(.ui)
                 .foregroundStyle(look.color(.textMuted))
         }

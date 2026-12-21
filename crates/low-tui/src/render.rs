@@ -20,18 +20,50 @@ pub fn wrap(
     first: Vec<Span<'static>>,
     rest: Vec<Span<'static>>,
 ) -> Vec<Line<'static>> {
+    wrap_marked(segs, width, first, rest, &mut |_| {})
+}
+
+/// Where a piece of an input segment landed in [`wrap_marked`]'s lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Piece {
+    /// The segment's index in the input.
+    seg: usize,
+    line: usize,
+    /// The first column and the width, prefix included.
+    col: usize,
+    width: usize,
+}
+
+/// [`wrap`], telling `mark` where each piece of each segment went.
+fn wrap_marked(
+    segs: Vec<Span<'static>>,
+    width: usize,
+    first: Vec<Span<'static>>,
+    rest: Vec<Span<'static>>,
+    mark: &mut dyn FnMut(Piece),
+) -> Vec<Line<'static>> {
     let prefix_w = |p: &[Span<'static>]| p.iter().map(|s| s.content.width()).sum::<usize>();
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut cur: Vec<Span<'static>> = first.clone();
     let mut w = prefix_w(&first);
     let rest_w = prefix_w(&rest);
     let width = width.max(rest_w + 8);
-    let mut pending_space: Option<Style> = None;
+    let mut pending_space: Option<(Style, usize)> = None;
     let push_line = |lines: &mut Vec<Line<'static>>, cur: &mut Vec<Span<'static>>| {
         lines.push(Line::from(std::mem::take(cur)));
     };
-    for seg in segs {
+    for (si, seg) in segs.into_iter().enumerate() {
         let style = seg.style;
+        let mut put = |line: usize, col: usize, width: usize| {
+            if width > 0 {
+                mark(Piece {
+                    seg: si,
+                    line,
+                    col,
+                    width,
+                })
+            }
+        };
         let text = untab(seg.content.into_owned());
         for (li, logical) in text.split('\n').enumerate() {
             if li > 0 {
@@ -51,33 +83,41 @@ pub fn wrap(
                     w = rest_w;
                     pending_space = None;
                 }
-                if let Some(ps) = pending_space.take() {
+                if let Some((ps, from)) = pending_space.take() {
                     cur.push(Span::styled(" ", ps));
+                    if from == si {
+                        put(lines.len(), w, 1);
+                    }
                     w += 1;
                 }
                 if ww > width.saturating_sub(rest_w) {
                     // Hard-split very long words.
                     let mut chunk = String::new();
+                    let mut start = w;
                     for ch in trimmed.chars() {
                         let cw = ch.width().unwrap_or(0);
                         if w + cw > width {
                             cur.push(Span::styled(std::mem::take(&mut chunk), style));
+                            put(lines.len(), start, w - start);
                             push_line(&mut lines, &mut cur);
                             cur = rest.clone();
                             w = rest_w;
+                            start = w;
                         }
                         chunk.push(ch);
                         w += cw;
                     }
                     if !chunk.is_empty() {
                         cur.push(Span::styled(chunk, style));
+                        put(lines.len(), start, w - start);
                     }
                 } else if !trimmed.is_empty() {
                     cur.push(Span::styled(trimmed.to_string(), style));
+                    put(lines.len(), w, ww);
                     w += ww;
                 }
                 if has_space {
-                    pending_space = Some(style);
+                    pending_space = Some((style, si));
                 }
             }
         }
@@ -102,6 +142,37 @@ fn untab(text: String) -> String {
 }
 
 fn md_lines(blocks: &[MdBlock], width: usize, pal: &Palette) -> Vec<Line<'static>> {
+    md_lines_marked(blocks, width, pal, &mut Vec::new())
+}
+
+/// A link in an answer's lines: its line, its columns there (one piece of it; a link that
+/// wraps has a spot on each line) and where it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkSpot {
+    pub line: usize,
+    pub cols: std::ops::Range<usize>,
+    pub href: String,
+}
+
+/// Where a span of an answer goes when clicked: a link's target, or a `path:line`
+/// reference's `low:file:` href.
+fn span_href(sp: &low_view::markdown::Span) -> Option<String> {
+    use low_view::markdown::RefKind;
+    sp.href.clone().or_else(|| {
+        sp.reference
+            .as_ref()
+            .filter(|r| r.kind == RefKind::Path)
+            .map(|r| r.href())
+    })
+}
+
+/// [`md_lines`], with each link's place in them added to `links`.
+fn md_lines_marked(
+    blocks: &[MdBlock],
+    width: usize,
+    pal: &Palette,
+    links: &mut Vec<LinkSpot>,
+) -> Vec<Line<'static>> {
     let mut out = Vec::new();
     let mut first_block = true;
     let mut prev_item = false;
@@ -141,6 +212,20 @@ fn md_lines(blocks: &[MdBlock], width: usize, pal: &Palette) -> Vec<Line<'static
                 })
                 .collect()
         };
+        let hrefs: Vec<Option<String>> = b.spans.iter().map(span_href).collect();
+        let at = out.len();
+        // Prose blocks wrap with their links marked.
+        let mut wrap = |segs, width, first, rest| {
+            wrap_marked(segs, width, first, rest, &mut |p| {
+                if let Some(Some(href)) = hrefs.get(p.seg) {
+                    links.push(LinkSpot {
+                        line: at + p.line,
+                        cols: p.col..p.col + p.width,
+                        href: href.clone(),
+                    });
+                }
+            })
+        };
         match &b.kind {
             BlockKind::Paragraph => out.extend(wrap(
                 spans(b, pal.text()),
@@ -160,7 +245,7 @@ fn md_lines(blocks: &[MdBlock], width: usize, pal: &Palette) -> Vec<Line<'static
                 }
                 for sp in &b.spans {
                     let gutter = s("  ▏ ", pal.border());
-                    out.extend(wrap(
+                    out.extend(crate::render::wrap(
                         vec![s(sp.text.clone(), pal.code())],
                         width,
                         vec![gutter.clone()],
@@ -520,6 +605,7 @@ fn trace_tool(
     waiting: bool,
     width: usize,
     pal: &Palette,
+    mark: Option<&str>,
     out: &mut Vec<Line<'static>>,
 ) {
     // A web search: one line, "⌕ searched the web · query · 5 results"; opened (Ctrl+O),
@@ -566,6 +652,9 @@ fn trace_tool(
         (None, ToolState::Running) => String::new(),
         (None, _) => group::tool_details(cell, state, 0.0),
     };
+    // A command that ran outside the sandbox, in a session whose commands start inside it.
+    let ran = !matches!(state, ToolState::Waiting | ToolState::Denied);
+    let details = low_view::sandbox::with_mark(details, mark.filter(|_| ran));
     let lead = format!("{RAIL}{glyph} ");
     let used = lead.width() + verb.width();
     let tail = if details.is_empty() {
@@ -660,13 +749,15 @@ fn trace_thinking(
     }
 }
 
-/// A cell's lines at `width`, drawn as its place among the steps says.
+/// A cell's lines at `width`, drawn as its place among the steps says; `mark` ends a
+/// command row's details ("outside the sandbox").
 pub fn cell_lines(
     cell: &Cell,
     width: u16,
     pal: &Palette,
     show_thinking: bool,
     place: &Place,
+    mark: Option<&str>,
 ) -> Vec<Line<'static>> {
     let w = width as usize;
     let mut out: Vec<Line<'static>> = Vec::new();
@@ -674,7 +765,7 @@ pub fn cell_lines(
         head_lines(head, w, pal, &mut out);
     }
     match &place.body {
-        Body::Own => out.extend(own_lines(cell, width, pal, show_thinking)),
+        Body::Own => out.extend(own_lines(cell, width, pal, show_thinking, mark)),
         Body::Agents { lines, ascii } => {
             for l in lines {
                 agent_line(l, *ascii, w, pal, &mut out);
@@ -691,7 +782,7 @@ pub fn cell_lines(
         Body::Trace { .. } if cell.kind == CellKind::Thinking => {
             trace_thinking(cell, w, pal, show_thinking, &mut out)
         }
-        Body::Trace { waiting } => trace_tool(cell, *waiting, w, pal, &mut out),
+        Body::Trace { waiting } => trace_tool(cell, *waiting, w, pal, mark, &mut out),
     }
     out
 }
@@ -768,7 +859,13 @@ fn report_lines(cell: &Cell, width: usize, pal: &Palette, out: &mut Vec<Line<'st
 }
 
 /// A cell drawn as itself, outside any step.
-fn own_lines(cell: &Cell, width: u16, pal: &Palette, show_thinking: bool) -> Vec<Line<'static>> {
+fn own_lines(
+    cell: &Cell,
+    width: u16,
+    pal: &Palette,
+    show_thinking: bool,
+    outside: Option<&str>,
+) -> Vec<Line<'static>> {
     let width = width as usize;
     let mut out: Vec<Line<'static>> = Vec::new();
     match cell.kind {
@@ -905,6 +1002,9 @@ fn own_lines(cell: &Cell, width: u16, pal: &Palette, show_thinking: bool) -> Vec
                 if sum.allowed_by_mode {
                     parts.push(low_view::format::ALLOWED_BY_MODE.into());
                 }
+                if let Some(m) = outside {
+                    parts.push(m.to_string());
+                }
                 let more = if !cell.text.is_empty() && !cell.expanded {
                     " · ctrl+o"
                 } else {
@@ -1022,6 +1122,8 @@ struct Wrapped {
     width: u16,
     show: bool,
     place: Place,
+    /// The row's "outside the sandbox", which the session's sandbox decides, not the cell.
+    mark: Option<&'static str>,
     lines: Vec<Line<'static>>,
 }
 
@@ -1035,6 +1137,31 @@ pub struct RenderCache {
     starts: Vec<usize>,
 }
 
+/// The link at column `col` of transcript line `line`, as last drawn: where it goes (a URL,
+/// or a `low:file:` href for a link to a local file and for a `path:line` reference). Only
+/// answers have links. The answer is laid out again to find them, only on a click.
+pub fn link_at(app: &App, line: usize, col: usize) -> Option<String> {
+    if line >= app.cache.total() {
+        return None;
+    }
+    let (ci, li) = app.cache.locate(line);
+    let wrapped = app.cache.cells.get(ci)?.as_ref()?;
+    let cell = app.state.cells.get(ci)?;
+    let mut links = Vec::new();
+    let md = md_lines_marked(cell.md(), wrapped.width as usize, &app.pal, &mut links);
+    if links.is_empty() {
+        return None;
+    }
+    // Where the answer's lines start among the cell's (after a step's head, a blank line).
+    let start = (0..=wrapped.lines.len().checked_sub(md.len())?)
+        .find(|&k| wrapped.lines[k..k + md.len()] == md[..])?;
+    let li = li.checked_sub(start)?;
+    links
+        .into_iter()
+        .find(|l| l.line == li && l.cols.contains(&col))
+        .map(|l| l.href)
+}
+
 impl RenderCache {
     pub fn clear(&mut self) {
         self.cells.clear();
@@ -1042,7 +1169,8 @@ impl RenderCache {
     }
 
     /// Bring every cell up to date (only changed cells are wrapped again) and recount.
-    /// `places` says where each cell sits among the steps (`Place::OWN` past its end).
+    /// `places` says where each cell sits among the steps (`Place::OWN` past its end);
+    /// `mark` a command row's "outside the sandbox" (`AppState::outside_mark`).
     pub fn sync(
         &mut self,
         cells: &[Cell],
@@ -1050,6 +1178,7 @@ impl RenderCache {
         width: u16,
         pal: &Palette,
         show: bool,
+        mark: &dyn Fn(&Cell) -> Option<&'static str>,
     ) {
         self.cells.truncate(cells.len());
         self.cells.resize_with(cells.len(), || None);
@@ -1057,8 +1186,13 @@ impl RenderCache {
         let mut at = 0;
         for (i, (slot, cell)) in self.cells.iter_mut().zip(cells).enumerate() {
             let place = places.get(i).unwrap_or(&Place::OWN);
+            let mark = mark(cell);
             let fresh = slot.as_ref().is_some_and(|w| {
-                w.version == cell.version && w.width == width && w.show == show && w.place == *place
+                w.version == cell.version
+                    && w.width == width
+                    && w.show == show
+                    && w.place == *place
+                    && w.mark == mark
             });
             if !fresh {
                 *slot = Some(Wrapped {
@@ -1066,7 +1200,8 @@ impl RenderCache {
                     width,
                     show,
                     place: place.clone(),
-                    lines: cell_lines(cell, width, pal, show, place),
+                    mark,
+                    lines: cell_lines(cell, width, pal, show, place, mark),
                 });
             }
             self.starts.push(at);
@@ -1138,7 +1273,46 @@ fn fmt_k(n: u32) -> String {
     }
 }
 
+/// `App::spinner` when the user asked for reduced motion (`[app] reduce_motion`, or `motion =
+/// "reduced"`): the ticks stop there, and what works is drawn still (ui-spec.md 5.9).
+pub const STILL: usize = usize::MAX;
+
+/// Whether what works is drawn still: the user asked for reduced motion.
+pub fn still(app: &App) -> bool {
+    app.spinner == STILL
+}
+
+/// A running mark's frames, an eighth of a turn each, one a tick of about 100 ms. The rows
+/// keep the still `◌` and [`draw`] turns it; in ASCII the rows' `~` stays still and only
+/// the working light turns, a bar ([`TURNING_ASCII`]).
+pub const TURNING: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
+pub const TURNING_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
+
+/// Draw the whole interface into the frame; while a turn runs, its running marks turn.
 pub fn draw(f: &mut Frame, app: &mut App) {
+    draw_screen(f, app);
+    if app.state.busy && !app.ascii && !still(app) {
+        let area = f.area();
+        turn_running(f.buffer_mut(), area, app);
+    }
+}
+
+/// Turn the running marks drawn in `area`: each `◌` in `accent` becomes this tick's frame.
+/// The cached rows keep the still mark, so a tick costs no layout.
+fn turn_running(buf: &mut ratatui::buffer::Buffer, area: Rect, app: &App) {
+    let accent = app.pal.accent().fg.unwrap_or(ratatui::style::Color::Reset);
+    let frame = TURNING[app.spinner % TURNING.len()];
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buf[(x, y)];
+            if cell.symbol() == "◌" && cell.fg == accent {
+                cell.set_symbol(frame);
+            }
+        }
+    }
+}
+
+fn draw_screen(f: &mut Frame, app: &mut App) {
     // The settings area takes the whole screen while it is open.
     if let Some(screen) = app.settings.as_mut() {
         let chrome = crate::settings::Chrome {
@@ -1325,7 +1499,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect, size: crate::mark::Size) {
         spans.push(s(format!("· effort {r} "), pal.muted()));
     }
     let used: usize = spans.iter().map(|s| s.content.width()).sum();
-    let chip = mode_chip(app);
+    let chip = mode_chip(app, (area.width as usize).saturating_sub(used));
     let width: usize = chip.iter().map(|s| s.content.width()).sum();
     let pad = (area.width as usize).saturating_sub(used + width);
     spans.push(s(" ".repeat(pad), pal.text()));
@@ -1348,7 +1522,7 @@ fn draw_big_header(
     use crate::mark;
     let pal = &app.pal;
     let st = &app.state;
-    let sheen = mark::sheen(app.docked, st.busy, app.spinner);
+    let sheen = mark::sheen(app.docked, st.busy && !still(app), app.spinner);
     let buf = f.buffer_mut();
     for (x, y, c, style) in mark::header_cells(size, app.ascii, pal, light, sheen) {
         if x < area.width && y < area.height {
@@ -1379,7 +1553,7 @@ fn draw_big_header(
         second.push(s(format!(" · effort {r}"), pal.muted()));
     }
     let used: usize = first.iter().map(|s| s.content.width()).sum();
-    let chip = mode_chip(app);
+    let chip = mode_chip(app, (words.width as usize).saturating_sub(used + 1));
     let width: usize = chip.iter().map(|s| s.content.width()).sum();
     let pad = (words.width as usize).saturating_sub(used + width).max(1);
     first.push(s(" ".repeat(pad), pal.text()));
@@ -1391,8 +1565,42 @@ fn draw_big_header(
 }
 
 /// The header's mode (ui-spec.md 5.17's calm chip): the mode's name on the surface with a
-/// dot in its state's colour. Allow everything alone stays loud (plan 3.1.3).
-pub fn mode_chip(app: &App) -> Vec<Span<'static>> {
+/// dot in its state's colour. Allow everything alone stays loud (plan 3.1.3). After it, in
+/// every mode, how the session runs its commands ([`sandbox_chip`]), when both fit in
+/// `room` columns.
+pub fn mode_chip(app: &App, room: usize) -> Vec<Span<'static>> {
+    let mut spans = mode_only(app);
+    let sandbox = sandbox_chip(app);
+    let width = |v: &[Span<'static>]| v.iter().map(|s| s.content.width()).sum::<usize>();
+    if width(&spans) + width(&sandbox) <= room {
+        spans.extend(sandbox);
+    }
+    spans
+}
+
+/// The session's own sandbox, quiet ("sandbox on", "sandbox off"), in the warning colour
+/// only when its commands are refused or there is no sandbox here; nothing while the host
+/// has not said.
+pub fn sandbox_chip(app: &App) -> Vec<Span<'static>> {
+    let Some(sb) = &app.state.sandbox else {
+        return Vec::new();
+    };
+    let chip = low_view::sandbox::chip(sb);
+    let st = if chip.warn {
+        app.pal.warning()
+    } else {
+        app.pal.muted()
+    };
+    // The calm chip ends with a space of its own; Allow everything's block does not.
+    let gap = if app.state.mode == low_types::PermissionMode::AllowAll {
+        " "
+    } else {
+        ""
+    };
+    vec![s(gap, app.pal.text()), s(format!("{} ", chip.text), st)]
+}
+
+fn mode_only(app: &App) -> Vec<Span<'static>> {
     use low_types::PermissionMode as M;
     let pal = &app.pal;
     let mode = app.state.mode;
@@ -1409,13 +1617,19 @@ pub fn mode_chip(app: &App) -> Vec<Span<'static>> {
         Some(bg) => st.bg(bg),
         None => st,
     };
+    // Accept edits is a setting, not a caution: a neutral ring.
     let dot = match mode {
         M::Plan => pal.accent(),
         M::Ask => pal.muted(),
-        M::AcceptEdits => pal.warning(),
+        M::AcceptEdits => pal.text(),
         M::Auto | M::AllowAll => pal.error(),
     };
-    let mark = if app.ascii { "*" } else { "●" };
+    let mark = match (mode, app.ascii) {
+        (M::AcceptEdits, true) => "o",
+        (M::AcceptEdits, false) => "○",
+        (_, true) => "*",
+        (_, false) => "●",
+    };
     vec![
         s(" ", on(pal.text())),
         s(mark, on(dot)),
@@ -1694,25 +1908,40 @@ fn todo_spans(app: &App, width: usize) -> Vec<Span<'static>> {
     spans
 }
 
-/// The working light (ui-spec.md 5.9): the mark's bars with the dot gliding along the
-/// lower bar and back every `motion.working_ms`; `◆` in `warning` while it waits for the
-/// user. In ASCII a turning bar.
+/// The working light (ui-spec.md 5.9): the mark's bars in `text` with the light gliding
+/// along the lower bar and back every `motion.working_ms`, a lit run of `accent` cells, the
+/// light's in bold and its trail behind it; `◆` in `warning` while it waits for the user.
+/// In ASCII a turning bar. With reduced motion it is still, the light at the hole.
 fn working_light(app: &App) -> Vec<Span<'static>> {
+    use crate::mark::Run;
     let pal = &app.pal;
     if app.state.phase == Phase::Waiting || !app.state.pending.is_empty() {
         return vec![s("  ◆ ", pal.warning())];
     }
+    let still = still(app);
     if app.ascii {
-        let turn = ["|", "/", "-", "\\"][app.spinner % 4];
+        let turn = if still {
+            TURNING_ASCII[0]
+        } else {
+            TURNING_ASCII[app.spinner % TURNING_ASCII.len()]
+        };
         return vec![s(format!("  {turn} "), pal.accent())];
     }
     // The spinner counts ticks of about 100 ms.
-    let elapsed = app.spinner as f32 / 10.0;
-    let phase = low_view::motion::working_phase(low_view::motion::Tier::Full, elapsed);
-    let (cells, at) = crate::mark::working(crate::mark::CELLS, phase);
+    let elapsed = if still {
+        0.0
+    } else {
+        app.spinner as f32 / 10.0
+    };
+    let (at, from) = low_view::motion::working_light(low_view::motion::Tier::Full, elapsed, still);
+    let (cells, runs) = crate::mark::working_run(crate::mark::CELLS, at, from);
     let mut out = vec![s("  ", pal.text())];
-    for (i, c) in cells.chars().enumerate() {
-        let st = if i == at { pal.accent() } else { pal.muted() };
+    for (c, run) in cells.chars().zip(runs) {
+        let st = match run {
+            Run::Light => pal.accent().add_modifier(Modifier::BOLD),
+            Run::Trail => pal.accent(),
+            Run::Bar => pal.text(),
+        };
         out.push(s(c.to_string(), st));
     }
     out.push(s(" ", pal.text()));
@@ -2471,7 +2700,15 @@ fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
                 } else {
                     r.rules.clone()
                 };
-                let scope = if offers.rule && !rules.is_empty() {
+                // A grant that is more than a pattern (leaving the sandbox, one exact
+                // command, a folder to read) says what it covers.
+                let grant = offers
+                    .rule
+                    .then(|| low_view::format::session_grant_line(&rules))
+                    .flatten();
+                let scope = if let Some(grant) = grant {
+                    format!("[a] {grant}")
+                } else if offers.rule && !rules.is_empty() {
                     format!("[a] allows {} for this session", rules.join(", "))
                 } else if offers.rule {
                     "[a] allows this for the session".to_string()
@@ -2483,6 +2720,13 @@ fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
                     })
                 };
                 lines.push(Line::from(""));
+                // How long a grant can last ("For this session at most: …"), when more
+                // than once is offered; with only once, `scope` is that line.
+                if let Some(why) = r.why.as_deref().filter(|w| !w.trim().is_empty())
+                    && (offers.rule || offers.tool)
+                {
+                    lines.push(Line::from(s(why.to_string(), pal.muted())));
+                }
                 lines.push(Line::from(s(scope, pal.muted())));
                 let mut keys = vec!["[y] once".to_string()];
                 if offers.rule {
@@ -2588,29 +2832,26 @@ fn draw_allow_all(f: &mut Frame, app: &App, body: Rect, info: Option<&low_types:
             vec![s("  ", st)],
         ));
     };
-    match info {
-        Some(i) if i.sandbox => item(
-            "◆",
-            pal.accent(),
-            format!(
-                "Sandbox on: commands can write only inside this project{}. Leaving the \
-                 sandbox still asks.",
-                if i.network {
-                    ""
-                } else {
-                    " and cannot use the network"
-                }
-            ),
-        ),
-        Some(_) => item(
-            "!",
-            pal.warning(),
-            "Sandbox off: commands can change anything you can.".into(),
-        ),
+    // The session's own sandbox; while the host has not said, what Settings says.
+    use low_view::sandbox::AllowAllLine;
+    let fallback = info.map(|i| low_types::SessionSandbox {
+        state: if i.sandbox {
+            low_types::SandboxState::Verified
+        } else {
+            low_types::SandboxState::Off
+        },
+        net: low_types::NetMode::from_bool(i.network),
+        ..Default::default()
+    });
+    match app.state.sandbox.as_ref().or(fallback.as_ref()) {
+        Some(sb) => match low_view::sandbox::allow_all_line(sb) {
+            AllowAllLine::Shield(words) => item("◆", pal.accent(), words),
+            AllowAllLine::Warning(words) => item("!", pal.warning(), format!("{words}.")),
+        },
         None => item(
             "◆",
             pal.accent(),
-            "Commands run inside the sandbox when it is on; leaving it still asks.".into(),
+            "Commands start inside the sandbox when it is on.".into(),
         ),
     }
     let asks = info.map_or(0, |i| i.ask_rules.len());
@@ -2847,7 +3088,7 @@ mod tests {
         };
         let mut out = Vec::new();
         for s in [&found, &failed] {
-            trace_tool(&low_view::search::cell(s), false, 100, &pal, &mut out);
+            trace_tool(&low_view::search::cell(s), false, 100, &pal, None, &mut out);
         }
         assert_eq!(
             text(&out),
@@ -2867,10 +3108,10 @@ mod tests {
             },
         });
         let mut out = Vec::new();
-        trace_tool(&running, false, 100, &pal, &mut out);
+        trace_tool(&running, false, 100, &pal, None, &mut out);
         assert_eq!(text(&out), ["  │ ⌕ searching the web · rust 2027 gen…"]);
         assert_eq!(
-            text(&own_lines(&running, 100, &pal, false)),
+            text(&own_lines(&running, 100, &pal, false, None)),
             ["  ⌕ searching the web · rust 2027 gen…"]
         );
         let mut answer = Cell::new(CellKind::Assistant, "Rust 2027 is out.");
@@ -2879,7 +3120,7 @@ mod tests {
             WebSource::new("https://www.lwn.net/b", "B"),
             WebSource::new("https://blog.rust-lang.org/c", "C"),
         ];
-        let lines = text(&own_lines(&answer, 100, &pal, false));
+        let lines = text(&own_lines(&answer, 100, &pal, false, None));
         assert_eq!(
             lines.last().map(String::as_str),
             Some("  Sources · blog.rust-lang.org · lwn.net")
@@ -2931,7 +3172,7 @@ mod tests {
         });
         let cell = st.cells.last().unwrap().clone();
         let pal = Palette::new(low_view::theme::low_dark());
-        let t = text(&cell_lines(&cell, 64, &pal, false, &Place::OWN));
+        let t = text(&cell_lines(&cell, 64, &pal, false, &Place::OWN, None));
         // A blank line, the title, then one line for each of the report's.
         assert_eq!(t.len(), 2 + 4);
         assert_eq!(t[1], "  Usage");

@@ -9,8 +9,11 @@
 //! | Dock | 1.35–1.85 s | The mark and the wordmark move and scale on `gentle` to the brand row's own place, landing exactly; the interface fades in beneath over 300 ms |
 //! | Hand-off | 1.85–2.00 s | The brand row draws its own lockup beneath, and the launch's copy fades out over it |
 //!
-//! The dock's target is where the sidebar drew the brand row's mark this frame. With no
-//! brand row on screen (the sidebar is closed), the lockup fades where it is.
+//! The mark assembles in the middle of the chat area, between the docked panes at the
+//! widths they open to ([`note_pane`]), not of the whole window; the dots still come from
+//! the window's corners. The dock's target is where the sidebar drew the brand row's mark
+//! this frame. With no brand row on screen (the sidebar is closed), the lockup fades where
+//! it is.
 //! Its first frame is the app's first frame (the host and the session index load behind
 //! it). A key, typed text or a click jumps to the docked state and ends it within 120 ms;
 //! the key still reaches what has the focus. The reduced tier is a 200 ms fade of the
@@ -27,6 +30,7 @@ use low_core::config::AppConfig;
 use low_types::IntroSetting;
 use low_view::UiPrefs;
 use low_view::brand::{DotMap, MARK, logo_pieces};
+use low_view::group::Pane;
 use low_view::motion::intro::{self as flight, SEED};
 use low_view::motion::{Curve, Settle, Spring, SpringState, Tier};
 use std::path::Path;
@@ -99,23 +103,29 @@ pub struct Intro {
 #[derive(Debug)]
 struct Flights {
     screen: Rect,
+    /// The chat area, whose middle the mark assembles in.
+    chat: Rect,
     /// Points per dot.
     pitch: f32,
     intro: flight::Intro,
 }
 
 impl Flights {
-    fn new(screen: Rect) -> Flights {
-        let pitch = (screen.width() / FIT_COLS)
-            .min(screen.height() / FIT_ROWS)
+    /// The flights from the corners of `screen` to the mark in the middle of `chat`, the
+    /// mark fitted into the chat area.
+    fn new(screen: Rect, chat: Rect) -> Flights {
+        let pitch = (chat.width() / FIT_COLS)
+            .min(chat.height() / FIT_ROWS)
             .min(MAX_MARK_W / DOTS.cols as f32)
             .max(0.5);
         let (w, h) = (screen.width() / pitch, screen.height() / pitch);
-        let centre = [w / 2.0, h / 2.0];
+        let mid = (chat.center() - screen.min) / pitch;
+        let centre = [mid.x, mid.y];
         let targets = flight::targets(&DOTS, centre);
         let corners = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]];
         Flights {
             screen,
+            chat,
             pitch,
             intro: flight::Intro::new(&targets, centre, corners, ASSEMBLE, SEED),
         }
@@ -125,10 +135,11 @@ impl Flights {
         self.screen.min + vec2(p[0], p[1]) * self.pitch
     }
 
-    /// Where the solid mark sits while it is big: centred, as wide as the map.
+    /// Where the solid mark sits while it is big: in the middle of the chat area, as wide
+    /// as the map.
     fn big(&self) -> Place {
         let scale = DOTS.cols as f32 * self.pitch / GRID;
-        let c = self.screen.center();
+        let c = self.chat.center();
         Place {
             origin: c - vec2(GRID / 2.0, *MARK_MID_Y) * scale,
             scale,
@@ -183,8 +194,13 @@ impl Intro {
             self.skipped = Some(e);
         }
         let screen = ctx.content_rect();
-        if self.flights.as_ref().is_none_or(|f| f.screen != screen) {
-            self.flights = Some(Flights::new(screen));
+        let chat = chat_area(&ctx, screen);
+        if self
+            .flights
+            .as_ref()
+            .is_none_or(|f| f.screen != screen || f.chat != chat)
+        {
+            self.flights = Some(Flights::new(screen, chat));
         }
         let painter = ctx.layer_painter(LayerId::new(Order::Debug, Id::unique("low-intro")));
         let reduced = look.motion == Tier::Reduced || !look.transitions();
@@ -404,6 +420,34 @@ pub fn set_dock(ctx: &Context, mark_origin: Pos2, mark_width: f32) {
     ctx.data_mut(|d| d.insert_temp(dock_id(), (pass, place)));
 }
 
+/// A docked pane's width when it is open, 0 while it is closed or closing, as
+/// `panes::slide` remembers it this frame: the launch assembles between the panes.
+pub fn note_pane(ctx: &Context, pane: Pane, width: f32) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(pane_id(pane), (pass, width)));
+}
+
+/// The chat area of `screen`: between the sidebar and the inspector at the widths they
+/// open to, as noted this frame or the one before (a pane not noted is closed).
+pub fn chat_area(ctx: &Context, screen: Rect) -> Rect {
+    let pass = ctx.cumulative_pass_nr();
+    let width = |pane| {
+        ctx.data(|d| d.get_temp::<(u64, f32)>(pane_id(pane)))
+            .filter(|(p, _)| p + 1 >= pass)
+            .map_or(0.0, |(_, w)| w.max(0.0))
+    };
+    let left = (screen.left() + width(Pane::Sidebar)).min(screen.right());
+    let right = (screen.right() - width(Pane::Inspector)).max(left);
+    Rect::from_x_y_ranges(left..=right, screen.y_range())
+}
+
+fn pane_id(pane: Pane) -> Id {
+    match pane {
+        Pane::Sidebar => Id::unique("low-intro-sidebar"),
+        Pane::Inspector => Id::unique("low-intro-inspector"),
+    }
+}
+
 /// Where the brand row's mark was drawn this frame or the one before.
 pub fn dock_target(ctx: &Context) -> Option<Place> {
     let pass = ctx.cumulative_pass_nr();
@@ -598,7 +642,8 @@ pub fn paint_light(painter: &Painter, place: Place, color: Color32) {
 
 /// The pitch of the dots, points per dot, in a window of `size`.
 pub fn pitch_for(size: Vec2) -> f32 {
-    Flights::new(Rect::from_min_size(Pos2::ZERO, size)).pitch
+    let window = Rect::from_min_size(Pos2::ZERO, size);
+    Flights::new(window, window).pitch
 }
 
 #[cfg(test)]
@@ -780,6 +825,42 @@ mod tests {
             left as f32 <= SKIP * 60.0 + 1.0,
             "{left} frames after skip()"
         );
+    }
+
+    /// The mark assembles in the middle of the chat area, between the panes at the widths
+    /// they open to, not of the window; the dots still leave the window's corners.
+    #[test]
+    fn the_mark_is_centred_on_the_chat_area() {
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0));
+        for (sidebar, inspector) in [(0.0, 0.0), (260.0, 0.0), (0.0, 360.0), (260.0, 360.0)] {
+            let ctx = ctx_with(Tier::Full);
+            let mut intro = Intro::new();
+            let input = egui::RawInput {
+                screen_rect: Some(window),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                // As the frame notes the panes before the launch draws over it.
+                note_pane(ui.ctx(), Pane::Sidebar, sidebar);
+                note_pane(ui.ctx(), Pane::Inspector, inspector);
+                let look = theme::look(ui);
+                intro.show(ui, &look);
+            });
+            out.textures_delta.clear();
+            let chat = Rect::from_x_y_ranges(sidebar..=1280.0 - inspector, 0.0..=800.0);
+            let f = intro.flights.as_ref().unwrap();
+            assert_eq!(f.chat, chat);
+            let big = f.big();
+            let mid = big.at(GRID / 2.0, *MARK_MID_Y);
+            assert!((mid - chat.center()).length() < 0.01, "{mid:?} {chat:?}");
+            // The flights' centre too, and their corners are the window's.
+            let start = f.intro.centre;
+            assert!((f.at(start) - chat.center()).length() < 0.01);
+            assert_eq!(f.screen, window);
+            // Inside the chat area, as wide as at most 0.6 of it.
+            let w = DOTS.cols as f32 * f.pitch;
+            assert!(w <= chat.width() * 0.6 + 0.01, "{w} in {chat:?}");
+        }
     }
 
     #[test]

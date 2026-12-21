@@ -13,7 +13,7 @@
      AGENTS.md
      + Add a file name…
    Memory budget, local                        2000 tokens
-   ↓ 11 more
+   ↓ 12 more
 ────────────────────────────────────────────────────────────
  The fill of the context window at which LOW compa… i more
  ● Default 90 % · config.toml [context] compact_pct_local ·…

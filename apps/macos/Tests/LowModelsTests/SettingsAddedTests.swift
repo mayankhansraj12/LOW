@@ -187,6 +187,67 @@ struct SettingsAddedTests {
         #expect(model.acks == 1)
     }
 
+    // MARK: On this computer
+
+    @Test("On this computer: off, not chosen yet, one at a time, or how many with which model")
+    func localAgents() async throws {
+        #expect(SettingsModel.agentsHereOff == (try Self.word("AGENTS_HERE_OFF")))
+        #expect(SettingsModel.agentsHereUnknown == (try Self.word("AGENTS_HERE_UNKNOWN")))
+        #expect(SettingsModel.agentsHereOne == (try Self.word("AGENTS_HERE_ONE")))
+        #expect(SettingsModel.agentsHereUpTo == (try Self.word("AGENTS_HERE_UP_TO")))
+        func line(_ agents: JSONValue, _ now: LocalAgents?) async -> String {
+            let host = FakeHost()
+            host.reply(
+                RPC.SettingsGet.self,
+                with: Settings(
+                    file: "/tmp/config.toml", exists: true, config: ["agents": agents],
+                    localAgents: now))
+            let model = SettingsModel(client: host, env: .testing())
+            await model.load()
+            return model.localAgentsLine
+        }
+        let on: JSONValue = ["enabled": true, "local": true]
+        let three = LocalAgents(model: "qwen3-8b", agents: 3)
+        #expect(await line(["enabled": true, "local": false], three) == "Off for local models")
+        #expect(await line(["enabled": false, "local": true], three) == "Off for local models")
+        #expect(await line(["enabled": true], three) == "Off for local models", "local is off")
+        #expect(await line(on, nil) == "Chosen when a local model is loaded")
+        for n: UInt32 in [0, 1] {
+            #expect(
+                await line(on, LocalAgents(model: "qwen3-8b", agents: n))
+                    == "One at a time on this computer", "\(n)")
+        }
+        #expect(await line(on, three) == "Up to 3 at once with qwen3-8b")
+        #expect(await line(["local": true], three) == "Up to 3 at once with qwen3-8b")
+
+        // The line follows the switches as they change.
+        let (_, model) = try await SettingsFixture.playing()
+        #expect(model.localAgentsLine == "Off for local models")
+        await model.change("agents.local", to: true)
+        #expect(
+            model.localAgentsLine
+                == SettingsModel.localAgentsLine(on: true, now: model.settings?.localAgents))
+        #expect(model.localAgentsLine != "Off for local models")
+    }
+
+    @Test("settings.get's local_agents is read when the host sends it, and nil otherwise")
+    func localAgentsDecode() throws {
+        func decode(_ json: String) throws -> Settings {
+            try JSONDecoder().decode(Settings.self, from: Data(json.utf8))
+        }
+        let older = try decode(#"{"file":"/c.toml","exists":true,"config":{}}"#)
+        #expect(older.localAgents == nil)
+        let newer = try decode(
+            #"{"file":"/c.toml","exists":true,"config":{},"#
+                + #""local_agents":{"model":"qwen3-8b","agents":3}}"#)
+        #expect(newer.localAgents == LocalAgents(model: "qwen3-8b", agents: 3))
+        let back = try JSONDecoder().decode(
+            JSONValue.self, from: JSONEncoder().encode(newer))
+        #expect(back["local_agents"] == ["model": "qwen3-8b", "agents": 3])
+        let none = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(older))
+        #expect(none["local_agents"] == nil, "left out, as the host leaves it out")
+    }
+
     // MARK: When a change applies, and where keys are kept
 
     @Test("a group whose rows apply alike, not at once, says when they do")

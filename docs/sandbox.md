@@ -1,19 +1,62 @@
 # The OS sandbox
 
-LOW can run the commands of `bash` and your own `!` commands inside the operating
-system's sandbox. A sandboxed command can write only to:
+LOW can run the commands of `bash`, your own `!` commands and background commands inside
+the operating system's sandbox. **It is off until you turn it on** (`[sandbox] enabled =
+true`, or Settings › Permissions › Sandbox › "Run commands in the OS sandbox"); while it is
+off, commands run with your own rights, and every session says "sandbox off" beside its
+mode ([below](#what-each-session-says)).
+
+A sandboxed command can write only to:
 
 - the project folder;
 - the session's folder;
 - the temporary folders (`$TMPDIR` and `/tmp`);
+- the project's own folder for tool caches, `<cache>/commands/<project>`
+  ([below](#tool-caches));
 - the folders in config.toml's `[permissions] add_dirs`.
 
-Inside those folders it still cannot write `.low/`, `.git/hooks`, `.git/config`, or the
-session's `snapshots/` and `agents/`. It cannot read `~/.ssh`, `~/.aws`, `~/.gnupg`,
-`~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/Library/Keychains` or `~/.netrc`. It has
-no network unless you turn the network on, or allow some domains through LOW's proxy
-([the allowlist](#the-network-allowlist)). (On Linux's Landlock path some of this does not
-hold; [below](#linux-bubblewrap-then-landlock).)
+Inside those folders it still cannot write `.low/`, `.git/hooks`, `.git/config`, the
+session's `snapshots/` and `agents/`, its `spill/` (where LOW writes long outputs and the
+background commands' logs, so a link put there could send LOW's writes elsewhere), or the
+files LOW reads back outside the sandbox:
+the session's `procs.json` (the background commands LOW stops when the session opens
+again) and `manifest.json` (the checkpoints), with the names each is written under first.
+On macOS it cannot rename the folders that hold these either (`.git`, the project, the
+session's folder, and a folder above them that another of these folders holds, such as a
+project inside an `add_dirs` folder): a folder moved away could be replaced by a copy with
+a forged `procs.json` or hook in it. Files and folders inside them are created, renamed
+and deleted as usual. On Linux this differs ([below](#linux-bubblewrap-then-landlock)).
+
+What LOW itself writes or reads there, outside the sandbox, never goes through a link a
+command put in place:
+
+- a long output's spill file is written as a new file: what is at its path is removed
+  first, and a `spill/` that is a link gets nothing;
+- a background command's log is read for "Show output" only as a plain file in the
+  session's folder, reached through no link;
+- a rewind or a revert puts nothing back through a folder that a command replaced with a
+  symbolic link (in the project or an `add_dirs` folder): the file is not restored, and
+  the rewind dialog and the notice say "a folder on its way is a symbolic link now".
+
+It cannot read:
+
+- `~/.ssh`, `~/.aws`, `~/.azure`, `~/.gnupg`, `~/.config/gcloud`, `~/.config/gh`,
+  `~/.kube`, `~/.docker`, `~/Library/Keychains`, `~/.netrc`, `~/.git-credentials` and the
+  browsers' profiles (the credential stores of [permissions.md](permissions.md#credential-stores));
+- LOW's own secrets: `credentials.toml` in LOW's config folder (your keys and sign-ins
+  when the keychain is not used) and the sign-in state in `<state>/auth`;
+- other tools' token files: `~/.cargo/credentials.toml` and `~/.cargo/credentials` (also
+  under `$CARGO_HOME`), `~/.pypirc`, `~/.gem/credentials`, `~/.config/hub`,
+  `~/.terraform.d/credentials.tfrc.json`, `~/.vault-token` and `~/.pgpass`. Each tool
+  reads its file only to publish or sign in, and works without it otherwise.
+
+`~/.npmrc` and `~/.m2/settings.xml` stay readable: npm and Maven read their settings
+there on every run, not only their tokens. npm without its file drops them without a
+word, the registry it names too, and would install from the public one.
+
+It has no network unless you turn the network on, or allow some domains through LOW's
+proxy ([the allowlist](#the-network-allowlist)). (On Linux's Landlock path some of this
+does not hold; [below](#linux-bubblewrap-then-landlock).)
 
 A project's own `.low/settings.toml` `add_dirs` let LOW's edit tools write there, but they
 never widen the sandbox.
@@ -36,18 +79,63 @@ Settings › Permissions › Sandbox has the same rows: "Run commands in the OS 
 "Network for sandboxed commands" (Off, On, Allowlist), "Sites commands may reach" (a switch
 per set) and "Other domains", then the status, "Check again", and the probes under
 "Details" (`/settings permissions` or `low settings permissions` in the
-terminal, where `d` opens the details). `low doctor` checks the sandbox every time it runs,
-as if it were on, so it tells you whether turning it on would work:
+terminal, where `d` opens the details). `low doctor` says first whether commands run
+inside the sandbox now, then what its check found. It checks the sandbox every time it
+runs, as if it were on when it is off, so it also tells you whether turning it on would
+work:
 
 ```
-sandbox: seatbelt · verified (14 probes) · network off
+sandbox: on · commands run inside seatbelt · network off
+  check: seatbelt · verified (14 probes) · network off
   macOS 27.2.1 · /usr/bin/sandbox-exec
 ```
 
-When a probe fails, `low doctor` prints a `failed:` line for each, and what to do. With
-`enabled = false` its first line ends `· off in config.toml ([sandbox] enabled = false)`.
+The first line is one of:
+
+- `on · commands run inside seatbelt · network off` (or `network on`, `network allowlist`);
+- `on · not checked yet: the first command waits for the check`;
+- `on · commands are refused: the check failed (network_refused (…))`;
+- `off · commands run unsandboxed ([sandbox] enabled = false in config.toml)`;
+- `unavailable · commands run unsandboxed (…)`, with why there is no sandbox here.
+
+With the sandbox off, the check's line ends `(as if it were on)`. When a probe fails,
+`low doctor` prints a `failed:` line for each, and what to do. "Copy diagnostics" in the
+apps copies the same lines; it runs no probe, so with the sandbox off and never checked it
+says `check: not run yet (low doctor runs it)`.
+
+When "Run commands in the OS sandbox" is on and there is no sandbox on this computer, the
+status under it reads "On, but there is no sandbox on this computer: commands run
+unsandboxed".
 
 A change of `[sandbox]` applies to sessions you open afterwards.
+
+## What each session says
+
+A session keeps the sandbox it was opened with, so it says its own, never the one
+Settings has now. The LOW app, the Mac app and the terminal say it in the same words:
+
+- **Beside the mode** (the chip after the mode picker in the LOW app and the Mac app,
+  after the mode in the terminal's header), in every mode: "sandbox on", "sandbox on ·
+  network", "sandbox on · allowlist", "sandbox checking", "sandbox off", and, in the
+  warning colour, "sandbox unavailable" and "sandbox check failed". In the LOW app and the
+  Mac app its tooltip says what that means for the session's commands, and, when Settings
+  has changed since the session opened, that the change applies to new sessions. The LOW
+  app hides the chip in a window narrower than 640; the Mac window is never that narrow.
+- **The Allow everything confirmation**: with the sandbox on, "Sandbox on: commands start
+  inside it and can write only inside this project and cannot use the network. One the
+  sandbox stops may run again outside it without asking, unless it reads credentials, runs
+  as administrator or runs what LOW cannot read." (with the allowlist: "and reach
+  only the allowed domains"; with `always_ask_to_leave`: "Leaving the sandbox still
+  asks."). Otherwise a warning: "Sandbox off: commands can change anything you can", "No
+  sandbox on this computer: …", or "Sandbox check failed: commands are refused until it
+  passes". The idle status line in Allow everything says the same chip ("Allow everything ·
+  sandbox on").
+- **A command that ran outside the sandbox** in a session whose commands start inside it
+  ends its row's details with "outside the sandbox"; so does a background command's status
+  in the Agents tab (in both apps) and the terminal's Agents screen.
+
+`low doctor` says whether commands run inside the sandbox as Settings has it now, for
+sessions opened from now on.
 
 ## How it is checked
 
@@ -64,7 +152,7 @@ results from outside as well:
 | `rename_out_refused` | moving a project file out fails |
 | `read_system` | `/etc/hosts` can be read |
 | `read_denied` | a planted secret on the deny list, and `~/.ssh`, cannot be read (not Landlock) |
-| `protected_refused` | writing `.low/`, `.git/hooks`, `.git/config` fails, and `.git` cannot be renamed (not Landlock) |
+| `protected_refused` | writing `.low/`, `.git/hooks`, `.git/config` fails (not Landlock); on macOS, `.git` and the session's folder cannot be renamed either |
 | `network_refused` (or `network_allowed`) | TCP and UDP to LOW's own listeners on 127.0.0.1 |
 | `allowlist_reached`, `allowlist_refused` (allowlist) | through a proxy of the check's own, a name it maps to its listener on 127.0.0.1 arrives, and another gets 403 |
 | `child_inherits` | a grandchild's write outside fails |
@@ -191,10 +279,25 @@ tools are allowed too ([permissions.md](permissions.md)).
 
 ## Leaving the sandbox
 
-With a cloud model, `bash` has an `outside_sandbox` field. A call that sets it asks you
-every time, in every mode and before any allow rule:
+With a cloud model, `bash` has an `outside_sandbox` field. A call that sets it asks you,
+before any allow rule:
 
 > runs outside the sandbox: it can write wherever you can and use the network
+
+- **Allow everything** runs it without asking: you confirmed that mode for the folder. What
+  cannot be undone and your own `ask` rules still ask there, and so, once, does a command
+  flagged with a risk the sandbox keeps out: administrator, a credential store or saved
+  passwords, a download piped into a shell, a script or program LOW cannot see, the
+  registry, Windows settings, tasks and services, a command LOW cannot parse.
+- **Ask, Accept edits and Auto** ask, and offer **this pattern, for this session**: one
+  `bash-outside(…)` rule per part of the command (`bash-outside(npm install*)`), and the
+  exact command line too when the command is flagged. Commands that match then leave the
+  sandbox without asking until the session ends. The grant is never saved to the project,
+  and an ordinary `bash(…)` rule, in a config file or granted, never lets a command leave
+  the sandbox.
+- **Asked every time**, with only "once": in Plan mode, for a command that runs as
+  administrator, cannot be read or cannot be undone, and in every mode, Allow everything
+  included, with `[sandbox] always_ask_to_leave = true` ([config.md](config.md#sandbox)).
 
 A headless run denies it. When the sandbox is not in use, the field means nothing.
 
@@ -203,7 +306,8 @@ permitted", "Read-only file system", "Could not resolve host", "Connection refus
 the result ends with:
 
 > [sandbox] This command was kept from writing outside the project or from using the
-> network.
+> network. If the task needs that, run it again with outside_sandbox: true; the user may
+> be asked first.
 
 When a tool tries to start its own sandbox inside LOW's, the result says so instead and
 names the usual way out (`swift build --disable-sandbox`).
@@ -236,31 +340,58 @@ Checked on macOS 27.2.1 (build 26B131), Apple silicon:
   sandboxed);
 - the battery takes about a second.
 
-These commands ran cleanly in the sandbox:
+These commands ran cleanly in the sandbox (macOS 27.2, offline, in a new project):
 
-- `git status`, `git diff`, `git add`, `git commit`;
-- `cargo build --offline`, `cargo test --offline`;
+- `git init`, `git status`, `git diff`, `git add`, `git commit`;
+- `cargo build --offline` of a crate with no dependencies, `cargo test --offline`;
+- `clang hello.c`, `clang -fmodules` and `swiftc hello.swift` with a cold module cache,
+  `swift -e`, and `swift build --disable-sandbox` of a new package;
 - `make`;
-- `npm test`;
-- `python3 -m unittest`;
+- `python3 -c`, `python3 -m venv`, and `pip install --no-index` of a local package into it;
+- `node -e`, `npm --version`, `npm init`, `npm test`, and `npm install` of a local folder;
 - `ls`, `cat` and `grep`.
 
 Known limits on macOS:
 
-- **Tools that keep caches in your home folder cannot write them.** `swift build` writes
-  `~/Library/Caches/org.swift.swiftpm` and `~/.cache/clang`, and it also starts its own
-  sandbox, which cannot run inside LOW's. Use `swift build --disable-sandbox --cache-path
-  "$TMPDIR/swiftpm"` with `CLANG_MODULE_CACHE_PATH="$TMPDIR/clang"`, or add those folders
-  to `add_dirs`.
-- **cargo cannot update `~/.cargo`.** Builds that need no download still work.
+- **Tools that keep caches in your home folder cannot write them**, so LOW points the
+  ones that fail without theirs to the project's cache folder ([below](#tool-caches)).
+  `swift build` also starts its own sandbox, which cannot run inside LOW's: use `swift
+  build --disable-sandbox`.
+- **cargo cannot update `~/.cargo`, and npm cannot write `~/.npm`.** Builds that need no
+  download still work.
 - **Setuid programs do not start.** This includes `ps` and `sudo`.
+- **With the network on, Unix sockets are open too.** A command can then connect to any
+  local socket it can name: the SSH agent's (and use the keys it holds), Docker's, and
+  LOW's own `<state>/app.sock` (which can ask the running app to open a folder or a
+  session). With the network off or the allowlist, they are refused.
+
+### Tool caches
+
+Some tools fail when they cannot write their cache. Before this folder, `clang -fmodules`
+and `swiftc` failed on a cold module cache, which they keep in the per-user cache folder
+(`getconf DARWIN_USER_CACHE_DIR`), and `go build` does not start without its build cache.
+Sandboxed commands get these variables, unless LOW's own environment sets them:
+
+| Variable | Points to |
+|---|---|
+| `CLANG_MODULE_CACHE_PATH` | `<cache>/commands/<project>/clang` |
+| `GOCACHE` | `<cache>/commands/<project>/go-build` |
+
+`<cache>/commands/<project>` is the project's own folder in LOW's cache folder
+([files.md](files.md)), and the sandbox lets commands write it. The user's cache folders
+(`~/Library/Caches`, the per-user cache folder, `~/.cargo`, `~/.npm`) stay closed: a
+command could otherwise leave there what another project compiles or runs later.
 
 ## Linux: bubblewrap, then Landlock
 
 **bubblewrap** is preferred whenever it passes the check. It works like this:
 
 - the whole system is mounted read-only;
-- the roots are bound writable, and the protected paths read-only inside them;
+- the roots are bound writable, and the protected paths that exist when the session
+  opens read-only inside them (one made later, such as the first `procs.json`, is not).
+  A mount does not keep the folder above it in place: a command can rename `.git` (or a
+  folder above the project that another writable folder holds) and make a new one with
+  hooks of its own, which macOS refuses;
 - secret folders are hidden behind empty tmpfs mounts, and `~/.netrc` behind `/dev/null`;
 - the network is a new, empty namespace unless it is on (in allowlist mode with LOW's
   relay to the proxy inside it);
@@ -295,9 +426,11 @@ On other architectures, Landlock can verify only with the network on.
 Landlock cannot say "allow, then deny beneath", so on this path:
 
 - the read-deny list (`~/.ssh` and the rest) is **not** enforced;
-- `.low/`, `.git/hooks` and `.git/config` inside the project are **not** read-only.
-  Trust still guards `.low/`: a server or hook a command adds there makes LOW ask about
-  the folder again before it runs ([trust.md](trust.md)). `.git/hooks` stays writable;
+- `.low/`, `.git/hooks` and `.git/config` inside the project, and the session's
+  `spill/`, `snapshots/`, `agents/`, `procs.json` and `manifest.json`, are **not**
+  read-only. Trust still guards `.low/`: a server or hook a command adds there makes LOW
+  ask about the folder again before it runs ([trust.md](trust.md)). `.git/hooks` stays
+  writable;
 - `/dev/shm` is shared, like `/tmp`.
 
 For tests and CI, `LOW_SANDBOX_MECHANISM` (`seatbelt`, `bwrap`, `landlock` or `none`)

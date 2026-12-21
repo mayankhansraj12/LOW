@@ -39,7 +39,8 @@ import Observation
     public private(set) var isLoadingEarlier = false
     /// The project folder; relative paths are in it.
     public private(set) var cwd = ""
-    /// Files the session changed: their chips open the diff.
+    /// Files the session changed whose diff has lines: their chips open the diff. A binary
+    /// file's diff has none (a video, an image the session made), so it opens as a file.
     public private(set) var changedPaths: [String] = []
     /// A turn is running.
     public private(set) var busy = false
@@ -81,6 +82,13 @@ import Observation
     /// Set by the app: a click, Enter or Space on a sub-agent's line opens it in the
     /// sub-agent sheet (ui-spec 5.27, 6.18).
     @ObservationIgnored public var onOpenAgent: (@MainActor (String) -> Void)?
+    /// Set by the app: a toast, when a link's file is not there.
+    @ObservationIgnored public var onToast: (@MainActor (String) -> Void)?
+    /// Whether a file or folder is there to open; a missing one is said in a toast instead.
+    /// Tests set it.
+    @ObservationIgnored public var fileExists: @MainActor (URL) -> Bool = {
+        FileManager.default.fileExists(atPath: $0.path)
+    }
     /// Bumped when the view should scroll to the end (a jump, or a message sent).
     public private(set) var endRequests = 0
     /// Counts the updates that brought new content (a cell, or text of one). Not observed:
@@ -210,6 +218,16 @@ import Observation
         if isGuest { onRequest = { [weak self] in self?.serveAsGuest() } }
     }
 
+    /// The session's own sandbox (`Status.sandbox`); `nil` from a host that does not say.
+    public var sandbox: SessionSandbox? { link.status?.status?.sandbox }
+
+    /// The mark on a tool cell's row in `state`: a command that ran outside the sandbox, in
+    /// a session whose commands start inside it; never on a row that waits or was denied.
+    public func outsideMark(_ cell: CellModel, state: ToolCallState) -> String? {
+        guard state != .waiting, state != .denied else { return nil }
+        return SessionSandboxWords.outsideMark(sandbox, outside: cell.outsideSandbox)
+    }
+
     /// The sub-agent of a `task` cell, once the host has a node for it.
     public func agent(at index: Int) -> AgentView? {
         firstNodeByCell[index]
@@ -266,7 +284,7 @@ import Observation
         cwd = state.cwd
         set(\.pending, state.pending)
         updateWaiting()
-        set(\.changedPaths, state.changes.map(\.path))
+        set(\.changedPaths, TranscriptModel.diffPaths(state.changes))
         status(state.status)
         set(\.agentNodes, AgentNodes(state.agents ?? []))
         nodesChanged()
@@ -355,7 +373,7 @@ import Observation
             structure = true
             updateWaiting()
         }
-        if let changes = update.changes { set(\.changedPaths, changes.map(\.path)) }
+        if let changes = update.changes { set(\.changedPaths, TranscriptModel.diffPaths(changes)) }
         var nodes = agentNodes
         if nodes.apply(update) {
             agentNodes = nodes
@@ -830,7 +848,9 @@ import Observation
 
     /// The step and state of a tool cell.
     public func toolState(_ cell: CellModel) -> ToolCallState? {
-        cell.step?.state(pending: pending, call: agent(at: cell.index)?.call)
+        let node = agent(at: cell.index)
+        return cell.step?.state(
+            pending: pending, call: node?.call, requests: node?.pending ?? [])
     }
 
     /// Whether a cell's card or disclosure is open: what the user chose, else its default.
@@ -847,7 +867,7 @@ import Observation
             guard let step = cell.step, cell.textLen > 0 else { return false }
             if toolSteps == .open { return true }
             if step.staysClosed { return false }
-            switch step.state(pending: pending, call: agent(at: cell.index)?.call) {
+            switch toolState(cell) ?? .running {
             case .running: return true
             // The failure rule (5.20): a failed call the turn went on from is a log line;
             // it opens by itself only as the last action of a turn that ended in failure,
@@ -1120,13 +1140,37 @@ import Observation
 
     /// A link in a message. A reference chip's `low:` link stays in the window: a handle
     /// scrolls to its block, a file's handle (`#6.f1:p3`) shows what the model was given
-    /// of it, a `path:line` opens the file as a file chip does (F5-06).
+    /// of it, a `path:line` opens the file as a file chip does (F5-06). A link to a file
+    /// (`low:file:`, `file:`, or a path with no scheme) opens the file the same way; any
+    /// other goes to the system (a web page in the browser, `mailto:` in Mail).
     public func open(_ url: URL) {
         switch TranscriptRef.of(url) {
         case .handle(let handle)? where Handle(handle)?.file != nil: peek(handle)
         case .handle(let handle)?: request = .reveal(handle: handle)
-        case .file(let path, _)?: openFile(path)
-        case nil: env.urls.open(url)
+        case .file(let path, _, _)?: openFile(path)
+        case nil:
+            if let path = TranscriptModel.filePath(of: url) {
+                openFile(path)
+            } else if url.scheme != nil {
+                env.urls.open(url)
+            }
+        }
+    }
+
+    /// The path a link to a file names, percent-decoded once: a link with no scheme
+    /// (`out/clip.mp4`, `/Users/me/clip.mp4`, `~/clip.mp4`, `out/my%20clip.mp4`) or a
+    /// `file:` URL. `nil` for any other link, and for an anchor in the page (`#usage`).
+    public nonisolated static func filePath(of url: URL) -> String? {
+        switch url.scheme?.lowercased() {
+        case nil:
+            let text = url.absoluteString
+            guard !text.isEmpty, !text.hasPrefix("#") else { return nil }
+            return text.removingPercentEncoding ?? text
+        case "file":
+            let path = url.path
+            return path.isEmpty ? nil : path
+        default:
+            return nil
         }
     }
 
@@ -1209,21 +1253,61 @@ import Observation
         }
     }
 
-    /// The file a chip names, relative to the project unless absolute.
+    /// The file a chip or a link names: relative to the session's folder unless absolute;
+    /// `~/` is the home folder.
     public func url(of path: String) -> URL {
-        if path.hasPrefix("/") { return URL(fileURLWithPath: path) }
+        var path = path
+        if path == "~" || path.hasPrefix("~/") {
+            path = FileManager.default.homeDirectoryForCurrentUser.path + path.dropFirst()
+        }
+        if path.hasPrefix("/") { return URL(fileURLWithPath: path).standardizedFileURL }
         let base = URL(fileURLWithPath: cwd.isEmpty ? "/" : cwd, isDirectory: true)
-        return base.appendingPathComponent(path)
+        return base.appendingPathComponent(path).standardizedFileURL
     }
 
-    /// A file chip: the file's diff in the inspector when the session changed it, else the
-    /// file in the system's default application (5.22).
+    /// A file chip or a link to a file: the file's diff in the inspector when the session
+    /// changed it and the diff has lines, else the file itself (`openOnDisk`) (5.22).
     public func openFile(_ path: String) {
-        if changedPaths.contains(path) {
-            request = .showDiff(path: path)
+        if let changed = changedPath(path) {
+            request = .showDiff(path: changed)
         } else {
-            env.urls.open(url(of: path))
+            openOnDisk(path)
         }
+    }
+
+    /// The file in the system's default application, a folder in the file manager. A file
+    /// no application opens, or a program that would run, is shown selected in the file
+    /// manager; one that is not there is said in a toast.
+    func openOnDisk(_ path: String) {
+        let url = url(of: path)
+        guard fileExists(url) else {
+            onToast?(TranscriptModel.openFailed(path))
+            return
+        }
+        if env.urls.canOpen(url) {
+            env.urls.openFile(url)
+        } else {
+            env.urls.reveal(url)
+        }
+    }
+
+    /// The toast when a link's file is not there: "Could not open out/clip.mp4: it is not
+    /// there".
+    public nonisolated static func openFailed(_ path: String) -> String {
+        "Could not open \(path): it is not there"
+    }
+
+    /// The paths of `changes` whose diff the inspector shows lines of: not the binary ones.
+    nonisolated static func diffPaths(_ changes: [ChangedFile]) -> [String] {
+        changes.filter { !$0.binary }.map(\.path)
+    }
+
+    /// The path as the session's changes name it, when the session changed the file.
+    private func changedPath(_ path: String) -> String? {
+        if changedPaths.contains(path) { return path }
+        guard !changedPaths.isEmpty else { return nil }
+        let full = url(of: path).path
+        return changedPaths.first { url(of: $0).path == full }
     }
 
     /// "Show in the file manager": the folder the file is in.
@@ -1266,7 +1350,7 @@ import Observation
         case .reveal(let handle):
             Task { await reveal(handle: handle) }
         case .showDiff(let path):
-            env.urls.open(url(of: path))
+            openOnDisk(path)
         case .rewind, .mention, .compose, .fork, .quote, .copyReference, .attachAgain:
             break
         }
