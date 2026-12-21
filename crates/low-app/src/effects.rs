@@ -16,7 +16,7 @@ use low_view::app::settings::{
 use low_view::app::{
     AppAction, Effect, HostChange, JobPurpose, ModelsAction, Notification, Outcome, UiAction,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
 
@@ -87,6 +87,31 @@ pub fn notify(ctx: &egui::Context, n: &Notification, os: &dyn OsNotifications) {
     }
 }
 
+/// Opens or shows a file or folder by its full path; `Err` says why not, in words.
+pub type PathFn = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+
+/// How the app opens files and folders outside LOW: the system's own opener and file
+/// manager, never the web browser (which `egui`'s `open_url` uses even for a `file:`
+/// address). Tests put recorders in their place ([`Executor::set_files`]).
+#[derive(Clone)]
+pub struct Files {
+    /// A file with its default application, a folder in the file manager
+    /// ([`low_core::open::open_path`]).
+    pub open: PathFn,
+    /// A file shown selected in the file manager, a folder opened there
+    /// ([`low_core::open::reveal`]).
+    pub reveal: PathFn,
+}
+
+impl Default for Files {
+    fn default() -> Self {
+        Self {
+            open: Arc::new(low_core::open::open_path),
+            reveal: Arc::new(low_core::open::reveal),
+        }
+    }
+}
+
 pub struct Executor {
     host: Host,
     rt: tokio::runtime::Handle,
@@ -95,6 +120,8 @@ pub struct Executor {
     picker: Arc<dyn Picker>,
     /// Writes to config.toml and the keychain, one at a time and in order.
     writes: mpsc::UnboundedSender<Effect>,
+    /// Opens and shows files and folders.
+    files: Files,
 }
 
 impl Executor {
@@ -125,11 +152,40 @@ impl Executor {
             setup,
             picker,
             writes,
+            files: Files::default(),
         }
     }
 
     pub fn host(&self) -> &Host {
         &self.host
+    }
+
+    /// Open and show files and folders with `files` instead of the system's.
+    pub fn set_files(&mut self, files: Files) {
+        self.files = files;
+    }
+
+    /// Open a file with its default application, a folder in the file manager. `Err`:
+    /// the toast ("Could not open …: …").
+    pub fn open_path(&self, path: &Path) -> Result<(), String> {
+        (self.files.open)(path).map_err(|e| format!("Could not open {}: {e}", path.display()))
+    }
+
+    /// Show a file selected in the file manager, or open a folder there. `Err`: the toast
+    /// ("Could not show …: …").
+    pub fn reveal(&self, path: &Path) -> Result<(), String> {
+        (self.files.reveal)(path).map_err(|e| format!("Could not show {}: {e}", path.display()))
+    }
+
+    /// [`Executor::reveal`] for an effect ("Show in the file manager", the logs folder,
+    /// config.toml): a failure is said in a notice.
+    fn show(&self, path: &Path) {
+        if let Err(text) = self.reveal(path) {
+            self.bus.action(AppAction::Host(AppEvent::Notice {
+                level: low_types::Level::Warn,
+                text,
+            }));
+        }
     }
 
     pub fn runtime(&self) -> &tokio::runtime::Handle {
@@ -328,8 +384,8 @@ impl Executor {
                 h.remove_project(&project);
                 changed(HostChange::Remove, project, Ok(()))
             }),
-            Effect::Reveal(path) => reveal(ctx, &path),
-            Effect::OpenLogs => reveal(ctx, &self.host.paths().logs_dir()),
+            Effect::Reveal(path) => self.show(&path),
+            Effect::OpenLogs => self.show(&self.host.paths().logs_dir()),
             // The host runs in this process, so its engine has no process of its own to
             // start again; there is nothing to do until one exists.
             Effect::RestartEngine => {}
@@ -341,7 +397,7 @@ impl Executor {
             }
             // The shell takes these before they get here (`Shell::request`).
             Effect::Request(_) => {}
-            Effect::Settings(e) => return self.settings(e, ctx),
+            Effect::Settings(e) => return self.settings(e),
             Effect::Mcp(e) => self.spawn(move |host| crate::fx_mcp::run(host, e)),
             Effect::Permissions(e) => self.spawn(move |host| crate::fx_permissions::run(host, e)),
             Effect::Usage(e) => self.spawn(move |host| crate::fx_usage::run(host, e)),
@@ -407,7 +463,7 @@ impl Executor {
     /// Settings' effects (ui-spec.md 6.4). Writes go one at a time, in order, with the
     /// other config writes; what is known at once (a rule's check, a chosen file, a job's
     /// id) is returned.
-    fn settings(&self, e: SettingsEffect, ctx: &egui::Context) -> Option<Outcome> {
+    fn settings(&self, e: SettingsEffect) -> Option<Outcome> {
         use SettingsEffect as E;
         let now = |o: SettingsOutcome| Some(Outcome::Settings(o));
         match e {
@@ -556,9 +612,7 @@ impl Executor {
                 h.remove_project(&id);
                 None
             }),
-            E::Reveal(path) => {
-                ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", path.display())));
-            }
+            E::Reveal(path) => self.show(&path),
             // The app writes only your own settings: it never changes scope.
             E::SetIn { scope, key, .. } | E::UnsetIn { scope, key } => {
                 return now(SettingsOutcome::SavedIn {
@@ -686,12 +740,6 @@ fn changed(
         project,
         result: result.map_err(|e| e.to_string()),
     }
-}
-
-/// Show a folder in the operating system's file manager.
-fn reveal(ctx: &egui::Context, path: &std::path::Path) {
-    let url = format!("file://{}", path.display());
-    ctx.open_url(egui::OpenUrl::new_tab(url));
 }
 
 /// Config and keychain writes (run in order, off the UI thread). The host re-reads

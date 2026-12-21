@@ -114,6 +114,15 @@ fn first_message_title(ui: &SessionUi) -> Option<String> {
     (!line.trim().is_empty()).then_some(line)
 }
 
+/// A sub-agent's or a command's log as the inspector names it: `~/…` is in the home folder.
+fn log_path(path: &str) -> std::path::PathBuf {
+    low_core::open::resolve(
+        std::path::Path::new(""),
+        std::env::home_dir().as_deref(),
+        path,
+    )
+}
+
 pub struct Shell {
     model: AppModel,
     /// What the screens keep between frames.
@@ -346,6 +355,11 @@ impl Shell {
     pub fn start_intro(&mut self) {
         self.intro = Some(crate::ui::intro::Intro::new());
         self.bus.waker().now();
+    }
+
+    /// Open and show files and folders with `files` instead of the system's (tests).
+    pub fn set_files(&mut self, files: crate::effects::Files) {
+        self.exec.set_files(files);
     }
 
     /// Feed an action from outside the frame loop (start-up arguments, tests). Its effects
@@ -723,7 +737,9 @@ impl Shell {
                     });
                     match file {
                         Some(f) => {
-                            ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", f.display())))
+                            if let Err(text) = self.exec.open_path(&f) {
+                                self.open_failed(text, ctx);
+                            }
                         }
                         None => self.apply(
                             AppAction::Ui(UiAction::OpenModels(low_view::app::ModelsView::Library)),
@@ -775,12 +791,15 @@ impl Shell {
                         ctx.request_repaint();
                     }
                 }
+                // With the system's own opener and file manager, never the browser.
                 InspectorAction::OpenLog(path) => {
-                    ctx.open_url(egui::OpenUrl::new_tab(format!("file://{path}")));
+                    if let Err(text) = self.exec.open_path(&log_path(&path)) {
+                        self.open_failed(text, ctx);
+                    }
                 }
                 InspectorAction::RevealLog(path) => {
-                    if let Some(dir) = std::path::Path::new(&path).parent() {
-                        ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", dir.display())));
+                    if let Err(text) = self.exec.reveal(&log_path(&path)) {
+                        self.open_failed(text, ctx);
                     }
                 }
             }
