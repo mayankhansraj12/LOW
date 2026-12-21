@@ -1171,6 +1171,32 @@ fn allow_everything_asks_nothing_in_a_sandboxed_working_session() {
     }
 }
 
+/// With the sandbox off (its default), Allow everything asks nothing of the same working
+/// session either: `outside_sandbox` means nothing there, and every command runs as asked.
+#[test]
+fn allow_everything_asks_nothing_in_an_unsandboxed_working_session() {
+    let ws = workspace();
+    let mut asked = Vec::new();
+    for call in a_working_session() {
+        let case = Case {
+            mode: PermissionMode::AllowAll,
+            call,
+            ..ASK
+        };
+        let (tool, input) = call.tool_input();
+        let got = perms(&ws, &case, AutoBasis::Flag).check(tool.as_ref(), &input);
+        if got != Verdict::Allow {
+            asked.push(format!("{call:?}: {got:?}"));
+        }
+    }
+    assert!(
+        asked.is_empty(),
+        "asked {}:\n{}",
+        asked.len(),
+        asked.join("\n")
+    );
+}
+
 /// What still stops in Allow everything, sandboxed.
 #[test]
 fn allow_everything_still_stops_what_it_must() {
