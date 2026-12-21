@@ -1,8 +1,8 @@
  ⠭⠭⠭⠤⠤◦ low  Settings › Context                                                                   your settings   ● ask
 ────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
  / Search settings      │ ✗ ~/.config/low/config.toml: Permission denied (os       │ Warn at
-  General               │   error 13) Enter dismisses                              │ The context meter turns yellow at
-  Appearance            │                                                          │ this fill.
+  General               │   error 13) Enter dismisses                              │ The context meter takes the warning
+  Appearance            │                                                          │ colour at this fill.
   Providers             │   Compact automatically                          [x] on  │
   Local models          │▌  Warn at                                          70 %  │ Value      70 %
   Permissions           │   Compact at, local models                         85 % ●│ Default    70 %
