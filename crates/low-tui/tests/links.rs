@@ -194,7 +194,14 @@ fn a_click_on_a_file_link_opens_the_file() {
         "Saved [the clip](out%20dir/my%20clip.mp4) for you.",
         "Saved [the clip](file://localhost/CWD/out%20dir/my%20clip.mp4) for you.",
     ] {
-        let md = md.replace("/CWD", &dir.display().to_string());
+        // The folder as a file URL's path: `/tmp/…`, or `/C:/Users/…` on Windows.
+        let path = dir.display().to_string().replace('\\', "/");
+        let path = if path.starts_with('/') {
+            path
+        } else {
+            format!("/{path}")
+        };
+        let md = md.replace("/CWD", &path);
         let mut run = Run::new(&dir, &md, 80);
         let at = run.find("the clip")[0];
         run.click((at.0 - 2, at.1));
