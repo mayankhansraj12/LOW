@@ -2323,6 +2323,15 @@ impl Host {
         children: Option<Arc<crate::subagent::Children>>,
         resume_kind: ResumeKind,
     ) -> Result<(EngineHandle, String, Arc<HostModels>), HostError> {
+        // A saved session opens even when its local model is not configured any more.
+        let stand_in = match (&self.inner.targets, &resume, &model) {
+            (None, Some(_), Some(m)) => crate::host_models::stand_in(cfg, m),
+            _ => None,
+        };
+        let (model, opening_note) = match stand_in {
+            Some(s) => (Some(s.model), Some(s.note)),
+            None => (model, None),
+        };
         // Never the network for a ChatGPT plan model's window: it is settled before the
         // session's first request, so a slow network does not hold up showing the session.
         let req_model = ModelRequest {
@@ -2352,8 +2361,15 @@ impl Host {
                 (t, key)
             }
         };
-        let models = models
-            .unwrap_or_else(|| Arc::new(HostModels::new(self.inner.models_env.clone(), local)));
+        let models = match models {
+            Some(m) => {
+                if opening_note.is_some() {
+                    m.restart_on(local);
+                }
+                m
+            }
+            None => Arc::new(HostModels::new(self.inner.models_env.clone(), local)),
+        };
         models.engine_started();
         let label = target.label.clone();
         let mut opts = SessionOptions::new(project.path.clone());
@@ -2369,6 +2385,7 @@ impl Host {
             resume_kind,
             files: Some(self.inner.files.clone()),
             children,
+            opening_note,
             ..wiring::extras(&ec, &self.inner.shared)
         };
         Ok((engine::spawn_with(ec, extras), label, models))

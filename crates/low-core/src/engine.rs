@@ -187,6 +187,9 @@ pub struct Extras {
     /// ([`EngineHandle::attach_agent`]); `None`: [`spawn_with`] makes one. The host passes
     /// the session's own, so its front keeps reaching them across a hibernation.
     pub children: Option<Arc<crate::subagent::Children>>,
+    /// Told to every window that shows the session until its next message or change of
+    /// model: why it opened on another model ([`crate::host_models::stand_in`]).
+    pub opening_note: Option<String>,
 }
 
 /// Why the engine of a saved session starts ([`Extras::resume_kind`]).
@@ -1891,6 +1894,12 @@ impl Engine {
                 text: text.clone(),
             });
         }
+        if let Some(text) = &self.extras.opening_note {
+            let _ = etx.send(Event::Notice {
+                level: Level::Warn,
+                text: text.clone(),
+            });
+        }
         // The first window is told why the default Allow everything did not apply.
         if let Some(text) = self.mode_notice.take() {
             let _ = etx.send(Event::Notice {
@@ -1947,6 +1956,9 @@ impl Engine {
                     self.defer(op);
                     continue;
                 }
+            }
+            if matches!(op, Op::UserMessage { .. } | Op::SetModel { .. }) {
+                self.extras.opening_note = None;
             }
             self.handle_op(op).await;
             self.steer_next();
@@ -6182,6 +6194,7 @@ impl Engine {
             models: self.extras.models.clone(),
             local_events: None,
             resume_kind: ResumeKind::Restart,
+            opening_note: None,
             tools: None,
             hooks: self.extras.hooks.clone(),
             child: Some(ChildOf {
