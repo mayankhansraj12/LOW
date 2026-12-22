@@ -76,12 +76,17 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     }
     let resume = crate::sessions_cmd::resume_target(&cli, &paths)?;
     let resumed = resume.is_some();
+    let mut opening_note = None;
     if let Some(r) = &resume
         && cli.model.is_none()
         && cli.base_url.is_none()
         && r.model.contains('/')
     {
-        cli.model = Some(r.model.clone());
+        // Its local model may not be configured any more: the session opens on another.
+        let stand_in = low_core::host_models::stand_in(&cfg, &r.model);
+        let model = stand_in.as_ref().map_or(&r.model, |s| &s.model);
+        cli.model = Some(model.clone());
+        opening_note = stand_in.map(|s| s.note);
     }
     let terminal = std::io::stdout().is_terminal() && std::io::stdin().is_terminal();
     if !terminal {
@@ -148,6 +153,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
             models: Some(models.clone()),
             local_events: Some(hub.subscribe()),
             files: Some(files.clone()),
+            opening_note,
             ..low_core::wiring::extras(&ec, &shared)
         };
         engine::spawn_with(ec, extras)

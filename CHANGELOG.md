@@ -6,6 +6,14 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **A chat opens even when its local model is gone.** A chat last used with a local model
+  that is no longer in your models failed with "cannot open local model: unknown local
+  model". It now opens on another one and says so: your default when that is a local model,
+  else another local model, else your default. When only a cloud model is left, the note
+  says that your next message sends it the conversation. `low -p` with `--resume` still
+  stops with the error.
+
 ## [0.3.3] - 2026-12-21
 
 Links to files open, the agent works a task through, Allow everything stops asking, the

@@ -410,6 +410,84 @@ async fn opening_and_resuming_start_no_server_and_the_first_turn_starts_it_once(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_opens_on_another_model_when_its_local_one_is_gone() {
+    let mut r = rig("gone", "", quick()).await;
+    let s = r.open(Some("local/other")).await;
+    assert_eq!(r.turn(&s.id, "hi").await.0, SessionStatus::Finished);
+    r.host.close(&s.id);
+    s.engine.closed().await;
+    // `other` leaves the settings.
+    let file = r.home.join("config/config.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let at = text.find("[[local.models]]\nid = \"other\"").unwrap();
+    std::fs::write(&file, &text[..at]).unwrap();
+    r.host.reload_config().unwrap();
+
+    let back = r
+        .host
+        .open(OpenSession::Resume {
+            project: r.project.clone(),
+            id: s.id.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        (back.id.clone(), back.model.as_str()),
+        (s.id.clone(), "local/tiny")
+    );
+    // Every window that shows it is told, until it goes on.
+    for _ in 0..2 {
+        let (snap, mut rx) = back.engine.attach().await.unwrap();
+        assert!(!snap.items.is_empty(), "the conversation is there");
+        let low_types::Event::Notice { text, .. } = rx.recv().await.unwrap() else {
+            panic!("no notice")
+        };
+        assert!(
+            text.contains("local/other") && text.contains("local/tiny"),
+            "{text}"
+        );
+    }
+    assert_eq!(r.turn(&s.id, "again").await.0, SessionStatus::Finished);
+    let users = r.host.local_hub().usage("tiny").sessions;
+    assert_eq!(users, std::slice::from_ref(&s.id));
+    r.host.shutdown().await;
+}
+
+#[test]
+fn a_stand_in_is_local_first_and_says_when_it_is_not() {
+    use low_core::host_models::stand_in;
+    let cfg = |default: &str, local: &str| -> low_core::config::Config {
+        toml::from_str(&format!("default_model = \"{default}\"\n{local}")).unwrap()
+    };
+    let one = "[[local.models]]\nid = \"here\"\npath = \"/models/here.gguf\"\n";
+    let cloud = "anthropic/claude-opus-5-5";
+    let to = |c: &low_core::config::Config, m: &str| stand_in(c, m).map(|s| s.model);
+    assert_eq!(to(&cfg(cloud, one), "local/here"), None, "still configured");
+    assert_eq!(to(&cfg(cloud, one), cloud), None, "not a local model");
+    // A cloud default waits behind a local model; a default that is gone too is skipped.
+    assert_eq!(
+        to(&cfg(cloud, one), "local/gone").as_deref(),
+        Some("local/here")
+    );
+    assert_eq!(
+        to(&cfg("local/gone", one), "local/gone").as_deref(),
+        Some("local/here")
+    );
+    assert_eq!(
+        to(&cfg("local/gone", ""), "local/gone"),
+        None,
+        "nothing to open on"
+    );
+    let s = stand_in(&cfg(cloud, ""), "local/gone").unwrap();
+    assert_eq!(s.model, cloud);
+    assert!(
+        s.note.contains("does not run on this computer"),
+        "{}",
+        s.note
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_sessions_that_send_at_once_share_one_load() {
     let mut r = rig("share", "", quick()).await;
     *r.fake.load.lock().unwrap() = Duration::from_millis(400);

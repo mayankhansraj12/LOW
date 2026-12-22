@@ -215,6 +215,11 @@ A local model loads when you send the first message, in the terminal (`low`, `lo
 as in the app; opening a session never starts it, and a server already running for it is
 used as it is. `low -p` loads it at once, since it sends straight away.
 
+A saved chat whose local model is no longer configured opens on another one, and a note
+says so: `default_model` when it is a local model, else the first of `[[local.models]]`,
+else `default_model`. Nothing is sent until your next message, so you can pick a model
+first.
+
 A started server keeps running while you use it and is reused by later runs with the same
 settings (it shows in `low local ps`). With `[local] keep_alive = "session"` (the
 default), LOW stops the servers it started when you quit, and a server it started stops

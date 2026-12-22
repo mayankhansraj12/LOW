@@ -714,6 +714,53 @@ pub fn requested(cfg: &Config, req: &ModelRequest) -> Option<ModelRef> {
         .and_then(|m| m.parse().ok())
 }
 
+/// The model a saved session opens on when the local one it used is no longer configured.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StandIn {
+    /// `provider/model`.
+    pub model: String,
+    /// What the session's viewers are told.
+    pub note: String,
+}
+
+/// Another model for a saved session whose local model `model` is not configured any more:
+/// `default_model` when it is a local one, else the first configured local model, else
+/// `default_model`, so a conversation kept on this computer moves to a cloud model only
+/// when there is no local one. `None` when `model` can be used, or nothing else can.
+pub fn stand_in(cfg: &Config, model: &str) -> Option<StandIn> {
+    let missing =
+        |m: &ModelRef| lazy_local(cfg, m) && crate::local::resolve_model(cfg, &m.model).is_err();
+    let gone: ModelRef = model.parse().ok()?;
+    if !missing(&gone) {
+        return None;
+    }
+    let default = cfg
+        .default_model
+        .as_ref()
+        .and_then(|m| m.parse::<ModelRef>().ok())
+        .filter(|m| !missing(m));
+    let first_local = || {
+        let m = cfg.local.models.first()?;
+        Some(ModelRef::new("local", m.id.clone())).filter(|m| lazy_local(cfg, m))
+    };
+    let to = match default {
+        Some(m) if lazy_local(cfg, &m) => m,
+        other => first_local().or(other)?,
+    };
+    let cloud = if lazy_local(cfg, &to) {
+        ""
+    } else {
+        " It does not run on this computer: your next message sends it this conversation."
+    };
+    Some(StandIn {
+        note: format!(
+            "This chat used {gone}, which is not in your models any more. It continues on \
+             {to}.{cloud} You can choose another model."
+        ),
+        model: to.to_string(),
+    })
+}
+
 /// The target of local model `name` from config alone: no server starts, no model file is
 /// read. The window is provisional ([`crate::local::provisional_window`]) until the
 /// session's first model step readies the server. Returns the hub's key for the model too.
@@ -834,6 +881,23 @@ impl HostModels {
             server: None,
             thinking: None,
         })
+    }
+
+    /// The session's next engine starts on local model `local` (the hub's key), or on none:
+    /// a model it used before is let go.
+    pub fn restart_on(&self, local: Option<String>) {
+        let old = std::mem::replace(&mut *self.local.lock().unwrap(), local.clone());
+        if old == local {
+            return;
+        }
+        let Some(user) = self.user.get() else { return };
+        if let Some(old) = old {
+            self.env.hub.gate(&old).release(user);
+            self.env.hub.release(&old, user.clone());
+        }
+        if let Some(new) = local {
+            self.env.hub.retain(&new, user.clone());
+        }
     }
 
     /// The session is `user`: it uses its local model from now on.
