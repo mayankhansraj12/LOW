@@ -6,6 +6,10 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-22
+
+Chats open even when their local model is gone.
+
 ### Fixed
 - **A chat opens even when its local model is gone.** A chat last used with a local model
   that is no longer in your models failed with "cannot open local model: unknown local
@@ -1195,7 +1199,8 @@ was built; read them as a detailed description of how 0.1.0 behaves.
 - gpt-oss, Gemma 2/3 and other models whose sliding-window layout llama.cpp hard-codes
   are sized correctly (half of gpt-oss's layers use full attention, not none).
 
-[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/mayankhansraj12/LOW/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/mayankhansraj12/LOW/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/mayankhansraj12/LOW/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/mayankhansraj12/LOW/compare/v0.3.0...v0.3.1
